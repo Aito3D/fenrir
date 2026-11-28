@@ -1590,9 +1590,7 @@ describe('QueuePage', () => {
 
     it('shows a slicing item with its live progress', async () => {
       server.use(
-        http.get('/api/v1/queue/', () =>
-          HttpResponse.json([{ ...mockQueueItems[0], id: 91, status: 'slicing', slice_job_id: 7, archive_name: 'Sliced Part' }]),
-        ),
+        ...serveQueue([{ ...mockQueueItems[0], id: 91, status: 'slicing', slice_job_id: 7, archive_name: 'Sliced Part' }]),
         http.get('/api/v1/slice-jobs/7', () =>
           HttpResponse.json({
             job_id: 7, status: 'running', kind: 'project_revision', source_id: 1, source_name: 'r',
@@ -1614,11 +1612,9 @@ describe('QueuePage', () => {
       const user = userEvent.setup();
       let retried: string | null = null;
       server.use(
-        http.get('/api/v1/queue/', () =>
-          HttpResponse.json([
-            { ...mockQueueItems[0], id: 92, status: 'slice_failed', error_message: 'Slicer exploded', archive_name: 'Broken Part' },
-          ]),
-        ),
+        ...serveQueue([
+          { ...mockQueueItems[0], id: 92, status: 'slice_failed', error_message: 'Slicer exploded', archive_name: 'Broken Part' },
+        ]),
         http.post('/api/v1/queue/:id/retry-slice', ({ params }) => {
           retried = String(params.id);
           return HttpResponse.json({ ...mockQueueItems[0], id: 92, status: 'slicing', slice_job_id: 8 });
@@ -1636,9 +1632,7 @@ describe('QueuePage', () => {
       const user = userEvent.setup();
       let cancelled: string | null = null;
       server.use(
-        http.get('/api/v1/queue/', () =>
-          HttpResponse.json([{ ...mockQueueItems[0], id: 93, status, slice_job_id: status === 'slicing' ? 9 : null, archive_name: 'Cancel Me' }]),
-        ),
+        ...serveQueue([{ ...mockQueueItems[0], id: 93, status, slice_job_id: status === 'slicing' ? 9 : null, archive_name: 'Cancel Me' }]),
         http.post('/api/v1/queue/:id/cancel', ({ params }) => {
           cancelled = String(params.id);
           return HttpResponse.json({ message: 'ok' });
@@ -1767,6 +1761,49 @@ describe('QueuePage', () => {
       expect(screen.getByRole('option', { name: 'Slicing' })).toBeInTheDocument();
       expect(screen.getByRole('option', { name: 'Slice failed' })).toBeInTheDocument();
       expect(screen.getByRole('option', { name: 'Completed' })).toBeInTheDocument();
+    });
+
+    it.each(['slicing', 'slice_failed'])('the %s status filter shows only those jobs', async (status) => {
+      const user = userEvent.setup();
+      server.use(...serveQueue([...mockQueueItems, { ...mockQueueItems[0], id: 94, status, archive_name: 'Slice Job' }]));
+      render(<QueuePage />);
+
+      await screen.findByText('Slice Job');
+      await user.selectOptions(screen.getByDisplayValue('All Status'), status);
+      await waitFor(() => expect(screen.queryByText('Test Print 1')).not.toBeInTheDocument());
+      expect(screen.getByText('Slice Job')).toBeInTheDocument();
+    });
+  });
+
+  describe('timeline clicks respect permissions', () => {
+    const openTimelineAs = (permissions: string[]) => {
+      setAuthToken('test-token', 'session');
+      vi.mocked(localStorage.getItem).mockImplementation((key: string) => (key === 'queue.activeTab' ? 'timeline' : null));
+      server.use(
+        http.get('*/api/v1/auth/status', () => HttpResponse.json({ auth_enabled: true, requires_setup: false })),
+        http.get('*/api/v1/auth/me', () => HttpResponse.json({ id: 7, username: 'viewer', is_admin: false, permissions })),
+      );
+      render(<QueuePage />);
+    };
+
+    afterEach(() => {
+      setAuthToken(null);
+    });
+
+    it('does not offer Stop to a user who may not modify the job', async () => {
+      const user = userEvent.setup();
+      openTimelineAs(['queue:read_all', 'printers:read']);
+      const bar = await screen.findByRole('button', { name: /^Active Print · / });
+      await user.click(bar);
+      expect(screen.queryByText('Stop Print')).not.toBeInTheDocument();
+    });
+
+    it('offers Stop to a user who may modify the job', async () => {
+      const user = userEvent.setup();
+      openTimelineAs(['queue:read_all', 'queue:update_all', 'printers:read']);
+      const bar = await screen.findByRole('button', { name: /^Active Print · / });
+      await user.click(bar);
+      expect((await screen.findAllByText('Stop Print')).length).toBeGreaterThan(0);
     });
   });
 
@@ -2522,7 +2559,7 @@ describe('QueuePage', () => {
 
       await screen.findByText('Test Print 1');
       expect(statuses.length).toBeGreaterThan(0);
-      expect(statuses.every((s) => s === 'pending,printing,skipped')).toBe(true);
+      expect(statuses.every((s) => s === 'pending,slicing,slice_failed,printing,skipped')).toBe(true);
     });
 
     it('does not ask /queue/ at all while a finished status is selected', async () => {
@@ -2890,6 +2927,20 @@ describe('QueuePage bulk cancel', () => {
     expect(await screen.findByText('Cancelled 2 job(s); 1 could not be cancelled')).toBeInTheDocument();
     expect(cancelled).toEqual([11, 12, 13]);
     await waitFor(() => expect(queueGets).toBeGreaterThan(gets));
+    expect(screen.queryByText('3 selected')).not.toBeInTheDocument();
+  });
+
+  it('drops selected jobs that a filter hides, so a bulk cancel never reaches them', async () => {
+    const user = userEvent.setup();
+    render(<QueuePage />);
+    await screen.findByText('Job 13');
+    await user.click(screen.getByText('Select All'));
+    expect(screen.getByText('3 selected')).toBeInTheDocument();
+    const statusSelect = screen.getByDisplayValue('All Status');
+    await user.selectOptions(statusSelect, 'printing');
+    await waitFor(() => expect(screen.queryByText('Job 13')).not.toBeInTheDocument());
+    await user.selectOptions(statusSelect, '');
+    await screen.findByText('Job 13');
     expect(screen.queryByText('3 selected')).not.toBeInTheDocument();
   });
 

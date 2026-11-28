@@ -685,6 +685,14 @@ class TestWatchdogCommandRejected:
             assert item.completed_at is not None
 
     @pytest.mark.asyncio
+    async def test_releases_the_budget_hold(self, db_session):
+        """A failed item must not keep blocking later jobs' budget."""
+        with patch("backend.app.services.print_scheduler.release_budget_reservation", AsyncMock()) as release:
+            await self._run(db_session, self._rejected_status())
+        release.assert_awaited_once()
+        assert release.await_args.kwargs == {"source_type": "print_queue", "source_id": 1, "status": "released"}
+
+    @pytest.mark.asyncio
     async def test_error_message_names_the_fix(self, db_session):
         """The old wording sent this user to check their SD card."""
         await self._run(db_session, self._rejected_status())

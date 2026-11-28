@@ -22,15 +22,19 @@ async def lock_queue_positions(db: AsyncSession) -> None:
 
     Two concurrent inserts into an empty queue would otherwise both read
     MAX(position) as 0 and land on position 1. The lock is transaction-scoped
-    and released at commit/rollback. SQLite serializes writes implicitly and
-    needs no equivalent.
+    and released at commit/rollback. On SQLite a no-op UPDATE takes the
+    database write lock up front, so the MAX read that follows is already
+    inside the write transaction instead of racing another append's read.
 
     The dialect is read from the session binding, not the ``is_sqlite()``
     helper: the test fixture binds a SQLite engine while
     ``settings.database_url`` may still point at Postgres.
     """
-    if db.get_bind().dialect.name == "postgresql":
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
         await db.execute(text("SELECT pg_advisory_xact_lock(1625, :k)"), {"k": QUEUE_POSITION_LOCK_KEY})
+    elif dialect == "sqlite":
+        await db.execute(text("UPDATE print_queue SET position = position WHERE id = -1"))
 
 
 async def max_queue_position(db: AsyncSession) -> int:

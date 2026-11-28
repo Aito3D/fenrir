@@ -66,3 +66,8 @@ def clear(printer_id: int) -> None:
     """Forget everything about this printer (disconnect, removal, tests)."""
     _pending.discard(printer_id)
     _active.discard(printer_id)
+
+
+def discard_pending(printer_id: int) -> None:
+    """Drop a pending flag whose dispatch never sent the print command."""
+    _pending.discard(printer_id)

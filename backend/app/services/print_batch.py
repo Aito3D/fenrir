@@ -251,34 +251,50 @@ class BatchProgress:
 
 
 async def load_progress(db: AsyncSession, batch: PrintBatch) -> BatchProgress:
-    """Build the per-plate progress roll-up for *batch*.
+    """Build the per-plate progress roll-up for *batch*."""
+    return (await load_progress_many(db, [batch.id]))[batch.id]
 
-    Two queries plus one for costs, regardless of how many plates the order
-    has — this runs once per batch in the list endpoint.
+
+async def load_progress_many(db: AsyncSession, batch_ids: list[int]) -> dict[int, BatchProgress]:
+    """Per-plate progress roll-up for each of *batch_ids*.
+
+    Two queries plus one for costs, regardless of how many batches or plates —
+    the list endpoint loads every batch in one go.
     """
-    plate_rows = (await db.execute(select(PrintBatchPlate).where(PrintBatchPlate.batch_id == batch.id))).scalars().all()
+    if not batch_ids:
+        return {}
+    plates_by_batch: dict[int, list[PrintBatchPlate]] = {bid: [] for bid in batch_ids}
+    for row in (
+        (await db.execute(select(PrintBatchPlate).where(PrintBatchPlate.batch_id.in_(batch_ids)))).scalars().all()
+    ):
+        plates_by_batch[row.batch_id].append(row)
 
-    # (plate_id, status) -> count, plus the time/weight actually recorded.
-    item_rows = (
+    # (batch_id, plate_id, status) -> count, plus the time/weight actually recorded.
+    items_by_batch: dict[int | None, list] = {bid: [] for bid in batch_ids}
+    for batch_id, *rest in (
         await db.execute(
             select(
+                PrintQueueItem.batch_id,
                 PrintQueueItem.plate_id,
                 PrintQueueItem.status,
                 func.count(PrintQueueItem.id),
                 func.sum(PrintQueueItem.print_time_seconds),
             )
-            .where(PrintQueueItem.batch_id == batch.id)
-            .group_by(PrintQueueItem.plate_id, PrintQueueItem.status)
+            .where(PrintQueueItem.batch_id.in_(batch_ids))
+            .group_by(PrintQueueItem.batch_id, PrintQueueItem.plate_id, PrintQueueItem.status)
         )
-    ).all()
+    ).all():
+        items_by_batch[batch_id].append(rest)
 
     # Per-run actuals, attributed through the queue item that produced them.
     # PrintLogEntry is the authoritative per-run record (#1378) and is already
     # scoped to the printed plate (#2614), so a multi-plate order gets each
     # plate's own cost rather than the whole file's.
+    costs_by_batch: dict[int | None, dict] = {bid: {} for bid in batch_ids}
     cost_rows = (
         await db.execute(
             select(
+                PrintQueueItem.batch_id,
                 PrintQueueItem.plate_id,
                 func.sum(
                     func.coalesce(PrintLogEntry.cost, 0.0)
@@ -289,12 +305,19 @@ async def load_progress(db: AsyncSession, batch: PrintBatch) -> BatchProgress:
             )
             .select_from(PrintLogEntry)
             .join(PrintQueueItem, PrintLogEntry.queue_item_id == PrintQueueItem.id)
-            .where(PrintQueueItem.batch_id == batch.id)
-            .group_by(PrintQueueItem.plate_id)
+            .where(PrintQueueItem.batch_id.in_(batch_ids))
+            .group_by(PrintQueueItem.batch_id, PrintQueueItem.plate_id)
         )
     ).all()
-    costs = {row[0]: (row[1], row[2]) for row in cost_rows}
+    for batch_id, plate_id, cost_sum, gram_sum in cost_rows:
+        costs_by_batch[batch_id][plate_id] = (cost_sum, gram_sum)
 
+    return {
+        bid: _build_progress(bid, plates_by_batch[bid], items_by_batch[bid], costs_by_batch[bid]) for bid in batch_ids
+    }
+
+
+def _build_progress(batch_id: int, plate_rows: list, item_rows: list, costs: dict) -> BatchProgress:
     progress = BatchProgress(has_targets=bool(plate_rows))
     by_plate: dict[int | None, PlateProgress] = {}
 
@@ -330,7 +353,7 @@ async def load_progress(db: AsyncSession, batch: PrintBatch) -> BatchProgress:
         if status in COUNTED_STATUSES:
             setattr(plate, status, getattr(plate, status) + count)
         else:
-            logger.debug("Batch %s: ignoring queue item status %r in progress roll-up", batch.id, status)
+            logger.debug("Batch %s: ignoring queue item status %r in progress roll-up", batch_id, status)
         plate.print_time_seconds += int(time_sum or 0)
 
     for plate_id, (cost_sum, gram_sum) in costs.items():

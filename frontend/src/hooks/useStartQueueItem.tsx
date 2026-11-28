@@ -80,6 +80,7 @@ export function useStartQueueItem(overlayZIndex?: string) {
           confirmText={t('queue.filamentShort.printAnyway')}
           variant="warning"
           overlayZIndex={overlayZIndex}
+          isolateEscape
           onConfirm={() => startMutation.mutate({ id: short.itemId, skipFilamentCheck: true })}
           onCancel={() => setShort(null)}
         />
@@ -91,6 +92,7 @@ export function useStartQueueItem(overlayZIndex?: string) {
           confirmText={t('queue.filamentShort.printAnyway')}
           variant="warning"
           overlayZIndex={overlayZIndex}
+          isolateEscape
           onConfirm={() => startMutation.mutate({ id: missing.itemId, skipFilamentCheck: true })}
           onCancel={() => setMissing(null)}
         />
