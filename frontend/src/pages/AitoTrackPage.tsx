@@ -204,6 +204,11 @@ export function AitoTrackPage() {
   const is429 = query.error instanceof ApiError && query.error.status === 429;
   const showContent = data !== undefined && copy !== null && settled;
   const showError = (query.isError || retrying) && !aito404 && data === undefined;
+  // Everything else is still waiting: the data, the locale, or — after a 404 — the sales-order lookup and the
+  // invalid-link page behind it. Derived, not listed, so no in-between state leaves the card body empty.
+  const showSkeleton = !showContent && !showError;
+  // An unpaid online payment with no link has nothing to show (TrackingPayment renders null): no empty block.
+  const hasPayBlock = !!data && (data.invoice !== null || data.payment?.state === 'paid' || !!data.payment?.url);
   // The two side panels: payment terms to the right (only while there is
   // something to pay), the shop to the left. One at a time; the card glides
   // the other way so card and panel stay centred (index.css .track-stage).
@@ -268,7 +273,7 @@ export function AitoTrackPage() {
         {/* Phones: the panel is a sheet and this dims the card behind it.
             Wide screens never show it. A tap on it closes the sheet. */}
         <div className="track-scrim" data-testid="track-scrim" onClick={panel.close} aria-hidden="true" />
-        <div className={`${CARD} track-card`}>
+        <div className={`${CARD} track-card`} inert={panel.modal}>
           <TrackingLanguageSelect />
           <header className="text-center">
             <Logo className="mb-[20px]" />
@@ -278,7 +283,7 @@ export function AitoTrackPage() {
             )}
           </header>
           <main>
-            {(query.isPending || !settled) && !query.isError && !retrying && <CardSkeleton />}
+            {showSkeleton && <CardSkeleton />}
             {showError && (
               /* The message and its button fade in as one block — the button
                  popping beside a fading line read as two objects. Keyed on the
@@ -302,7 +307,7 @@ export function AitoTrackPage() {
             {showContent && (
               <div className={entrance ? 'animate-track-fade' : undefined} data-testid="track-content" data-entrance={entrance || undefined}>
                 <div className="mt-[32px]">
-                  <TrackingRail column={stage ?? data.column} shipped={data.shipping !== null} animateFrom={origin} />
+                  <TrackingRail column={stage!} shipped={data.shipping !== null} animateFrom={origin} />
                 </div>
                 {/* Keyed on the advance, so the card remounts and rises again
                     for each new stage — the classes alone would not replay. */}
@@ -326,6 +331,25 @@ export function AitoTrackPage() {
                   )}
                   <p className="mt-[8px] text-[13px] text-aito-muted/80">{t('aito.track.updated', { when: updatedAt(data.updated_at, t, lng) })}</p>
                 </section>
+                {/* Right under the state, above the parts: the pay button is the one action on the page and must
+                    not sit below the fold behind a long parts list on a phone. */}
+                {hasPayBlock && (
+                  <div
+                    key={flip}
+                    ref={payWrap}
+                    data-testid="track-payment-block"
+                    className={`track-flip-wrap mt-[16px] ${entrance || flipped ? 'animate-rise' : ''}`}
+                    style={entrance ? delayAt(stateAt + TRACK_MOTION.invoice) : undefined}
+                  >
+                    {/* The invoice, when there is one, is the truer story; the
+                        online payment link speaks only before it exists. */}
+                    {data.invoice ? (
+                      <TrackingInvoice state={data.invoice} terms={payTrigger} flipped={flipped} balance={data.balance ?? null} payUrl={data.invoice_pay_url} />
+                    ) : (
+                      <TrackingPayment payment={data.payment!} accepted={data.accepted} terms={payTrigger} flipped={flipped} balance={data.balance ?? null} />
+                    )}
+                  </div>
+                )}
                 <section className="mt-[24px]">
                   <h3
                     className={`mb-[16px] text-[12px] font-semibold uppercase tracking-[.08em] text-aito-muted ${entrance ? 'animate-rise' : ''}`}
@@ -357,23 +381,6 @@ export function AitoTrackPage() {
                     </button>
                   )}
                 </section>
-                {(data.invoice || data.payment) && (
-                  <div
-                    key={flip}
-                    ref={payWrap}
-                    data-testid="track-payment-block"
-                    className={`track-flip-wrap mt-[32px] ${entrance || flipped ? 'animate-rise' : ''}`}
-                    style={entrance ? delayAt(stateAt + TRACK_MOTION.invoice) : undefined}
-                  >
-                    {/* The invoice, when there is one, is the truer story; the
-                        online payment link speaks only before it exists. */}
-                    {data.invoice ? (
-                      <TrackingInvoice state={data.invoice} terms={payTrigger} flipped={flipped} balance={data.balance ?? null} payUrl={data.invoice_pay_url} />
-                    ) : (
-                      <TrackingPayment payment={data.payment!} accepted={data.accepted} terms={payTrigger} flipped={flipped} balance={data.balance ?? null} />
-                    )}
-                  </div>
-                )}
               </div>
             )}
           </main>
