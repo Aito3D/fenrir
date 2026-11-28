@@ -12011,6 +12011,8 @@ export default {
       saveFailed: '폴더 변경을 저장할 수 없습니다',
       moveFailed: '프로젝트를 이동할 수 없습니다',
       keyboardHelp: '↑ ↓ 이동 · ↵ 열기',
+      loadFailed: '프로젝트를 불러올 수 없습니다',
+      parentFolder: '상위 폴더',
       mobile: {
         back: '뒤로',
         projectsHere: '여기의 프로젝트',
@@ -12130,7 +12132,7 @@ export default {
       details: '세부 정보',
       outdatedBadge: '오래됨',
       dropToCreate: '.3mf를 놓거나 클릭',
-      dropToCreateHint: '새 항목을 만듭니다',
+      dropToCreateHint: '새 항목을 만들거나 같은 이름 항목의 새 리비전을 추가합니다',
     },
     slice: {
       failed: '슬라이스 실패: {{detail}}',
@@ -12162,6 +12164,7 @@ export default {
       suggestionSimilar: '비슷한 제목',
       saveTaskFirst: '먼저 작업을 저장하세요',
       deliveredFiles: '납품 파일',
+      deliveredFilesLabel: '납품 파일:',
       deliveredNone: '아직 기록된 내용이 없습니다',
       cardWarningOutdated: "납품된 출력 파일이 최신이 아닙니다",
       cardWarningNoRevision: "출력 파일이 없는 출력 단계가 있습니다",

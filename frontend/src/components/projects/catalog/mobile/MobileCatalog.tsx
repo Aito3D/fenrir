@@ -7,15 +7,18 @@ import { focusRingCls, inputCls } from '../../../formStyles';
 import { formatRelativeTime } from '../../../../utils/date';
 import type { CatalogStatus } from '../CatalogToolbar';
 import type { CatalogChip, CatalogFilters, CatalogSort } from '../catalogRules';
-import { CHIPS, descendantIds, folderPath } from '../catalogRules';
-import { CodeMark, Highlight, InProductionFlame, PrintedCell, Thumb } from '../CatalogRowParts';
-import { FilterSheet, FolderSheet, NewFolderSheet } from './sheets';
+import { CHIPS, chipCls as baseChipCls, descendantIds, folderPath, isInProduction, isReady, missingFileFact } from '../catalogRules';
+import { CatalogLoadError, CodeMark, Highlight, InProductionFlame, PrintedCell, RowSkeletons, Thumb } from '../CatalogRowParts';
+import { FilterSheet, FolderSheet, NewFolderSheet, ProjectSheet } from './sheets';
 
 export interface MobileCatalogProps {
   /** The projects after search, chips and sort — what the desktop list shows. */
   items: ProjectCatalogItem[];
   folders: ProjectFolder[];
   isLoading: boolean;
+  /** The list could not be fetched (nothing cached): an error with a retry, not "no projects". */
+  loadError: boolean;
+  onRetry: () => void;
   q: string;
   onQChange: (q: string) => void;
   /** A search or a chip is on: the list is flat across folders. */
@@ -38,21 +41,20 @@ export interface MobileCatalogProps {
   canUpdate: boolean;
   onOpenProject: (id: number) => void;
   onNewProject: () => void;
-  onCreateFolder: (name: string, parentId: number | null) => Promise<unknown>;
-  onRenameFolder: (id: number, name: string) => Promise<unknown>;
+  onCreateFolder: (name: string, parentId: number | null) => Promise<boolean>;
+  onRenameFolder: (id: number, name: string) => Promise<boolean>;
   onDeleteFolder: (id: number) => void;
   onMoveFolder: (id: number, parentId: number | null) => void;
+  /** Files a project in a folder (null = top level). */
+  onMoveProject: (projectId: number, folderId: number | null) => void;
   /** Something else owns the screen (a modal): keep the + out of the way. */
   hideFab: boolean;
   searchRef?: RefObject<HTMLInputElement | null>;
 }
 
-type Overlay = { kind: 'create' } | { kind: 'filters' } | { kind: 'folder'; id: number } | { kind: 'newFolder'; parentId: number | null } | null;
+type Overlay = { kind: 'create' } | { kind: 'filters' } | { kind: 'folder'; id: number } | { kind: 'project'; id: number } | { kind: 'newFolder'; parentId: number | null } | null;
 
-const chipCls = (on: boolean) =>
-  `btn-press inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-3 text-xs ${
-    on ? 'border-bambu-green bg-bambu-green/15 text-white' : 'border-bambu-dark-tertiary text-bambu-gray'
-  } ${focusRingCls}`;
+const chipCls = (on: boolean) => baseChipCls(on, 'h-8 shrink-0 rounded-full px-3');
 
 /** The phone catalog (spec: docs/superpowers/specs/2026-11-01-projects-mobile-design.md): one
  *  folder at a time, search across all of them, the Aito board's floating +. The page is exactly
@@ -76,7 +78,9 @@ export function MobileCatalog(p: MobileCatalogProps) {
     p.onFolderChange(id);
   };
   const filtersOff = p.status !== 'active' || p.sort !== 'activity';
-  const fabShown = p.canCreate && !p.hideFab && (overlay === null || overlay.kind === 'create');
+  // The + holds both creations: shown when the user may make either (desktop gates each the same way).
+  const fabShown = (p.canCreate || p.canUpdate) && !p.hideFab && (overlay === null || overlay.kind === 'create');
+  const projectMenu = p.canUpdate ? (id: number) => setOverlay({ kind: 'project', id }) : undefined;
   const caption = here ? t('projectsPdm.catalog.mobile.filedIn', { folder: here.name }) : undefined;
 
   return (
@@ -94,8 +98,8 @@ export function MobileCatalog(p: MobileCatalogProps) {
           </h1>
           <span className="flex shrink-0 items-center gap-1 text-xs text-bambu-gray tabular-nums" data-testid="catalog-mobile-counts">
             {inScope.length}
-            <span className="flex items-center gap-0.5" title={t('projectsPdm.catalog.inProduction')}>· <Flame className="h-3 w-3 text-amber-300" aria-hidden />{inScope.filter((i) => i.open_orders.length > 0).length}</span>
-            <span className="flex items-center gap-0.5" title={t('projectsPdm.catalog.readyToPrint')}>· <CheckCircle2 className="h-3 w-3 text-bambu-green" aria-hidden />{inScope.filter((i) => i.recommended !== null).length}</span>
+            <span className="flex items-center gap-0.5" title={t('projectsPdm.catalog.inProduction')}>· <Flame className="h-3 w-3 text-amber-300" aria-hidden />{inScope.filter(isInProduction).length}</span>
+            <span className="flex items-center gap-0.5" title={t('projectsPdm.catalog.readyToPrint')}>· <CheckCircle2 className="h-3 w-3 text-bambu-green" aria-hidden />{inScope.filter(isReady).length}</span>
           </span>
         </div>
         {crumbs.length > 0 && <div className="-mt-1 truncate text-[11px] text-bambu-gray">{crumbs.join(' › ')}</div>}
@@ -129,11 +133,15 @@ export function MobileCatalog(p: MobileCatalogProps) {
       </header>
 
       <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-28">
-        {p.filtering ? (
+        {p.loadError ? (
+          <CatalogLoadError onRetry={p.onRetry} />
+        ) : p.isLoading && p.items.length === 0 ? (
+          <RowSkeletons thumb="h-14 w-14" />
+        ) : p.filtering ? (
           p.items.length === 0 && !p.isLoading ? (
             <p className="px-4 py-12 text-center text-sm text-bambu-gray">{t('projectsPdm.emptySearch')}</p>
           ) : (
-            <ul className="divide-y divide-bambu-dark-tertiary">{p.items.map((item) => <ProjectRow key={item.id} item={item} q={p.q} path={folderPath(p.folders, item.folder_id)} onOpen={p.onOpenProject} />)}</ul>
+            <ul className="divide-y divide-bambu-dark-tertiary">{p.items.map((item) => <ProjectRow key={item.id} item={item} q={p.q} path={folderPath(p.folders, item.folder_id)} onOpen={p.onOpenProject} onMenu={projectMenu} />)}</ul>
           )
         ) : (
           <div key={motion.nonce} className={motion.dir === 'in' ? 'animate-drill-in' : 'animate-drill-back'}>
@@ -151,7 +159,7 @@ export function MobileCatalog(p: MobileCatalogProps) {
                     {here ? t('projectsPdm.catalog.mobile.projectsHere') : t('projectsPdm.catalog.notInFolder')} <span className="normal-case tracking-normal">{own.length}</span>
                   </div>
                 )}
-                <ul className="divide-y divide-bambu-dark-tertiary">{own.map((item) => <ProjectRow key={item.id} item={item} q={p.q} path={[]} onOpen={p.onOpenProject} />)}</ul>
+                <ul className="divide-y divide-bambu-dark-tertiary">{own.map((item) => <ProjectRow key={item.id} item={item} q={p.q} path={[]} onOpen={p.onOpenProject} onMenu={projectMenu} />)}</ul>
               </>
             )}
             {subfolders.length === 0 && own.length === 0 && !p.isLoading && (
@@ -186,7 +194,7 @@ export function MobileCatalog(p: MobileCatalogProps) {
           placement="above"
           caption={caption}
           items={[
-            { key: 'project', icon: Plus, label: t('projectsPdm.newProject'), onSelect: p.onNewProject },
+            { key: 'project', icon: Plus, label: t('projectsPdm.newProject'), disabled: !p.canCreate, onSelect: p.onNewProject },
             { key: 'folder', icon: FolderPlus, label: t('projectsPdm.catalog.newFolder'), disabled: !p.canUpdate, onSelect: () => setOverlay({ kind: 'newFolder', parentId: p.folderId }) },
           ]}
           onClose={() => setOverlay((o) => (o?.kind === 'create' ? null : o))}
@@ -204,6 +212,14 @@ export function MobileCatalog(p: MobileCatalogProps) {
           onMove={(parentId) => p.onMoveFolder(overlay.id, parentId)}
           onDelete={() => p.onDeleteFolder(overlay.id)}
           onClose={() => setOverlay((o) => (o?.kind === 'folder' ? null : o))}
+        />
+      )}
+      {overlay?.kind === 'project' && p.items.find((i) => i.id === overlay.id) && (
+        <ProjectSheet
+          item={p.items.find((i) => i.id === overlay.id)!}
+          folders={p.folders}
+          onMove={(folderId) => p.onMoveProject(overlay.id, folderId)}
+          onClose={() => setOverlay((o) => (o?.kind === 'project' ? null : o))}
         />
       )}
       {overlay?.kind === 'newFolder' && (
@@ -245,14 +261,14 @@ function FolderRow({ folder, folders, canUpdate, onOpen, onMenu }: { folder: Pro
   );
 }
 
-function ProjectRow({ item, q, path, onOpen }: { item: ProjectCatalogItem; q: string; path: string[]; onOpen: (id: number) => void }) {
+function ProjectRow({ item, q, path, onOpen, onMenu }: { item: ProjectCatalogItem; q: string; path: string[]; onOpen: (id: number) => void; onMenu?: (id: number) => void }) {
   const { t } = useTranslation();
   const r = item.recommended;
   const who = [...item.client_names, ...item.open_orders.map((o) => t('projectsPdm.catalog.order', { id: o.order_id }))];
-  const file = item.files_count === 0 ? t('projectsPdm.catalog.noFileYet') : r ? null : t('projectsPdm.catalog.nothingSliced');
+  const file = missingFileFact(item, t);
   return (
-    <li data-testid={`catalog-mobile-row-${item.id}`}>
-      <button type="button" onClick={() => onOpen(item.id)} className={`flex min-h-[4.5rem] w-full items-center gap-3 px-4 py-2.5 text-left active:bg-white/5 ${focusRingCls}`}>
+    <li data-testid={`catalog-mobile-row-${item.id}`} className="flex items-center pr-1">
+      <button type="button" onClick={() => onOpen(item.id)} className={`flex min-h-[4.5rem] min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left active:bg-white/5 ${focusRingCls}`}>
         <Thumb item={item} className="h-14 w-14" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -265,10 +281,16 @@ function ProjectRow({ item, q, path, onOpen }: { item: ProjectCatalogItem; q: st
           <div className="truncate text-[11px] text-bambu-gray">{who.length > 0 ? who.map((w, i) => <span key={i}>{i > 0 && ' · '}<Highlight text={w} q={q} /></span>) : <span className="text-bambu-gray/60">{t('projectsPdm.catalog.internal')}</span>}</div>
           <div className="truncate text-[11px] text-bambu-gray">
             {file ?? (r && <><span className="text-bambu-green">{`R${r.number}`}</span> <Highlight text={r.item_name} q={q} />{r.filament_types.length > 0 && ` · ${r.filament_types.join(', ')}`}</>)}
-            {` · ${formatRelativeTime(item.last_activity, 'system', t)}`}
+            {(file || r) && ' · '}{formatRelativeTime(item.last_activity, 'system', t)}
           </div>
         </div>
       </button>
+      {onMenu && (
+        <button type="button" onClick={() => onMenu(item.id)} aria-label={t('projectsPdm.catalog.projectActions')} aria-haspopup="dialog"
+          className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg text-bambu-gray active:text-white ${focusRingCls}`}>
+          <MoreHorizontal className="h-4 w-4" aria-hidden />
+        </button>
+      )}
     </li>
   );
 }

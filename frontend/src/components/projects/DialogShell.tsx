@@ -1,6 +1,7 @@
 import type { FormEvent, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { DIALOG_CARD_CLS, DIALOG_CLOSING_CARD_CLS, DIALOG_CLOSING_OVERLAY_CLS, OVERLAY_CLS } from './dialogStyles';
+import { useFocusTrap } from './useFocusTrap';
 
 interface Props {
   /** The card; the caller wires it to `useIsolatedEscape` (Escape stays the caller's). */
@@ -17,8 +18,10 @@ interface Props {
 }
 
 /** A projects form dialog portalled to `document.body`: dimmed backdrop that
- *  closes on click, and a modal `<form role="dialog">` card. */
+ *  closes on click, and a modal `<form role="dialog">` card that keeps Tab inside and gives the
+ *  focus back to its opener on close. */
 export function DialogShell({ dialogRef, title, onClose, onSubmit, closing = false, children }: Props) {
+  useFocusTrap(dialogRef);
   return createPortal(
     <div className={closing ? `${OVERLAY_CLS} ${DIALOG_CLOSING_OVERLAY_CLS}` : OVERLAY_CLS} onClick={closing ? undefined : onClose}>
       <form

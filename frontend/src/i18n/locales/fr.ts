@@ -12414,6 +12414,8 @@ export default {
       saveFailed: 'Impossible d’enregistrer le dossier',
       moveFailed: 'Impossible de déplacer le projet',
       keyboardHelp: '↑ ↓ déplacer · ↵ ouvrir',
+      loadFailed: 'Impossible de charger les projets',
+      parentFolder: 'Dossier parent',
       mobile: {
         back: 'Retour',
         projectsHere: 'Projets ici',
@@ -12533,7 +12535,7 @@ export default {
       details: 'Détails',
       outdatedBadge: 'Périmé',
       dropToCreate: 'Déposez un .3mf ou cliquez',
-      dropToCreateHint: 'Crée un nouvel élément',
+      dropToCreateHint: 'Crée un nouvel élément, ou une nouvelle révision de l\'élément du même nom',
     },
     slice: {
       failed: 'Échec du tranchage : {{detail}}',
@@ -12565,6 +12567,7 @@ export default {
       suggestionSimilar: 'Titre proche',
       saveTaskFirst: 'Enregistrez d\'abord la tâche',
       deliveredFiles: 'Fichiers livrés',
+      deliveredFilesLabel: 'Fichiers livrés :',
       deliveredNone: 'Rien d\'enregistré',
       cardWarningOutdated: "Un fichier d'impression livré est périmé",
       cardWarningNoRevision: "Étape d'impression sans fichier d'impression",

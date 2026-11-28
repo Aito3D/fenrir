@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../../api/client';
@@ -7,20 +7,38 @@ import { useToast } from '../../../contexts/ToastContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { uiSettingsQuery } from '../../../hooks/useUiSettings';
 import { openInSlicer, resolveDesktopSlicer } from '../../../utils/slicer';
-import { useResliceJobs } from '../reslice/useResliceJobs';
+import { useResliceJobs, NO_RESLICE } from '../reslice/useResliceJobs';
+import type { ResliceJobs } from '../reslice/useResliceJobs';
 import { failureMessage } from '../failureMessage';
-import { projectKeys } from '../projectQueries';
-import { catalogKeys } from '../catalog/useProjectCatalog';
+import { invalidateProjectViews } from '../projectQueries';
 import { useAcceptsSource } from '../aito/dropFiles';
-import { refusalMessage } from './filesUi';
+import { RESLICE_UI_ENABLED, refusalMessage } from './filesUi';
 
-/** Every file-panel mutation: run, invalidate the project tree (and the catalog row beside it),
- *  toast on failure. */
+// Re-slice is off: its job tracker (state, polling) is not mounted at all. The flag is a module
+// constant, so the hook called here never changes between renders.
+const useReslice: (projectId: number) => ResliceJobs = RESLICE_UI_ENABLED ? useResliceJobs : () => NO_RESLICE;
+
+/** Wraps an object of functions in one stable object (same identity every render) whose
+ *  methods always call the latest closures. Its keys must not change between renders. */
+function useStableMethods<T extends Record<string, (...args: never[]) => unknown>>(methods: T): T {
+  const latest = useRef(methods);
+  latest.current = methods;
+  const [stable] = useState(() =>
+    Object.fromEntries(
+      Object.keys(methods).map((k) => [k, (...args: never[]) => latest.current[k](...args)]),
+    ) as T,
+  );
+  return stable;
+}
+
+/** Every file-panel mutation: run, invalidate the project views (tree, catalog row, activity,
+ *  KPIs), toast on failure. The returned object keeps its identity until the busy set, the
+ *  re-slice runs or the project change, so memoised cards skip unrelated renders. */
 export function useFileActions(projectId: number) {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
-  const reslice = useResliceJobs(projectId);
+  const reslice = useReslice(projectId);
   const { hasPermission } = useAuth();
   /** False (with a toast) unless the files are one source `.3mf`: sliced files are made by the
    *  server and a revision holds a single project file, so nothing else is sent. Content checks
@@ -51,8 +69,7 @@ export function useFileActions(projectId: number) {
   };
 
   const refresh = async () => {
-    void queryClient.invalidateQueries({ queryKey: catalogKeys.all() });
-    await queryClient.invalidateQueries({ queryKey: projectKeys.tree(projectId) });
+    await invalidateProjectViews(queryClient);
   };
 
   const warn = (warnings: DuplicateWarning[]) =>
@@ -91,11 +108,8 @@ export function useFileActions(projectId: number) {
     );
   };
 
-  return {
-    projectId,
-    reslice,
+  const methods = useStableMethods({
     acceptsFiles,
-    isBusy: (itemId: number) => busyItems.has(itemId),
     uploadRevision,
     /** Creates an empty item; resolves to its id. Upload with `uploadRevision`, so a failed upload
      * is retried on the same item instead of creating it again. */
@@ -147,7 +161,12 @@ export function useFileActions(projectId: number) {
         showToast(failureMessage(t, save, e), 'error');
       }
     },
-  };
+  });
+
+  return useMemo(
+    () => ({ projectId, reslice, isBusy: (itemId: number) => busyItems.has(itemId), ...methods }),
+    [projectId, reslice, busyItems, methods],
+  );
 }
 
 export type FileActions = ReturnType<typeof useFileActions>;

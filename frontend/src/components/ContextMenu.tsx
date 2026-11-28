@@ -168,6 +168,19 @@ export function ContextMenu({ x, y, items, onClose, anchorRef }: ContextMenuProp
     };
   }, [onClose, anchorRef]);
 
+  // Focus goes back to the anchor when the menu closes, unless an item moved it elsewhere (an
+  // inline rename field): a layout-effect cleanup runs before the next commit's autoFocus, so
+  // that field still wins. Focus does not enter the menu here: the File Manager keeps it on the
+  // kebab so its arrows walk rows; a caller that wants it inside moves it (CatalogTree does).
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const anchor = anchorRef?.current;
+    return () => {
+      const active = document.activeElement;
+      if (active === document.body || active === null || menu?.contains(active)) anchor?.focus({ preventScroll: true });
+    };
+  }, [anchorRef]);
+
   // Adjust position to keep menu in viewport - use useLayoutEffect for synchronous measurement
   useLayoutEffect(() => {
     if (menuRef.current) {

@@ -10,7 +10,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import type { QueryClient } from '@tanstack/react-query';
-import { invalidateProjectViews, invalidateArchiveAndProjectViews } from '../../utils/projectQueries';
+import { invalidateProjectViews, invalidateArchiveAndProjectViews } from '../../components/projects/projectQueries';
 
 function mockClient() {
   const invalidateQueries = vi.fn().mockResolvedValue(undefined);
@@ -26,7 +26,16 @@ describe('invalidateProjectViews', () => {
     await invalidateProjectViews(client);
 
     expect(keysFrom(invalidateQueries).sort()).toEqual(
-      ['project', 'project-archives', 'project-file-progress', 'project-timeline', 'projects'].sort(),
+      [
+        'project',
+        'project-archives',
+        'project-catalog',
+        'project-file-progress',
+        'project-files',
+        'project-timeline',
+        'project-tree',
+        'projects',
+      ].sort(),
     );
   });
 
@@ -70,7 +79,7 @@ describe('invalidateArchiveAndProjectViews', () => {
 
     await invalidateArchiveAndProjectViews({ invalidateQueries } as unknown as QueryClient);
 
-    expect(settled).toBe(9); // the list, the archive page and calendar (3), the project views (5)
+    expect(settled).toBe(12); // the list, the archive page and calendar (3), the project views (8)
   });
 });
 

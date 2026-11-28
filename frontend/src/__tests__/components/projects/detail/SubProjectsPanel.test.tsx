@@ -25,7 +25,7 @@ describe('SubProjectsPanel status chip', () => {
     ['completed', 'Completed', 'text-blue-700'],
     ['archived', 'Archived', 'bg-bambu-gray/20'],
   ])('renders %s with the StatusBadge colour and label', (status, label, colour) => {
-    render(<SubProjectsPanel subProjects={[child(1, status)]} currency="$" />);
+    render(<SubProjectsPanel subProjects={[child(1, status)]} currency="USD" />);
     const chip = screen.getByText(label);
     expect(chip.className).toContain(colour);
     expect(chip.className).toContain('rounded-full');
@@ -46,7 +46,7 @@ describe('SubProjectsPanel row', () => {
   const bare: ProjectChildPreview = { ...child(3, 'active'), name: 'Bare' };
 
   it('links each row to its project and shows its branch figures', () => {
-    render(<SubProjectsPanel subProjects={[wing, bare]} currency="$" />);
+    render(<SubProjectsPanel subProjects={[wing, bare]} currency="USD" />);
     expect(screen.getByText('Sub-projects (2)')).toBeInTheDocument();
     const row = screen.getByRole('link', { name: /Wing/ });
     expect(row).toHaveAttribute('href', '/projects/2');
@@ -61,14 +61,14 @@ describe('SubProjectsPanel row', () => {
   });
 
   it('hides the descendant count, jobs, filament, cost and progress when they are zero or null', () => {
-    render(<SubProjectsPanel subProjects={[wing, bare]} currency="$" />);
+    render(<SubProjectsPanel subProjects={[wing, bare]} currency="USD" />);
     const row = screen.getByRole('link', { name: /Bare/ });
     expect(row).toHaveAttribute('href', '/projects/3');
     expect(row.textContent).toBe('BareActive');
   });
 
   it('capitalises an unknown status and gives it the active colour', () => {
-    render(<SubProjectsPanel subProjects={[child(4, 'paused')]} currency="$" />);
+    render(<SubProjectsPanel subProjects={[child(4, 'paused')]} currency="USD" />);
     const chip = screen.getByText('Paused');
     expect(chip.className).toContain('bg-bambu-green/20');
     expect(screen.queryByText('paused')).not.toBeInTheDocument();

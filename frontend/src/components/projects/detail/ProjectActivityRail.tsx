@@ -7,10 +7,21 @@ import { ProjectPanel } from './ProjectPanel';
 import { groupTimeline, type TimelineDay } from './timelineGroups';
 import { useArrivals } from '../../../hooks/useArrivals';
 
-// Stable identity for an event across refetches (the API carries no id).
-const eventKey = (e: TimelineEvent) => `${e.timestamp}|${e.event_type}|${e.title}|${e.description ?? ''}`;
+// Stable identity for an event across refetches (the API carries no id); identical events get
+// an occurrence suffix so React keys stay unique.
+function eventKeys(events: TimelineEvent[]): Map<TimelineEvent, string> {
+  const seen = new Map<string, number>();
+  return new Map(
+    events.map((e) => {
+      const base = `${e.timestamp}|${e.event_type}|${e.title}|${e.description ?? ''}`;
+      const n = seen.get(base) ?? 0;
+      seen.set(base, n + 1);
+      return [e, n ? `${base}#${n}` : base];
+    }),
+  );
+}
 
-/** Events shown before "Show all"; the page fetches 20. */
+/** Events shown before "Show all". */
 const ACTIVITY_PREVIEW = 10;
 
 const NEUTRAL = 'bg-bambu-dark-tertiary text-bambu-gray';
@@ -41,16 +52,24 @@ export function ProjectActivityRail({
   events,
   isLoading,
   timeFormat,
+  limit,
+  onShowAll,
 }: {
   events: TimelineEvent[] | undefined;
   isLoading: boolean;
   timeFormat: TimeFormat;
+  /** How many events were asked for: a full page may have more behind it ("20+"). */
+  limit?: number;
+  /** "Show all" pressed: the page fetches the rest. */
+  onShowAll?: () => void;
 }) {
   const { t } = useTranslation();
   const [showAll, setShowAll] = useState(false);
   const total = events?.length ?? 0;
+  const keys = useMemo(() => eventKeys(events ?? []), [events]);
+  const eventKey = (e: TimelineEvent) => keys.get(e) ?? '';
   // Events that land while the rail is on screen rise in; the first load does not.
-  const arrived = useArrivals((events ?? []).map(eventKey), !isLoading);
+  const arrived = useArrivals([...keys.values()], !isLoading);
 
   const groups = useMemo(() => {
     const all = groupTimeline(events ?? []);
@@ -76,10 +95,15 @@ export function ProjectActivityRail({
     total > ACTIVITY_PREVIEW ? (
       <button
         type="button"
-        onClick={() => setShowAll((v) => !v)}
+        onClick={() => {
+          if (!showAll) onShowAll?.();
+          setShowAll((v) => !v);
+        }}
         className="min-h-[44px] px-1 text-xs text-bambu-gray hover:text-white md:min-h-0"
       >
-        {showAll ? t('projectDetail.timeline.showLess') : t('projectDetail.timeline.showAll', { total })}
+        {showAll
+          ? t('projectDetail.timeline.showLess')
+          : t('projectDetail.timeline.showAll', { total: limit !== undefined && total >= limit ? `${total}+` : total })}
       </button>
     ) : undefined;
 

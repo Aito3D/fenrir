@@ -4,7 +4,7 @@ import type { ProjectFileOut } from '../../../api/client';
 import { PrintModal } from '../../PrintModal';
 import { OrderPickerDialog } from './OrderPickerDialog';
 import { useOpenOrders } from './useOpenOrders';
-import { projectKeys } from '../projectQueries';
+import { invalidateProjectViews, projectKeys } from '../projectQueries';
 import { DropShield } from '../DropShield';
 
 interface Props {
@@ -48,7 +48,7 @@ export function PrintRevisionFlow({ projectId, file, revisionWarning, initialTas
           isolateEscape
           onClose={onClose}
           onSuccess={() => {
-            queryClient.invalidateQueries({ queryKey: projectKeys.tree(projectId) });
+            void invalidateProjectViews(queryClient);
             queryClient.invalidateQueries({ queryKey: projectKeys.orders(projectId) });
             queryClient.invalidateQueries({ queryKey: projectKeys.allProjectLinks() });
           }}

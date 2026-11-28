@@ -57,6 +57,10 @@ beforeEach(() => {
       return HttpResponse.json({ id: 99, section: 'impression', name: body.name, name_key: body.name.toLowerCase(), forked_from: null, revisions: [] }, { status: 201 });
     }),
     http.get('/api/v1/projects/7/tree', () => HttpResponse.json(treeBody)),
+    http.delete('/api/v1/projects/items/:id', ({ params }) => {
+      calls.push(`delete:${params.id}`);
+      return new HttpResponse(null, { status: 204 });
+    }),
     http.patch('/api/v1/projects/items/:id', async ({ request, params }) => {
       const body = (await request.json()) as { name: string };
       calls.push(`rename:${params.id}`);
@@ -349,7 +353,7 @@ describe('ProjectFilesPanel', () => {
     await waitFor(() => expect(patched).toEqual({ url: '2', body: { derived_from_id: null } }));
   });
 
-  it('retrying a new item after a failed first upload only retries the upload', async () => {
+  it('a failed first upload deletes the new item, and a retry creates it again (D3)', async () => {
     failUpload = true;
     render(<ProjectFilesPanel projectId={7} />);
     await screen.findByText('Support');
@@ -359,12 +363,12 @@ describe('ProjectFilesPanel', () => {
     await userEvent.upload(within(section).getByTestId('new-item-files-impression'), new File(['x'], 'bracket.3mf'));
     const submit = () => within(section).getAllByRole('button', { name: 'New item' }).at(-1)!;
     await userEvent.click(submit());
-    await waitFor(() => expect(calls).toEqual(['create:bracket', 'upload:99']));
+    await waitFor(() => expect(calls).toEqual(['create:bracket', 'upload:99', 'delete:99']));
     expect(await screen.findByText(/Upload failed/)).toBeInTheDocument();
-    expect(within(section).getByLabelText('Item name')).toBeDisabled();
+    await waitFor(() => expect(within(section).getByLabelText('Item name')).toBeEnabled());
     failUpload = false;
     await userEvent.click(submit());
-    await waitFor(() => expect(calls).toEqual(['create:bracket', 'upload:99', 'upload:99']));
+    await waitFor(() => expect(calls).toEqual(['create:bracket', 'upload:99', 'delete:99', 'create:bracket', 'upload:99']));
     await waitFor(() => expect(within(section).queryByLabelText('Item name')).not.toBeInTheDocument());
   });
 
@@ -419,6 +423,46 @@ describe('ProjectFilesPanel', () => {
     release();
     await waitFor(() => expect(within(row).queryByText('Uploading…')).not.toBeInTheDocument());
     expect(calls).toEqual(['upload:20']);
+  });
+
+  it('a drop on a busy card says so, like the section does', async () => {
+    let release!: () => void;
+    holdUpload = new Promise<void>((r) => { release = r; });
+    render(<ProjectFilesPanel projectId={7} />);
+    await screen.findByText('Support');
+    await userEvent.upload(screen.getByTestId('new-revision-input-20'), new File(['x'], 'b.3mf'));
+    const row = screen.getByRole('button', { name: /Support$/ }).closest('li')!;
+    expect(await within(row).findByText('Uploading…')).toBeInTheDocument();
+    drop(row, 'again.3mf');
+    expect(await screen.findByText('Support is still uploading, so the dropped files were not uploaded')).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(within(row).queryByText('Uploading…')).not.toBeInTheDocument());
+    expect(calls).toEqual(['upload:20']);
+  });
+
+  it('a second drop of the same new name while the first is still being created sends nothing (D8)', async () => {
+    let release!: () => void;
+    holdUpload = new Promise<void>((r) => { release = r; });
+    render(<ProjectFilesPanel projectId={7} />);
+    await screen.findByText('Support');
+    drop(sectionOf('Printing'), 'clamp.3mf');
+    await waitFor(() => expect(calls).toEqual(['create:clamp', 'upload:99']));
+    drop(sectionOf('Printing'), 'clamp.3mf');
+    expect(await screen.findByText('clamp is still uploading, so the dropped files were not uploaded')).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(uploaded).toBe('99'));
+    expect(calls).toEqual(['create:clamp', 'upload:99']);
+  });
+
+  it('a failed tree read shows an error with a retry (D5)', async () => {
+    let fail = true;
+    server.use(http.get('/api/v1/projects/7/tree', () => (fail ? HttpResponse.json({ detail: 'x' }, { status: 500 }) : HttpResponse.json(treeBody))));
+    render(<ProjectFilesPanel projectId={7} />);
+    expect(screen.getByRole('status', { name: 'Loading...' })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Error loading data');
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Support')).toBeInTheDocument();
   });
 
   it('a busy item still highlights under a drag, but takes no drop until the upload ends', async () => {

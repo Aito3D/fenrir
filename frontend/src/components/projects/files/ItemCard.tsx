@@ -1,38 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { ViewerLinkState } from '../../viewer/viewerLink';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import {
-  Box,
-  Calculator,
-  Check,
-  Download,
-  ExternalLink,
-  Eye,
-  FileDown,
-  GitFork,
-  History,
-  Info,
-  LoaderCircle,
-  MoreVertical,
-  Pencil,
-  Plus,
-  Printer,
-  Scissors,
-  Tag,
-  Trash2,
-  TriangleAlert,
-  Upload,
-} from 'lucide-react';
+import { Box, Check, LoaderCircle, Scissors, TriangleAlert } from 'lucide-react';
 import { api } from '../../../api/client';
 import type { LibraryFileListItem, ProjectFileOut, ProjectItemOut, ProjectRevisionOut, RevisionStatus } from '../../../api/client';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useToast } from '../../../contexts/ToastContext';
-import { useCalcConfig } from '../../../hooks/useCalcConfig';
-import { useUiSettings } from '../../../hooks/useUiSettings';
 import { BulkTagsPickerModal } from '../../BulkTagsPickerModal';
 import { ConfirmModal } from '../../ConfirmModal';
 import { ContextMenu } from '../../ContextMenu';
@@ -40,13 +16,8 @@ import { Tooltip } from '../../Tooltip';
 import { FileHistoryModal } from '../../FileHistoryModal';
 import { LibraryFileDetailsModal } from '../../LazyLibraryFileDetailsModal';
 import { HoldButton } from '../../aito/HoldButton';
-import type { ContextMenuItem } from '../../ContextMenu';
 import { PartViewerModal } from '../../viewer/LazyPartViewerModal';
 import { inputCls, focusRingCls } from '../../formStyles';
-import { calculatorPrefillUrl, estimateArchiveSalePrice } from '../../../utils/archivePricing';
-import { formatMoney } from '../../../utils/pricing';
-import { formatFileSize } from '../../../utils/file';
-import { formatDuration } from '../../../utils/date';
 import { projectKeys } from '../projectQueries';
 import { PrintRevisionFlow } from '../print/PrintRevisionFlow';
 import { DropShield } from '../DropShield';
@@ -55,7 +26,9 @@ import { useFileDropZone } from './useFileDropZone';
 import { useRevisionSlice } from './useRevisionSlice';
 import type { RevisionSliceState } from './useRevisionSlice';
 import { ItemDetailsTray, TRAY_LEAVE_MS } from './ItemDetailsTray';
-import { SliceLine } from './SliceLine';
+import { ItemCardFacts } from './ItemCardFacts';
+import { ItemCardFooter } from './ItemCardFooter';
+import { ItemCardMenu } from './ItemCardMenu';
 import { UploadSlicedDialog } from './UploadSlicedDialog';
 import {
   PREVIEWABLE_TYPES,
@@ -66,16 +39,16 @@ import {
   isPrintableFile,
   isSectionEnabled,
   isSourceFilename,
-  printProfileLine,
 } from './filesUi';
-import { outdatedParams, revisionNumberLabel } from './revisionLabel';
+import { outdatedParams } from './revisionLabel';
 
 interface Props {
   item: ProjectItemOut;
   actions: FileActions;
   /** The details tray is open under this card's row. */
   open: boolean;
-  onToggleDetails: () => void;
+  /** Called with this card's item id (one stable callback for the whole grid). */
+  onToggleDetails: (itemId: number) => void;
   /** Arrived after the grid first rendered (a fresh upload): rises in once. */
   entering?: boolean;
   /** Its slot in the section's first-render cascade (0..6), or -1 to settle in at once. */
@@ -88,10 +61,6 @@ interface Props {
 /** A quiet tag laid over the picture: file type, printed count. Dark glass, mono, no colour. */
 const pictureTag =
   'inline-flex items-center rounded-md border border-white/10 bg-bambu-dark/75 px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wide text-bambu-gray-light backdrop-blur-sm';
-
-// 44px touch targets below md (px, not rem: the root rem is 14.4px); 32px-class icon buttons from md up, like the
-// files panel's other icon buttons. The five share the footer row with the revision chips.
-const actionBtn = `btn-press flex h-[44px] min-w-[44px] items-center justify-center rounded-md text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white md:h-8 md:min-w-8 ${focusRingCls}`;
 
 /** The slice state as a 22px glyph in the picture's corner (design B, 2026-10-31): a check once
  *  sliced, a spinner while slicing, a triangle for a failure, scissors when not sliced yet. The
@@ -117,8 +86,6 @@ function SliceGlyph({ state, percent, error, changed }: { state: RevisionSliceSt
     </Tooltip>
   );
 }
-// 44px touch targets below md (the chip row wraps on a phone card), compact chips from md up.
-const chipBtn = `btn-press inline-flex h-[44px] min-w-[44px] items-center justify-center rounded-md border px-2 font-mono text-sm font-semibold md:h-8 md:min-w-[40px] ${focusRingCls}`;
 
 const isPreviewable = (f: ProjectFileOut) =>
   PREVIEWABLE_TYPES.includes(f.file_type.toLowerCase()) ||
@@ -134,9 +101,11 @@ function printFileOf(revision: ProjectRevisionOut, state: RevisionSliceState): P
 }
 
 /** One Printing item as a card (layout D): the picked revision's picture, facts and slice state,
- *  icon actions, and the details tray rendered as the next grid cell. */
-export function ItemCard({ item, actions, open, onToggleDetails, entering = false, revealSlot = -1, autoOpen = null, onAutoOpened }: Props) {
-  const { t, i18n } = useTranslation();
+ *  icon actions, and the details tray rendered as the next grid cell. Memoised: a slicing card's
+ *  3 s tree poll re-renders only the cards whose item changed. */
+export const ItemCard = memo(function ItemCard({ item, actions, open, onToggleDetails: onToggle, entering = false, revealSlot = -1, autoOpen = null, onAutoOpened }: Props) {
+  const onToggleDetails = () => onToggle(item.id);
+  const { t } = useTranslation();
   const { hasPermission, hasAnyPermission } = useAuth();
   const canUpdate = hasPermission('projects:update') && isSectionEnabled(item.section);
   const canPrint = hasPermission('queue:create'); // POST /queue/'s own gate
@@ -192,9 +161,6 @@ export function ItemCard({ item, actions, open, onToggleDetails, entering = fals
     return () => window.clearTimeout(id);
   }, [leaving]);
   const rename = useItemRename(item, actions);
-  // The File Manager card's own entries (minus Print, Preview, Download, which are icons here,
-  // and Move to project): calculator, history, tags, file details, delete.
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const canReadLibrary = hasPermission('library:read');
@@ -211,11 +177,14 @@ export function ItemCard({ item, actions, open, onToggleDetails, entering = fals
     if (await actions.uploadRevision(item.id, files)) setPickedId(null);
   };
 
+  // A drop on a busy card says so, like a drop on the section for a busy item.
   const { dragOver, ...dropHandlers } = useFileDropZone({
-    canDrop: canUpdate && !busy,
-    canHighlight: canUpdate,
+    canDrop: canUpdate,
     stopPropagation: 'dragOverAndDrop',
-    onFiles: (files) => void uploadNewRevision(files),
+    onFiles: (files) => {
+      if (actions.isBusy(item.id)) showToast(t('projectsPdm.files.itemBusy', { name: item.name }), 'error');
+      else void uploadNewRevision(files);
+    },
   });
 
   const source = shown?.files.find((f) => isSourceFilename(f.filename));
@@ -224,56 +193,7 @@ export function ItemCard({ item, actions, open, onToggleDetails, entering = fals
   const sliced = slice.state === 'sliced' || slice.state === 'legacy-sliced';
   // Print time and grams: the server slice, or a legacy revision's own sliced file.
   const timed = shown?.sliced_file ?? (slice.state === 'legacy-sliced' ? printFile : undefined);
-  const profileLine = printProfileLine(shown?.print_profile ?? null);
-  // The archive card's rows for the sliced file: calculator costs and price, layers, objects, material.
-  const calcConfig = useCalcConfig();
-  const { data: uiSettings } = useUiSettings();
-  const currencyCode = uiSettings?.currency || 'USD';
   const outdated = shown?.outdated_by && shown.derived_from ? outdatedParams(shown.derived_from, shown.outdated_by) : null;
-  const printerHints = [shown?.print_profile?.printer_model as string | undefined, timed?.sliced_for_model];
-  // The archive card's calculator estimate, for the headline price and its cost (PrintFacts' maths).
-  const estimate = useMemo(
-    () =>
-      timed && calcConfig
-        ? estimateArchiveSalePrice(
-            {
-              print_time_seconds: timed.print_time_seconds ?? null,
-              filament_used_grams: timed.filament_used_grams ?? null,
-              filament_type: timed.filament_type ?? null,
-              filament_vendor: timed.filament_vendor,
-            },
-            calcConfig.filaments,
-            calcConfig.printers,
-            calcConfig.defaults,
-            printerHints,
-          )
-        : null,
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the hints are a fresh array each render; their values are what matter
-    [timed, calcConfig, ...printerHints],
-  );
-  const priceTitle = estimate
-    ? [
-        t('archives.card.suggestedPriceTooltip', {
-          filament: estimate.filamentName,
-          printer: estimate.printerName,
-          unitCost: formatMoney(estimate.unitCost, currencyCode),
-          sizeMargin: estimate.sizeMargin.toFixed(3),
-        }),
-        ...(estimate.filamentMatched
-          ? []
-          : [t('archives.card.suggestedPriceNoFilamentMatch', { material: timed?.filament_type || '—', filament: estimate.filamentName })]),
-        ...(estimate.floorApplied ? [t('archives.card.suggestedPriceFloor')] : []),
-      ].join('\n')
-    : undefined;
-  const layers = timed?.total_layers && timed.total_layers > 0 ? timed.total_layers : null;
-  const objects = timed?.object_count && timed.object_count > 0 ? timed.object_count : null;
-  const colours = (timed?.filament_color ?? '').split(',').map((c) => c.trim()).filter(Boolean);
-  // One meta line: the print profile (or, without one, what the sliced file says), colours, layers, objects.
-  // The printer's family name is the shop's one brand: "H2S", not "Bambu Lab H2S", on the card (the tooltip keeps it).
-  const metaFull = profileLine ?? [timed?.sliced_for_model, timed?.layer_height ? `${timed.layer_height} mm` : null, timed?.filament_type].filter(Boolean).join(' · ');
-  const metaLead = metaFull.replace(/^Bambu Lab /, '');
-  const metaTitle = [metaFull, layers ? t(layers === 1 ? 'archives.card.layer' : 'archives.card.layers', { count: layers }) : null,
-    objects ? t(objects === 1 ? 'archives.card.object' : 'archives.card.objects', { count: objects }) : null].filter(Boolean).join(' · ');
   const canSlice = canUpdate && !!source && (slice.state === 'none' || slice.state === 'failed');
   // POST /revisions/{id}/sliced-file also needs queue:update_all: it releases everyone's waiting items.
   const canUploadSliced = canUpdate && hasPermission('queue:update_all') && !!source && slice.state === 'failed';
@@ -294,77 +214,6 @@ export function ItemCard({ item, actions, open, onToggleDetails, entering = fals
     if (open) setFork(null);
     onToggleDetails();
   };
-
-  const menuItems: ContextMenuItem[] = [
-    { label: t('projectsPdm.files.details'), icon: <Info className="h-4 w-4" />, onClick: toggleDetails },
-    ...(canUpdate ? [{ label: t('projectsPdm.files.rename'), icon: <Pencil className="h-4 w-4" />, onClick: rename.start }] : []),
-    ...(timed
-      ? [{
-          label: t('archives.menu.openInCalculator'),
-          icon: <Calculator className="h-4 w-4" />,
-          onClick: () =>
-            navigate(
-              calculatorPrefillUrl(
-                { filament_used_grams: timed.filament_used_grams ?? null, print_time_seconds: timed.print_time_seconds ?? null, filament_type: timed.filament_type ?? null, filament_vendor: timed.filament_vendor },
-                calcConfig,
-                [shown?.print_profile?.printer_model as string | undefined, timed.sliced_for_model],
-              ),
-            ),
-        }]
-      : []),
-    ...(canReadLibrary && historyFile
-      ? [{ label: t('fileManager.fileHistory.menuLabel'), icon: <History className="h-4 w-4" />, onClick: () => setHistory(historyFile) }]
-      : []),
-    ...(shown?.sliced_file
-      ? [{
-          label: t('projectsPdm.slice.downloadSliced'),
-          icon: <FileDown className="h-4 w-4" />,
-          onClick: () => void actions.download(shown.id, shown.sliced_file!.id, shown.sliced_file!.filename),
-        }]
-      : []),
-    ...(canSlice && shown
-      ? [{
-          label: slice.state === 'failed' ? t('queue.retrySlice') : t('slice.action'),
-          icon: <Scissors className="h-4 w-4" />,
-          onClick: () => void actions.sliceRevision(shown.id),
-        }]
-      : []),
-    ...(canUploadSliced
-      ? [{
-          label: t('projectsPdm.slice.uploadAction'),
-          icon: <Upload className="h-4 w-4" />,
-          onClick: () => setUploadSliced(true),
-        }]
-      : []),
-    ...(canUpdate && shown
-      ? [{
-          label: t('projectsPdm.files.fork'),
-          icon: <GitFork className="h-4 w-4" />,
-          onClick: () => {
-            setFork((f) => ({ revisionId: shown.id, nonce: (f?.nonce ?? 0) + 1 }));
-            if (!open) onToggleDetails();
-          },
-        }]
-      : []),
-    ...(canEditLibrary && display
-      ? [{ label: t('fileManager.tags.title'), icon: <Tag className="h-4 w-4" />, onClick: () => setTagsOpen(true) }]
-      : []),
-    ...(canReadLibrary && display
-      ? [{ label: t('fileManager.details.title'), icon: <Info className="h-4 w-4" />, onClick: () => void openDetails(display) }]
-      : []),
-    ...(canDelete
-      ? [{ label: t('common.delete'), icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: () => setConfirmDelete(true) }]
-      : []),
-  ];
-
-  // Every icon action says what it does in a tooltip (hover and keyboard focus), not a bare title.
-  const icon = (label: string, node: ReactNode, onClick: () => void, extra = '') => (
-    <Tooltip content={label}>
-      <button type="button" aria-label={label} onClick={onClick} className={`${actionBtn} ${extra}`}>
-        {node}
-      </button>
-    </Tooltip>
-  );
 
   return (
     <>
@@ -459,120 +308,29 @@ export function ItemCard({ item, actions, open, onToggleDetails, entering = fals
             ) : null}
           </div>
           {shown && (
-            <div key={shown.id} className="animate-fade-in">
-              {timed && (
-                <div className="mt-1.5 flex items-end gap-4">
-                  <div className="min-w-0">
-                    <div className="text-[10px] uppercase tracking-wide text-bambu-gray/70">{t('projectsPdm.files.headPrint')}</div>
-                    <div className="truncate text-sm font-medium text-white">
-                      <span>{timed.print_time_seconds ? formatDuration(timed.print_time_seconds) : '—'}</span>
-                      {timed.filament_used_grams ? (
-                        <>
-                          <span className="font-normal text-bambu-gray/50">{' · '}</span>
-                          <span className="font-normal text-bambu-gray">{`${timed.filament_used_grams.toFixed(1)} g`}</span>
-                        </>
-                      ) : null}
-                    </div>
-                  </div>
-                  {estimate && (
-                    <div className="ml-auto shrink-0 text-right">
-                      <div className="text-[10px] uppercase tracking-wide text-bambu-gray/70">{t('projectsPdm.files.headPrice')}</div>
-                      <div data-testid="print-facts-price" title={priceTitle} className="text-sm font-semibold text-white">
-                        {formatMoney(estimate.totalTtc, currencyCode)}
-                      </div>
-                      <div data-testid="print-facts-machine-cost" title={t('calculator.machineCost')} className="-mt-0.5 text-[11px]">
-                        {t('projectsPdm.files.headCost', { amount: formatMoney(estimate.machineCost, currencyCode) })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-              {(metaLead || colours.length > 0 || layers || objects) && (
-                <div className="mt-1.5 flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap" title={metaTitle}>
-                  {metaLead && <span className="truncate">{metaLead}</span>}
-                  {colours.length > 0 && (
-                    <span data-testid="print-facts-material" className="flex shrink-0 items-center gap-0.5">
-                      {colours.map((color, i) => (
-                        <span key={`${color}-${i}`} className="h-3 w-3 rounded-full border border-black/20" style={{ backgroundColor: color }} title={color} />
-                      ))}
-                    </span>
-                  )}
-                  {layers && (
-                    <>
-                      <span className="shrink-0 text-bambu-gray/50">·</span>
-                      <span data-testid="print-facts-layers" className="shrink-0">{t(layers === 1 ? 'archives.card.layer' : 'archives.card.layers', { count: layers })}</span>
-                    </>
-                  )}
-                  {objects && (
-                    <>
-                      <span className="shrink-0 text-bambu-gray/50">·</span>
-                      <span data-testid="print-facts-objects" className="shrink-0">{t(objects === 1 ? 'archives.card.object' : 'archives.card.objects', { count: objects })}</span>
-                    </>
-                  )}
-                </div>
-              )}
-              <SliceLine key={`${shown.id}-${slice.state}`} state={slice.state} percent={slice.percent} error={slice.error}
-                changed={slice.state !== firstSlice.current.get(shown.id)}
-                onRetry={canUpdate && source ? () => void actions.sliceRevision(shown.id) : undefined}
-                onUpload={canUploadSliced ? () => setUploadSliced(true) : undefined} />
-              <div className="mt-1.5 flex items-center gap-1 text-[11px]">
-                <span className="truncate">
-                  {[shown.created_by ? t('projectsPdm.files.byAuthor', { name: shown.created_by }) : null,
-                    new Date(shown.created_at).toLocaleDateString(i18n.language)].filter(Boolean).join(' · ')}
-                </span>
-                {display && (
-                  <>
-                    <span className="shrink-0 text-bambu-gray/50">·</span>
-                    <span className="shrink-0">{formatFileSize(display.file_size)}</span>
-                  </>
-                )}
-              </div>
-            </div>
+            <ItemCardFacts key={shown.id} shown={shown} timed={timed} display={display} slice={slice}
+              changed={slice.state !== firstSlice.current.get(shown.id)}
+              onRetry={canUpdate && source ? () => void actions.sliceRevision(shown.id) : undefined}
+              onUpload={canUploadSliced ? () => setUploadSliced(true) : undefined} />
           )}
           {busy && <p role="status" className="mt-1 text-bambu-green">{t('projectsPdm.files.uploading')}</p>}
         </div>
 
-        {/* One footer: the revision chips, then the actions. */}
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-bambu-dark-tertiary px-2 py-1.5">
-          {revisions.map((r) => {
-            const current = r === shown;
-            return (
-              <Tooltip key={r.id} content={`${revisionNumberLabel(r.number)} · ${t(STATUS_LABEL_KEYS[r.status])}`}>
-                <button type="button" aria-pressed={current} onClick={() => setPickedId(r.id)}
-                  className={`${chipBtn} ${current ? 'border-bambu-green bg-bambu-green/15 text-white' : 'border-bambu-dark-tertiary text-bambu-gray hover:text-white'}`}>
-                  {revisionNumberLabel(r.number)}
-                </button>
-              </Tooltip>
-            );
-          })}
-          <Tooltip content={t('projectsPdm.files.newRevision')}>
-            <button type="button" aria-label={t('projectsPdm.files.newRevision')}
-              disabled={!canUpdate || busy} onClick={() => input.current?.click()}
-              className={`${chipBtn} border-dashed border-bambu-dark-tertiary text-bambu-gray hover:border-bambu-green hover:text-bambu-green disabled:opacity-40 disabled:hover:border-bambu-dark-tertiary disabled:hover:text-bambu-gray`}>
-              <Plus className="h-4 w-4" />
-            </button>
-          </Tooltip>
-          <span className="ml-auto flex flex-nowrap items-center gap-0.5">
-            {canPrint && printFile &&
-              icon(t('projectsPdm.print.print'), <Printer className="h-4 w-4" />, () => setPrinting(printFile), sliced ? 'text-bambu-green' : '')}
-            {canHandoff && source &&
-              icon(t('projectsPdm.slice.openInSlicer'), <ExternalLink className="h-4 w-4" />, () => void actions.openInSlicer(source))}
-            {display && isPreviewable(display) && icon(t('projectsPdm.files.preview'), <Eye className="h-4 w-4" />, () => setPreview(display))}
-            {shown && display &&
-              icon(t('projectsPdm.files.download'), <Download className="h-4 w-4" />, () => void actions.download(shown.id, display.id, display.filename))}
-            <Tooltip content={t('aito.moreActions')} align="end">
-              <button ref={moreRef} type="button" aria-label={t('aito.moreActions')}
-                aria-haspopup="menu" aria-expanded={menu !== null} className={actionBtn}
-                onClick={(e) => {
-                  if (menu) return setMenu(null);
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  setMenu({ x: rect.right, y: rect.bottom });
-                }}>
-                <MoreVertical className="h-4 w-4" />
-              </button>
-            </Tooltip>
-          </span>
-        </div>
+        <ItemCardFooter
+          revisions={revisions}
+          shown={shown}
+          onPick={setPickedId}
+          newRevisionDisabled={!canUpdate || busy}
+          onNewRevision={() => input.current?.click()}
+          onPrint={canPrint && printFile ? () => setPrinting(printFile) : undefined}
+          printReady={sliced}
+          onOpenInSlicer={canHandoff && source ? () => void actions.openInSlicer(source) : undefined}
+          onPreview={display && isPreviewable(display) ? () => setPreview(display) : undefined}
+          onDownload={shown && display ? () => void actions.download(shown.id, display.id, display.filename) : undefined}
+          moreRef={moreRef}
+          menuOpen={menu !== null}
+          onMore={setMenu}
+        />
 
         {canUpdate && (
           <input ref={input} type="file" accept={PRINTABLE_ACCEPT} className="hidden" data-testid={`new-revision-input-${item.id}`}
@@ -598,9 +356,33 @@ export function ItemCard({ item, actions, open, onToggleDetails, entering = fals
         />
       )}
 
-      {menu && createPortal(
-        <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} anchorRef={moreRef} />,
-        document.body,
+      {menu && (
+        <ItemCardMenu
+          at={menu}
+          anchorRef={moreRef}
+          onClose={() => setMenu(null)}
+          shown={shown}
+          timed={timed}
+          display={display}
+          historyFile={historyFile}
+          sliceFailed={slice.state === 'failed'}
+          can={{ update: canUpdate, slice: canSlice, uploadSliced: canUploadSliced, readLibrary: canReadLibrary, editLibrary: canEditLibrary, delete: canDelete }}
+          on={{
+            toggleDetails,
+            rename: rename.start,
+            history: setHistory,
+            downloadSliced: (r) => void actions.download(r.id, r.sliced_file!.id, r.sliced_file!.filename),
+            slice: (r) => void actions.sliceRevision(r.id),
+            uploadSliced: () => setUploadSliced(true),
+            fork: (r) => {
+              setFork((f) => ({ revisionId: r.id, nonce: (f?.nonce ?? 0) + 1 }));
+              if (!open) onToggleDetails();
+            },
+            tags: () => setTagsOpen(true),
+            fileDetails: (f) => void openDetails(f),
+            delete: () => setConfirmDelete(true),
+          }}
+        />
       )}
       {statusMenu && shown && createPortal(
         <ContextMenu
@@ -637,14 +419,12 @@ export function ItemCard({ item, actions, open, onToggleDetails, entering = fals
         </DropShield>
       )}
       {printing && (
-        <DropShield>
-          <PrintRevisionFlow
-            projectId={actions.projectId}
-            file={printing}
-            revisionWarning={outdated ? t('projectsPdm.print.outdatedWarning', outdated) : undefined}
-            onClose={() => setPrinting(null)}
-          />
-        </DropShield>
+        <PrintRevisionFlow
+          projectId={actions.projectId}
+          file={printing}
+          revisionWarning={outdated ? t('projectsPdm.print.outdatedWarning', outdated) : undefined}
+          onClose={() => setPrinting(null)}
+        />
       )}
       {history && (
         <DropShield>
@@ -690,7 +470,7 @@ export function ItemCard({ item, actions, open, onToggleDetails, entering = fals
       )}
     </>
   );
-}
+});
 
 /** The card's inline rename: the draft name (null when closed), the form that edits it, and
  *  `start`. Enter and blur save once (a changed, non-blank name); Escape cancels. */

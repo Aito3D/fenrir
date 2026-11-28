@@ -1,7 +1,7 @@
 /**
  * Pins the raw-fetch requests the project (PDM) upload/download methods send.
  *
- * dropFilesOnTask, uploadProjectRevision and addProjectRevisionFiles bypass
+ * dropFilesOnTask and uploadProjectRevision bypass
  * `request()` because they post multipart bodies: the browser has to set the
  * form-data boundary itself, so no Content-Type may be forced. Their non-OK
  * handling is `detail || HTTP <status>`, with a non-JSON body falling back to
@@ -78,12 +78,6 @@ describe('project multipart uploads', () => {
       path: '/api/v1/projects/items/12/revisions',
       call: () => api.uploadProjectRevision(12, [fileA(), fileB()]),
       body: { revision: { id: 1 }, warnings: [] },
-    },
-    {
-      name: 'addProjectRevisionFiles',
-      path: '/api/v1/projects/revisions/34/files',
-      call: () => api.addProjectRevisionFiles(34, [fileA(), fileB()]),
-      body: { warnings: [] },
     },
   ];
 

@@ -12428,6 +12428,8 @@ export default {
       saveFailed: 'フォルダーの変更を保存できませんでした',
       moveFailed: 'プロジェクトを移動できませんでした',
       keyboardHelp: '↑ ↓ 移動 · ↵ 開く',
+      loadFailed: 'プロジェクトを読み込めませんでした',
+      parentFolder: '親フォルダー',
       mobile: {
         back: '戻る',
         projectsHere: 'ここのプロジェクト',
@@ -12547,7 +12549,7 @@ export default {
       details: '詳細',
       outdatedBadge: '古い',
       dropToCreate: '.3mf をドロップまたはクリック',
-      dropToCreateHint: '新しいアイテムを作成',
+      dropToCreateHint: '新しいアイテムを作成、または同名アイテムの新しいリビジョンを追加',
     },
     slice: {
       failed: 'スライスに失敗しました: {{detail}}',
@@ -12579,6 +12581,7 @@ export default {
       suggestionSimilar: '似たタイトル',
       saveTaskFirst: '先にタスクを保存してください',
       deliveredFiles: '納品ファイル',
+      deliveredFilesLabel: '納品ファイル：',
       deliveredNone: 'まだ記録がありません',
       cardWarningOutdated: "納品済みの印刷ファイルが古くなっています",
       cardWarningNoRevision: "印刷ファイルのない印刷工程があります",

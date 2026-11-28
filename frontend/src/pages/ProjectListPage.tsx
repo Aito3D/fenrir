@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { FolderPlus, Plus } from 'lucide-react';
+import { Skeleton } from '../components/Skeleton';
 import { api } from '../api/client';
 import { projectKeys } from '../components/projects/projectQueries';
 import { Button } from '../components/Button';
@@ -21,6 +22,8 @@ import {
   applyFilters,
   buildTree,
   isFiltering,
+  isInProduction,
+  isReady,
   materialsOf,
   sortItems,
   visibleProjects,
@@ -28,6 +31,7 @@ import {
 } from '../components/projects/catalog/catalogRules';
 import type { CatalogChip, CatalogFilters, CatalogSort } from '../components/projects/catalog/catalogRules';
 import { useCatalogMutations, useProjectCatalog, useProjectFolders } from '../components/projects/catalog/useProjectCatalog';
+import { CatalogLoadError, RowSkeletons } from '../components/projects/catalog/CatalogRowParts';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 
@@ -106,14 +110,34 @@ export function ProjectListPage() {
 
   const { data: tags = [] } = useQuery({ queryKey: projectKeys.projectTags(), queryFn: api.getProjectTags });
   const usedTags = tags.filter((tag) => tag.project_count > 0);
-  const { data: catalog, isLoading } = useProjectCatalog({ q: debounced, status, tagIds });
+  const { data: catalog, isLoading, isError, refetch } = useProjectCatalog({ q: debounced, status, tagIds });
+  // Only when nothing is cached: a failed refetch keeps the list it already shows.
+  const loadError = isError && !catalog;
+  const retry = useCallback(() => void refetch(), [refetch]);
   const items = useMemo(() => catalog?.items ?? [], [catalog]);
   const { data: folders = [] } = useProjectFolders();
   const mutations = useCatalogMutations();
+  // `mutate`/`mutateAsync` are stable, so these handlers are too and the memoised rows skip re-renders.
+  const { mutateAsync: createFolder } = mutations.createFolder;
+  const { mutateAsync: updateFolder } = mutations.updateFolder;
+  const { mutate: deleteFolder } = mutations.deleteFolder;
+  const { mutate: moveProject } = mutations.moveProject;
+  const { mutate: deleteProject } = mutations.deleteProject;
+  /** The folder and filing handlers both catalogs take. */
+  const folderActions = useMemo(() => ({
+    onCreateFolder: (name: string, parentId: number | null) => createFolder({ name, parent_id: parentId }),
+    onRenameFolder: (id: number, name: string) => updateFolder({ id, name }),
+    onDeleteFolder: (id: number) => deleteFolder(id),
+    onMoveFolder: (id: number, parentId: number | null) => void updateFolder({ id, parent_id: parentId }),
+    onMoveProject: (projectId: number, folderId: number | null) => moveProject({ projectId, folderId }),
+  }), [createFolder, updateFolder, deleteFolder, moveProject]);
+  const canDelete = hasPermission('projects:delete');
+  const onDeleteProject = useMemo(() => (canDelete ? (id: number) => deleteProject(id) : undefined), [canDelete, deleteProject]);
 
   const materials = useMemo(() => materialsOf(items), [items]);
   const shown = useMemo(() => sortItems(applyFilters(items, filters), sort), [items, filters, sort]);
-  const filtering = isFiltering(q, filters) || tagIds.length > 0;
+  // The debounced search, like the results: the raw one would flip the list before they arrive.
+  const filtering = isFiltering(debounced, filters) || tagIds.length > 0;
   const nodes = useMemo(
     () => (filtering ? shown.map((item) => ({ kind: 'project' as const, item, depth: 0 })) : buildTree(folders, shown, collapsed)),
     [filtering, shown, folders, collapsed],
@@ -150,10 +174,10 @@ export function ProjectListPage() {
     });
   }, [wide, ordered, shown, folders, collapsed, filtering, selectedId, isLoading, setParam]);
 
-  const select = (id: number) => {
+  const select = useCallback((id: number) => {
     if (wide) setParam('project', String(id));
     else navigate(`/projects/${id}`);
-  };
+  }, [wide, setParam, navigate]);
   const setFolderOpen = useCallback((id: number, open: boolean) => {
     setCollapsed((prev) => {
       if (prev.has(id) !== open) return prev;
@@ -165,7 +189,6 @@ export function ProjectListPage() {
     });
     if (open) setRevealed((r) => ({ folderId: id, nonce: (r?.nonce ?? 0) + 1 }));
   }, []);
-  const toggleFolder = (id: number) => setFolderOpen(id, collapsed.has(id));
   useEffect(() => {
     if (!revealed) return;
     const timer = window.setTimeout(() => setRevealed(null), 400);
@@ -193,33 +216,54 @@ export function ProjectListPage() {
     store(SORT_KEY, next);
   };
 
+  // Right after load the focus is on <body>, outside the page's own key handler: `/` still finds the search.
+  useEffect(() => {
+    const onDocKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== '/' || document.activeElement !== document.body) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    document.addEventListener('keydown', onDocKey);
+    return () => document.removeEventListener('keydown', onDocKey);
+  }, []);
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;
+    // Keys pressed in a dialog or a menu (portals bubble here too) are theirs.
+    if (target.closest('[role=dialog], [role=menu], [data-context-menu]')) return;
     if (e.key === '/' && !typing) {
       e.preventDefault();
       searchRef.current?.focus();
       return;
     }
-    if (e.key === 'Escape' && target === searchRef.current && q) {
+    const inSearch = target === searchRef.current;
+    if (e.key === 'Escape' && inSearch && q) {
       setParam('q', null);
       return;
     }
-    if (typing && target !== searchRef.current) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      if (ordered.length === 0) return;
-      const at = ordered.findIndex((item) => item.id === selectedId);
-      const next = ordered[Math.min(ordered.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)))];
-      if (next && next.id !== selectedId) {
-        e.preventDefault();
-        setParam('project', String(next.id));
-      }
-    } else if (e.key === 'Enter' && selectedId !== null && !typing) {
-      navigate(`/projects/${selectedId}`);
-    } else if (e.key === 'Enter' && target === searchRef.current && selectedId !== null) {
-      navigate(`/projects/${selectedId}`);
+    // The list keys act from the search box or a row only: Enter on any other button is that button's.
+    const row = target.closest<HTMLElement>('[data-project-row]');
+    if (!inSearch && target !== row) return;
+    if (e.key === 'Enter') {
+      // A row opens itself; the search opens the selection (only shown, so only acted on, on a wide screen).
+      const id = row ? Number(row.dataset.projectRow) : wide ? selectedId : null;
+      if (id !== null) navigate(`/projects/${id}`);
+      return;
+    }
+    if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !wide || ordered.length === 0) return;
+    const at = ordered.findIndex((item) => item.id === selectedId);
+    const next = ordered[Math.min(ordered.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)))];
+    if (next && next.id !== selectedId) {
+      e.preventDefault();
+      setParam('project', String(next.id));
+      // Focus follows the selection from row to row (the next row is already on screen).
+      if (row) row.closest('ul')?.querySelector<HTMLElement>(`[data-project-row="${next.id}"]`)?.focus();
     }
   };
+
+  // The phone's folder from the URL, once it is known to exist (a stale link reads as the top).
+  const phoneFolderId = folderParam !== null && folders.some((f) => f.id === folderParam) ? folderParam : null;
 
   if (phone) {
     return (
@@ -228,6 +272,8 @@ export function ProjectListPage() {
           items={shown}
           folders={folders}
           isLoading={isLoading}
+          loadError={loadError}
+          onRetry={retry}
           q={q}
           onQChange={(next) => setParam('q', next)}
           filtering={filtering}
@@ -242,16 +288,13 @@ export function ProjectListPage() {
           onSortChange={changeSort}
           status={status}
           onStatusChange={setStatus}
-          folderId={folderParam !== null && folders.some((f) => f.id === folderParam) ? folderParam : null}
+          folderId={phoneFolderId}
           onFolderChange={(id) => setParam('folder', id === null ? null : String(id))}
           canCreate={hasPermission('projects:create')}
           canUpdate={canUpdate}
           onOpenProject={(id) => navigate(`/projects/${id}`)}
           onNewProject={() => setNewProject(true)}
-          onCreateFolder={(name, parentId) => mutations.createFolder.mutateAsync({ name, parent_id: parentId })}
-          onRenameFolder={(id, name) => mutations.updateFolder.mutateAsync({ id, name })}
-          onDeleteFolder={(id) => mutations.deleteFolder.mutate(id)}
-          onMoveFolder={(id, parentId) => mutations.updateFolder.mutate({ id, parent_id: parentId })}
+          {...folderActions}
           hideFab={newProject}
           searchRef={searchRef}
         />
@@ -259,7 +302,7 @@ export function ProjectListPage() {
           <NewProjectModal
             onClose={() => setNewProject(false)}
             // Inside a folder the new project is filed there, then opened as usual.
-            onCreated={folderParam !== null ? (project) => { mutations.moveProject.mutate({ projectId: project.id, folderId: folderParam }); navigate(`/projects/${project.id}`); } : undefined}
+            onCreated={phoneFolderId !== null ? (project) => { moveProject({ projectId: project.id, folderId: phoneFolderId }); navigate(`/projects/${project.id}`); } : undefined}
           />
         )}
       </>
@@ -275,9 +318,9 @@ export function ProjectListPage() {
             {/* A truncated list reads "500 of 500+": more projects matched than the server lists. */}
             {t('projectsPdm.catalog.summary', { shown: shown.length, total: catalog?.truncated ? `${items.length}+` : items.length })}
             {' · '}
-            {t('projectsPdm.catalog.inProduction')}: {items.filter((i) => i.open_orders.length > 0).length}
+            {t('projectsPdm.catalog.inProduction')}: {items.filter(isInProduction).length}
             {' · '}
-            {t('projectsPdm.catalog.readyToPrint')}: {items.filter((i) => i.recommended !== null).length}
+            {t('projectsPdm.catalog.readyToPrint')}: {items.filter(isReady).length}
           </p>
         </div>
         {hasPermission('projects:create') && (
@@ -324,26 +367,25 @@ export function ProjectListPage() {
             </span>
           </div>
           <div key={viewKey} className="animate-fade-in max-h-[72vh] overflow-y-auto">
-            {!isLoading && nodes.length === 0 && !creating ? (
+            {loadError ? (
+              <CatalogLoadError onRetry={retry} />
+            ) : isLoading ? (
+              <RowSkeletons thumb="h-10 w-10" />
+            ) : nodes.length === 0 && !creating ? (
               <p className="px-3 py-8 text-center text-sm text-bambu-gray">{filtering ? t('projectsPdm.emptySearch') : t('projectsPdm.empty')}</p>
             ) : (
               <CatalogTree
                 nodes={nodes}
                 folders={folders}
-                q={q}
+                q={debounced}
                 filtering={filtering}
                 selectedId={wide ? selectedId : null}
                 canUpdate={canUpdate}
                 onSelect={select}
-                onToggleFolder={toggleFolder}
                 onSetFolderOpen={setFolderOpen}
                 revealed={revealed}
-                onMoveProject={(projectId, folderId) => mutations.moveProject.mutate({ projectId, folderId })}
-                onCreateFolder={(name, parentId) => mutations.createFolder.mutateAsync({ name, parent_id: parentId })}
-                onRenameFolder={(id, name) => mutations.updateFolder.mutateAsync({ id, name })}
-                onDeleteFolder={(id) => mutations.deleteFolder.mutate(id)}
-                onMoveFolder={(id, parentId) => mutations.updateFolder.mutate({ id, parent_id: parentId })}
-                onDeleteProject={hasPermission('projects:delete') ? (id) => mutations.deleteProject.mutate(id) : undefined}
+                {...folderActions}
+                onDeleteProject={onDeleteProject}
                 creating={creating}
                 onCreatingChange={setCreating}
               />
@@ -355,7 +397,9 @@ export function ProjectListPage() {
             {selected ? (
               <CatalogPane key={selected.id} item={selected} folders={folders} autoOpen={autoOpen}
                 onAutoOpened={() => { setParam('file', null); setParam('tab', null); setParam('v', null); }} />
-            ) : (
+            ) : isLoading ? (
+              <div className="space-y-3" aria-hidden><Skeleton className="h-6 w-1/2 rounded" /><Skeleton className="h-24 w-full rounded-lg" /></div>
+            ) : loadError ? null : (
               <p className="py-12 text-center text-sm text-bambu-gray">{t('projectsPdm.catalog.selectHint')}</p>
             )}
           </section>

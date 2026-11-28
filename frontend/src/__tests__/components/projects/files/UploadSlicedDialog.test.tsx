@@ -164,6 +164,21 @@ describe('UploadSlicedDialog', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('a server failure leaves submit enabled, and the same file can be sent again (D4)', async () => {
+    answer = () => HttpResponse.json({ detail: 'boom' }, { status: 500 });
+    const onClose = vi.fn();
+    render(<Harness onClose={onClose} />);
+    await pickFile('bracket.gcode.3mf');
+    await userEvent.click(screen.getByRole('button', { name: 'Add sliced file' }));
+    await screen.findByRole('alert');
+    const submit = screen.getByRole('button', { name: 'Add sliced file' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    answer = () => HttpResponse.json({ ...failed, slice_status: 'sliced', slice_error: null });
+    await userEvent.click(submit);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(posted).toHaveLength(2);
+  });
+
   it('shows a mismatch field it has no label for by its raw name', async () => {
     answer = () =>
       HttpResponse.json(

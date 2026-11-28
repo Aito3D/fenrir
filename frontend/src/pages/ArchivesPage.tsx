@@ -72,7 +72,7 @@ import { formatDateTime, formatDateOnly, parseUTCDate, type TimeFormat, formatDu
 import { getCurrencySymbol } from '../utils/currency';
 import { getBedTypeInfo } from '../utils/bedType';
 import { splitFilamentTypes } from '../utils/filamentTypes';
-import { invalidateArchiveAndProjectViews } from '../utils/projectQueries';
+import { invalidateArchiveAndProjectViews } from '../components/projects/projectQueries';
 import { assignableProjects } from '../utils/projectTree';
 import { usePageFileDrop } from '../hooks/usePageFileDrop';
 import { useFlipReorder } from '../hooks/useFlipReorder';

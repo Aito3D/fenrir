@@ -47,7 +47,8 @@ export function useCardDrop({
     return () => document.removeEventListener('pointerdown', close);
   }, [chooserOpen, setChoices]);
   // projects:read too: choosing a task needs the order's links (aito:read + projects:read).
-  const canDrop = !disabled && canDropFiles(hasPermission);
+  // Not while a drop is still uploading: a second drop would upload duplicate revisions.
+  const canDrop = !disabled && !busy && canDropFiles(hasPermission);
 
   // Claims every file drag over the card, or the browser opens the file.
   const { dragOver, onDragOver, onDragLeave, onDrop } = useFileDropZone({
@@ -75,10 +76,17 @@ function useCardDropUpload(orderId: number, onExpand: (() => void) | undefined, 
   const { showToast } = useToast();
   const upload = useUploadToTask();
   const acceptsSource = useAcceptsSource();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyState] = useState(false);
+  // Mirrors `busy` synchronously: two drops in one tick both see the first one's claim.
+  const busyRef = useRef(false);
+  const setBusy = (value: boolean) => {
+    busyRef.current = value;
+    setBusyState(value);
+  };
   const [choices, setChoices] = useState<Choice[] | null>(null);
 
   const send = async (taskId: number, project: LinkedProjectRef, files: File[]) => {
+    if (busyRef.current) return;
     setBusy(true);
     try {
       await upload(orderId, taskId, project, files);
@@ -88,6 +96,7 @@ function useCardDropUpload(orderId: number, onExpand: (() => void) | undefined, 
   };
 
   const handleDrop = async (files: File[]) => {
+    if (busyRef.current) return;
     if (!acceptsSource(files)) return; // before asking which task
     setBusy(true);
     let links;

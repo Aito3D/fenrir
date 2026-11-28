@@ -12485,6 +12485,8 @@ export default {
       saveFailed: 'Could not save the folder change',
       moveFailed: 'Could not move the project',
       keyboardHelp: '↑ ↓ move · ↵ open',
+      loadFailed: 'Could not load the projects',
+      parentFolder: 'Parent folder',
       mobile: {
         back: 'Back',
         projectsHere: 'Projects here',
@@ -12604,7 +12606,7 @@ export default {
       details: 'Details',
       outdatedBadge: 'Outdated',
       dropToCreate: 'Drop a .3mf or click',
-      dropToCreateHint: 'Creates a new item',
+      dropToCreateHint: 'Creates a new item, or a new revision of the item with the same name',
     },
     slice: {
       failed: 'Slice failed: {{detail}}',
@@ -12636,6 +12638,7 @@ export default {
       suggestionSimilar: 'Similar title',
       saveTaskFirst: 'Save the task first',
       deliveredFiles: 'Delivered files',
+      deliveredFilesLabel: 'Delivered files:',
       deliveredNone: 'Nothing recorded yet',
       cardWarningOutdated: "A delivered print file is outdated",
       cardWarningNoRevision: "Printing step without a print file",

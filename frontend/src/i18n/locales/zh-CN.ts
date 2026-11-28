@@ -12412,6 +12412,8 @@ export default {
       saveFailed: '无法保存文件夹更改',
       moveFailed: '无法移动项目',
       keyboardHelp: '↑ ↓ 移动 · ↵ 打开',
+      loadFailed: '无法加载项目',
+      parentFolder: '上级文件夹',
       mobile: {
         back: '返回',
         projectsHere: '此处的项目',
@@ -12531,7 +12533,7 @@ export default {
       details: '详情',
       outdatedBadge: '已过时',
       dropToCreate: '拖放 .3mf 或点击',
-      dropToCreateHint: '创建新项目',
+      dropToCreateHint: '创建新项目，或为同名项目添加新修订版',
     },
     slice: {
       failed: '切片失败：{{detail}}',
@@ -12563,6 +12565,7 @@ export default {
       suggestionSimilar: '标题相近',
       saveTaskFirst: '请先保存任务',
       deliveredFiles: '已交付文件',
+      deliveredFilesLabel: '已交付文件：',
       deliveredNone: '尚无记录',
       cardWarningOutdated: "已交付的打印文件已过期",
       cardWarningNoRevision: "打印步骤尚无打印文件",

@@ -12,6 +12,7 @@ import { outdatedParams, revisionLabel } from '../files/revisionLabel';
 import { useProjectTree } from '../projectQueries';
 import { DIALOG_CARD_CLS, DIALOG_CLOSING_CARD_CLS, DIALOG_CLOSING_OVERLAY_CLS, OVERLAY_CLS } from '../dialogStyles';
 import { useDialogExit } from '../useDialogExit';
+import { useFocusTrap } from '../useFocusTrap';
 
 interface Props {
   projectId: number;
@@ -30,6 +31,7 @@ export function PrintRevisionPicker({ projectId, onPick, onClose }: Props) {
   const { closing, requestClose } = useDialogExit(onClose);
   // Escape closes this picker only, never the Aito panel under it.
   useIsolatedEscape(requestClose, dialogRef);
+  useFocusTrap(dialogRef);
   const title = t('projectsPdm.print.pickPrintFile');
 
   const { data: tree, isPending, isError } = useProjectTree(projectId, { retry: false });

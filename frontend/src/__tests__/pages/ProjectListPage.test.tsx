@@ -97,7 +97,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-const list = () => screen.getByRole('listbox', { name: 'Projects' });
+const list = () => screen.getByRole('list', { name: 'Projects' });
 
 // dnd-kit decides what the pointer is over from element rectangles, and jsdom lays nothing out:
 // every tree row (`data-catalog-row`) is given a 48px slot in list order, anything else the
@@ -135,7 +135,7 @@ async function drop(from: Element, to: Element, settled: () => void) {
   await waitFor(() => expect(document.body).not.toHaveClass('catalog-dragging'));
 }
 const targeted = (el: Element) => expect(el).toHaveClass('ring-bambu-green');
-const rowNames = () => within(list()).getAllByRole('option').map((o) => o.getAttribute('data-testid'));
+const rowNames = () => [...list().querySelectorAll('[data-project-row]')].map((o) => o.getAttribute('data-testid'));
 
 describe('ProjectListPage (catalog)', () => {
   it('shows the folder tree with counts, projects filed inside, and the unfiled ones last', async () => {
@@ -204,9 +204,13 @@ describe('ProjectListPage (catalog)', () => {
     render(<ProjectListPage />);
     await screen.findByTestId('catalog-row-1');
     // Wait for the selection to be RENDERED (the URL changes before React re-renders the page).
-    await waitFor(() => expect(screen.getByTestId('catalog-row-1')).toHaveAttribute('aria-selected', 'true'));
+    await waitFor(() => expect(screen.getByTestId('catalog-row-1')).toHaveAttribute('aria-current', 'true'));
+    // The selected row is the list's one Tab stop.
+    expect(screen.getByTestId('catalog-row-1')).toHaveAttribute('tabindex', '0');
+    expect(screen.getByTestId('catalog-row-2')).toHaveAttribute('tabindex', '-1');
     fireEvent.keyDown(screen.getByTestId('catalog-row-1'), { key: 'ArrowDown' });
     await waitFor(() => expect(window.location.search).toBe('?project=2'));
+    expect(screen.getByTestId('catalog-row-2')).toHaveFocus();
     fireEvent.keyDown(screen.getByTestId('catalog-row-2'), { key: 'ArrowUp' });
     await waitFor(() => expect(window.location.search).toBe('?project=1'));
     fireEvent.keyDown(screen.getByTestId('catalog-row-1'), { key: '/' });
@@ -218,7 +222,7 @@ describe('ProjectListPage (catalog)', () => {
     await screen.findByTestId('catalog-row-1');
     await userEvent.click(screen.getByRole('button', { name: 'New folder' }));
     await userEvent.type(screen.getByLabelText('Folder name'), 'Accessories');
-    await userEvent.selectOptions(screen.getByLabelText('At the top'), '1');
+    await userEvent.selectOptions(screen.getByLabelText('Parent folder'), '1');
     await userEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(calls).toEqual(['create:{"name":"Accessories","parent_id":1}']));
     await waitFor(() => expect(screen.queryByLabelText('Folder name')).not.toBeInTheDocument());
@@ -355,11 +359,79 @@ describe('ProjectListPage (catalog)', () => {
     expect(await screen.findByText('Project deleted')).toBeInTheDocument();
   });
 
-  it('a user who may not delete projects gets no row menu', async () => {
+  it('a user who may not delete projects gets a row menu without Delete; a read-only one gets none', async () => {
     granted = new Set(['projects:read', 'projects:update']);
+    const { unmount } = render(<ProjectListPage />);
+    await screen.findByTestId('catalog-row-1');
+    await userEvent.click(within(screen.getByTestId('catalog-row-1')).getByRole('button', { name: 'Project actions' }));
+    expect(await screen.findByRole('button', { name: 'Move to folder…' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete project' })).not.toBeInTheDocument();
+    unmount();
+    granted = new Set(['projects:read']);
     render(<ProjectListPage />);
     await screen.findByTestId('catalog-row-1');
     expect(screen.queryByRole('button', { name: 'Project actions' })).not.toBeInTheDocument();
+  });
+
+  it('the project menu files a project without a drag, back to the top level too', async () => {
+    render(<ProjectListPage />);
+    await screen.findByTestId('catalog-row-1');
+    const openMenu = () => userEvent.click(within(screen.getByTestId('catalog-row-1')).getByRole('button', { name: 'Project actions' }));
+    await openMenu();
+    // The menu takes focus on its first entry.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open project' })).toHaveFocus());
+    await userEvent.click(await screen.findByRole('button', { name: 'Move to folder…' }));
+    const select = screen.getByRole('combobox', { name: 'Move to folder…' });
+    expect(select).toHaveFocus();
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['At the top', 'Car', 'Car › Wheel cap', 'Labels']);
+    await userEvent.selectOptions(select, '3');
+    await waitFor(() => expect(calls).toEqual(['move:1:{"folder_id":3}']));
+    expect(screen.queryByRole('combobox', { name: 'Move to folder…' })).not.toBeInTheDocument();
+    await openMenu();
+    await userEvent.click(await screen.findByRole('button', { name: 'Move to folder…' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Move to folder…' }), '');
+    await waitFor(() => expect(calls).toContain('move:1:{"folder_id":null}'));
+  });
+
+  it('with every project filed, a drag still offers the top level to drop on', async () => {
+    server.use(http.get('/api/v1/projects/catalog', () => HttpResponse.json({ items: ITEMS.slice(0, 3) })));
+    render(<ProjectListPage />);
+    await screen.findByTestId('catalog-row-3');
+    expect(screen.queryByTestId('catalog-unfiled')).not.toBeInTheDocument();
+    await dragOver(screen.getByTestId('catalog-row-3'), screen.getByTestId('catalog-folder-3'));
+    const unfiled = await screen.findByTestId('catalog-unfiled');
+    fireEvent.mouseMove(document, mid(unfiled));
+    await waitFor(() => expect(unfiled).toHaveClass('bg-bambu-green/15'));
+    fireEvent.mouseUp(document, mid(unfiled));
+    await waitFor(() => expect(calls).toEqual(['move:3:{"folder_id":null}']));
+  });
+
+  it('Enter and the arrows act from a row or the search only: not from a menu button or a dialog', async () => {
+    render(<ProjectListPage />);
+    await screen.findByTestId('catalog-row-1');
+    await waitFor(() => expect(screen.getByTestId('catalog-row-1')).toHaveAttribute('aria-current', 'true'));
+    const menuButton = within(screen.getByTestId('catalog-row-1')).getByRole('button', { name: 'Project actions' });
+    fireEvent.keyDown(menuButton, { key: 'Enter' });
+    fireEvent.keyDown(menuButton, { key: 'ArrowDown' });
+    const newFolder = screen.getByRole('button', { name: 'New folder' });
+    fireEvent.keyDown(newFolder, { key: 'Enter' });
+    expect(window.location.pathname).toBe('/projects');
+    expect(window.location.search).toBe('?project=1');
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'ArrowDown' });
+    await waitFor(() => expect(window.location.search).toBe('?project=2'));
+    fireEvent.keyDown(screen.getByTestId('catalog-row-4'), { key: 'Enter' });
+    expect(window.location.pathname).toBe('/projects/4');
+  });
+
+  it('a failed catalog says so and retries, instead of reading as "no projects"', async () => {
+    let fail = true;
+    server.use(http.get('/api/v1/projects/catalog', () => (fail ? new HttpResponse(null, { status: 500 }) : HttpResponse.json({ items: ITEMS }))));
+    render(<ProjectListPage />);
+    expect(await screen.findByText('Could not load the projects', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByText('No projects yet')).not.toBeInTheDocument();
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByTestId('catalog-row-1')).toBeInTheDocument();
   });
 
   it('on a narrow screen a row opens the project page instead of a pane', async () => {
@@ -367,6 +439,11 @@ describe('ProjectListPage (catalog)', () => {
     render(<ProjectListPage />);
     await screen.findByTestId('catalog-row-1');
     expect(screen.queryByTestId('catalog-pane')).not.toBeInTheDocument();
+    // No selection is shown here, so the arrows move none.
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'ArrowDown' });
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' });
+    expect(window.location.pathname).toBe('/projects');
+    expect(window.location.search).toBe('');
     await userEvent.click(screen.getByTestId('catalog-row-2'));
     expect(window.location.pathname).toBe('/projects/2');
   });
@@ -390,7 +467,7 @@ describe('ProjectListPage (catalog)', () => {
     expect(window.location.search).not.toContain('folder=');
     await userEvent.click(screen.getByRole('button', { name: 'Car' }));
     await userEvent.click(screen.getByRole('button', { name: 'Wheel cap' }));
-    await userEvent.click(within(screen.getByTestId('catalog-mobile-row-2')).getByRole('button'));
+    await userEvent.click(within(screen.getByTestId('catalog-mobile-row-2')).getByRole('button', { name: /Toyota Wheel Cap/ }));
     expect(window.location.pathname).toBe('/projects/2');
   });
 
@@ -420,6 +497,16 @@ describe('ProjectListPage (catalog)', () => {
     await waitFor(() => expect(calls).toContain('delete:3'));
     await userEvent.type(screen.getByRole('searchbox', { name: /^Search code, title/ }), 'cap');
     await waitFor(() => expect(window.location.search).toContain('q=cap'));
+  });
+
+  it('on a phone the project ⋯ sheet files a project in a folder', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => mediaQuery(query === '(max-width: 767px)')));
+    render(<ProjectListPage />);
+    await userEvent.click(within(await screen.findByTestId('catalog-mobile-row-4')).getByRole('button', { name: 'Project actions' }));
+    const sheet = screen.getByTestId('catalog-project-sheet');
+    await userEvent.selectOptions(within(sheet).getByRole('combobox', { name: 'Move to folder…' }), '3');
+    await waitFor(() => expect(calls).toEqual(['move:4:{"folder_id":3}']));
+    await waitFor(() => expect(screen.queryByTestId('catalog-project-sheet')).not.toBeInTheDocument());
   });
 
   it('shows the empty-search message', async () => {

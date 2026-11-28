@@ -7,7 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import type { Archive } from '../api/client';
 import { Button } from './Button';
 import { PrintLogTable } from './PrintLogTable';
-import { invalidateArchiveAndProjectViews } from '../utils/projectQueries';
+import { invalidateArchiveAndProjectViews } from './projects/projectQueries';
 import { assignableProjects } from '../utils/projectTree';
 import { verdictSourceKey } from '../utils/verdictSource';
 import { NumberInput } from './NumberInput';

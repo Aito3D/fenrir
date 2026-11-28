@@ -12414,6 +12414,8 @@ export default {
       saveFailed: 'Não foi possível salvar a alteração da pasta',
       moveFailed: 'Não foi possível mover o projeto',
       keyboardHelp: '↑ ↓ mover · ↵ abrir',
+      loadFailed: 'Não foi possível carregar os projetos',
+      parentFolder: 'Pasta pai',
       mobile: {
         back: 'Voltar',
         projectsHere: 'Projetos aqui',
@@ -12533,7 +12535,7 @@ export default {
       details: 'Detalhes',
       outdatedBadge: 'Desatualizado',
       dropToCreate: 'Solte um .3mf ou clique',
-      dropToCreateHint: 'Cria um novo item',
+      dropToCreateHint: 'Cria um novo item, ou uma nova revisão do item com o mesmo nome',
     },
     slice: {
       failed: 'Falha ao fatiar: {{detail}}',
@@ -12565,6 +12567,7 @@ export default {
       suggestionSimilar: 'Título parecido',
       saveTaskFirst: 'Salve a tarefa primeiro',
       deliveredFiles: 'Arquivos entregues',
+      deliveredFilesLabel: 'Arquivos entregues:',
       deliveredNone: 'Nada registrado ainda',
       cardWarningOutdated: "Um arquivo de impressão entregue está desatualizado",
       cardWarningNoRevision: "Etapa de impressão sem arquivo de impressão",

@@ -12437,6 +12437,8 @@ export default {
       saveFailed: 'No se pudo guardar el cambio de carpeta',
       moveFailed: 'No se pudo mover el proyecto',
       keyboardHelp: '↑ ↓ mover · ↵ abrir',
+      loadFailed: 'No se pudieron cargar los proyectos',
+      parentFolder: 'Carpeta principal',
       mobile: {
         back: 'Atrás',
         projectsHere: 'Proyectos aquí',
@@ -12556,7 +12558,7 @@ export default {
       details: 'Detalles',
       outdatedBadge: 'Desactualizado',
       dropToCreate: 'Suelta un .3mf o haz clic',
-      dropToCreateHint: 'Crea un elemento nuevo',
+      dropToCreateHint: 'Crea un elemento nuevo, o una nueva revisión del elemento con el mismo nombre',
     },
     slice: {
       failed: 'Error al laminar: {{detail}}',
@@ -12588,6 +12590,7 @@ export default {
       suggestionSimilar: 'Título parecido',
       saveTaskFirst: 'Guarda primero la tarea',
       deliveredFiles: 'Archivos entregados',
+      deliveredFilesLabel: 'Archivos entregados:',
       deliveredNone: 'Nada registrado todavía',
       cardWarningOutdated: "Un archivo de impresión entregado está desactualizado",
       cardWarningNoRevision: "Paso de impresión sin archivo de impresión",

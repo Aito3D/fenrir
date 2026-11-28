@@ -49,7 +49,11 @@ export function UploadSlicedDialog({ revision, actions, onClose }: Props) {
   const dialogRef = useRef<HTMLFormElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ message?: string; mismatches?: Mismatch[] } | null>(null);
+  // The server's refusal (network, 500, mismatches): shown, but the same file can be sent again.
+  const [serverError, setServerError] = useState<{ message?: string; mismatches?: Mismatch[] } | null>(null);
+  // Local validation: only a sliced file may be sent; this one blocks submit until another is picked.
+  const notSliced = file !== null && !isSlicedFilename(file.name);
+  const error = notSliced ? { message: t('projectsPdm.slice.uploadNotSliced') } : serverError;
   const { closing, requestClose } = useDialogExit(onClose);
   useIsolatedEscape(() => { if (!busy) requestClose(); }, dialogRef);
   const title = t('projectsPdm.slice.uploadTitle');
@@ -57,25 +61,21 @@ export function UploadSlicedDialog({ revision, actions, onClose }: Props) {
 
   const pick = (picked: File | null) => {
     setFile(picked);
-    setError(picked && !isSlicedFilename(picked.name) ? { message: t('projectsPdm.slice.uploadNotSliced') } : null);
+    setServerError(null);
   };
 
   const submit = async () => {
-    if (!file || busy) return;
-    if (!isSlicedFilename(file.name)) {
-      setError({ message: t('projectsPdm.slice.uploadNotSliced') });
-      return;
-    }
+    if (!file || busy || notSliced) return;
     setBusy(true);
-    setError(null);
+    setServerError(null);
     try {
       await actions.uploadSlicedFile(revision.id, file);
       showToast(t('projectsPdm.slice.uploadDone'), 'success');
       requestClose();
     } catch (e) {
       const mismatches = mismatchesOf(e);
-      if (mismatches) setError({ mismatches });
-      else setError({ message: e instanceof Error && e.message ? e.message : t('projectsPdm.slice.uploadFailed') });
+      if (mismatches) setServerError({ mismatches });
+      else setServerError({ message: e instanceof Error && e.message ? e.message : t('projectsPdm.slice.uploadFailed') });
       setBusy(false);
     }
   };
@@ -119,7 +119,7 @@ export function UploadSlicedDialog({ revision, actions, onClose }: Props) {
         )}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={requestClose} disabled={busy}>{t('common.cancel')}</Button>
-          <Button type="submit" disabled={!file || busy || !!error?.message}>
+          <Button type="submit" disabled={!file || busy || notSliced}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Upload className="h-4 w-4" aria-hidden />}
             {t('projectsPdm.slice.uploadSubmit')}
           </Button>

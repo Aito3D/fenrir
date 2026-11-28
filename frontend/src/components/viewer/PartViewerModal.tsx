@@ -121,7 +121,7 @@ function ToolButton({ label, pressed, onClick, side = 'top', children, testId }:
 export function PartViewerModal({ subject, title, onClose, onPrint, onOpenInSlicer, onDownload, onSliceWithFenrir, onSnapshot, printed = 0, initialTab, initialPlate = null, initialState = null }: PartViewerModalProps) {
   const { t } = useTranslation();
   const { showToast } = useToast();
-  const { hasPermission, hasAnyPermission } = useAuth();
+  const { user, hasPermission, hasAnyPermission } = useAuth();
   const { data: settings } = useUiSettings();
   const calcConfig = useCalcConfig();
   const fullscreen = usePreviewFullscreen();
@@ -802,6 +802,7 @@ export function PartViewerModal({ subject, title, onClose, onPrint, onOpenInSlic
             onShowToolpath={hasToolpath ? () => setTab('toolpath') : null}
             pins={pinsQuery.data ?? []}
             onDeletePin={canPin ? (id) => removePin.mutate(id) : null}
+            canDeletePin={(pin) => hasPermission('projects:delete') || !user || pin.created_by === user.username}
             files={sources?.files ?? []}
             onDownload={onDownload ?? (subject.kind === 'library' ? () => window.open(api.getLibraryFileDownloadUrl(subject.fileId), '_blank', 'noopener') : null)}
             meta={{ by: subject.kind === 'revision' ? subject.revision.created_by : null, date: subject.kind === 'revision' ? new Date(subject.revision.created_at).toLocaleDateString() : null, printed }}

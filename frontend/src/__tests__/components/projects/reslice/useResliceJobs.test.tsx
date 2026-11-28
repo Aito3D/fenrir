@@ -168,6 +168,13 @@ describe('useResliceJobs', () => {
     await waitFor(() => expect(result.current.runFor(20)?.error).toBe('Unknown error'), POLL_WAIT);
   });
 
+  it('treats a completed job without a revision as an error, not a run that polls forever', async () => {
+    const { result } = renderHook(() => useResliceJobs(7), { wrapper });
+    await act(() => result.current.start(20, 1, 50, 3, undefined));
+    jobState = { ...jobState, status: 'completed', result: null, error_detail: '' } as typeof jobState;
+    await waitFor(() => expect(result.current.runFor(20)?.error).toBe('Unknown error'), POLL_WAIT);
+  });
+
   it('resets the percent to null when a running job reports no progress', async () => {
     const { result } = renderHook(() => useResliceJobs(7), { wrapper });
     await act(() => result.current.start(20, 1, 50, 3, undefined));

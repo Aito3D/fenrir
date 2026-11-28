@@ -4,7 +4,7 @@ import { ProjectOrdersCard } from '../components/projects/aito/ProjectOrdersCard
 import { useState, useMemo } from 'react';
 import DOMPurify from 'dompurify';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
@@ -26,7 +26,7 @@ import {
   Info,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { projectKeys } from '../components/projects/projectQueries';
+import { invalidateProjectViews, projectKeys, useInvalidateProjects } from '../components/projects/projectQueries';
 import { parseUTCDate, formatDateOnly, type TimeFormat } from '../utils/date';
 import type { Archive, ProjectUpdate, LibraryFileListItem } from '../api/client';
 import { Button } from '../components/Button';
@@ -74,7 +74,7 @@ function ArchiveGrid({ archives, t }: { archives: Archive[]; t: TFunction }) {
         <Link
           key={archive.id}
           to={`/archives?highlight=${archive.id}`}
-          title={archive.revision_label ? `${archive.print_name || 'Unknown'} · ${revisionCaption(archive, t)}` : undefined}
+          title={archive.revision_label ? `${archive.print_name || t('common.unknown')} · ${revisionCaption(archive, t)}` : undefined}
           className="group relative aspect-square rounded-lg bg-bambu-dark border border-bambu-dark-tertiary overflow-hidden hover:border-bambu-green transition-colors"
         >
           {archive.thumbnail_path ? (
@@ -101,8 +101,8 @@ function ArchiveGrid({ archives, t }: { archives: Archive[]; t: TFunction }) {
             </div>
           )}
 
-          {/* Name overlay on hover */}
-          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-2 opacity-0 group-hover:opacity-100 transition-opacity">
+          {/* Name overlay: always shown on touch screens and below md, on hover or focus otherwise */}
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-2 transition-opacity md:can-hover:opacity-0 md:can-hover:group-hover:opacity-100 md:can-hover:group-focus-visible:opacity-100">
             <p className="text-xs text-white truncate">{archive.print_name || t('common.unknown')}</p>
             {archive.revision_label && (
               <p data-testid={`archive-revision-${archive.id}`} className="text-[10px] text-white/80 truncate">
@@ -154,8 +154,10 @@ export function ProjectDetailPage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const invalidateProjects = useInvalidateProjects();
   const { showToast } = useToast();
   const { hasPermission } = useAuth();
+  const [exporting, setExporting] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [headerEditing, setHeaderEditing] = useState(false);
   const [showLabelModal, setShowLabelModal] = useState(false);
@@ -172,15 +174,18 @@ export function ProjectDetailPage() {
   });
 
   const { data: archives, isLoading: archivesLoading } = useQuery({
-    queryKey: ['project-archives', projectId],
+    queryKey: projectKeys.archives(projectId),
     queryFn: () => api.getProjectArchives(projectId),
     enabled: projectId > 0,
   });
 
+  // The rail previews the first 20 events; "Show all" fetches up to the server's cap.
+  const [timelineLimit, setTimelineLimit] = useState(20);
   const { data: timeline, isLoading: timelineLoading } = useQuery({
-    queryKey: ['project-timeline', projectId],
-    queryFn: () => api.getProjectTimeline(projectId, 20),
+    queryKey: [...projectKeys.timeline(projectId), timelineLimit],
+    queryFn: () => api.getProjectTimeline(projectId, timelineLimit),
     enabled: projectId > 0,
+    placeholderData: keepPreviousData,
   });
 
   const { data: settings } = useUiSettings();
@@ -198,16 +203,15 @@ export function ProjectDetailPage() {
     return Math.min(...printable.map((f) => Math.min(progressByFileId.get(f.id) ?? 0, target)));
   }, [project?.target_sets, allProjectFiles, progressByFileId]);
 
-  const currency = getCurrencySymbol(settings?.currency || 'USD');
+  const currencyCode = settings?.currency || 'USD';
+  const currency = getCurrencySymbol(currencyCode);
   const timeFormat: TimeFormat = settings?.time_format || 'system';
 
+  // Shared by the notes and the Edit modal: each call closes only its own editor (mutate's onSuccess).
   const updateMutation = useMutation({
     mutationFn: (data: ProjectUpdate) => api.updateProject(projectId, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: projectKeys.project(projectId) });
-      queryClient.invalidateQueries({ queryKey: projectKeys.projects() });
-      setShowEditModal(false);
-      setEditingNotes(false);
+      invalidateProjects(projectId);
       showToast(t('projectDetail.toast.projectUpdated'), 'success');
     },
     onError: (error: Error) => {
@@ -221,7 +225,7 @@ export function ProjectDetailPage() {
   };
 
   const handleSaveNotes = () => {
-    updateMutation.mutate({ notes: notesContent });
+    updateMutation.mutate({ notes: notesContent }, { onSuccess: () => setEditingNotes(false) });
   };
 
   const handleCancelNotes = () => {
@@ -230,6 +234,8 @@ export function ProjectDetailPage() {
   };
 
   const handleExportProject = async () => {
+    if (exporting) return;
+    setExporting(true);
     try {
       const { blob, filename } = await api.exportProjectZip(Number(projectId));
       const url = URL.createObjectURL(blob);
@@ -237,10 +243,13 @@ export function ProjectDetailPage() {
       a.href = url;
       a.download = filename || `${project?.name || 'project'}_${new Date().toISOString().split('T')[0]}.zip`;
       a.click();
-      URL.revokeObjectURL(url);
+      // Revoked a beat later: some browsers start the download after click() returns.
+      setTimeout(() => URL.revokeObjectURL(url), 0);
       showToast(t('projectDetail.toast.projectExported'), 'success');
     } catch (error) {
       showToast((error as Error).message, 'error');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -248,7 +257,7 @@ export function ProjectDetailPage() {
   const createTemplateMutation = useMutation({
     mutationFn: () => api.createTemplateFromProject(projectId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: projectKeys.projects() });
+      invalidateProjects();
       showToast(t('projectDetail.toast.templateCreated'), 'success');
     },
     onError: (error: Error) => showToast(error.message, 'error'),
@@ -386,10 +395,11 @@ export function ProjectDetailPage() {
               variant="secondary"
               className="flex-1 sm:flex-none"
               onClick={handleExportProject}
-              disabled={!hasPermission('projects:read')}
+              disabled={!hasPermission('projects:read') || exporting}
+              aria-busy={exporting}
               title={!hasPermission('projects:read') ? t('projectDetail.noExportPermission') : t('projectDetail.exportProject')}
             >
-              <Download className="w-4 h-4 mr-2" />
+              {exporting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Download className="w-4 h-4 mr-2" />}
               {t('projectDetail.export')}
             </Button>
             <Button
@@ -453,7 +463,7 @@ export function ProjectDetailPage() {
             )}
           </ProjectPanel>
 
-          {children.length > 0 && <SubProjectsPanel subProjects={children} currency={currency} />}
+          {children.length > 0 && <SubProjectsPanel subProjects={children} currency={currencyCode} />}
 
           {/* Linked File Manager folders with their printable files */}
           {folders.length > 0 && (
@@ -469,7 +479,13 @@ export function ProjectDetailPage() {
         </div>
 
         <aside className="min-w-0 space-y-5 animate-rise-lg [--enter-delay:160ms]" data-testid="project-rail">
-          <ProjectActivityRail events={timeline} isLoading={timelineLoading} timeFormat={timeFormat} />
+          <ProjectActivityRail
+            events={timeline}
+            isLoading={timelineLoading}
+            timeFormat={timeFormat}
+            limit={timelineLimit}
+            onShowAll={() => setTimelineLimit(500)}
+          />
 
           <ProjectPanel icon={Info} title={t('projectDetail.details.title')} testId="project-details">
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
@@ -580,7 +596,7 @@ export function ProjectDetailPage() {
             archives: [],
           }}
           onClose={() => setShowEditModal(false)}
-          onSave={(data) => updateMutation.mutate(data as ProjectUpdate)}
+          onSave={(data) => updateMutation.mutate(data as ProjectUpdate, { onSuccess: () => setShowEditModal(false) })}
           isLoading={updateMutation.isPending}
         />
       )}
@@ -604,6 +620,7 @@ export function ProjectDetailPage() {
             setPrintFile(null);
             queryClient.invalidateQueries({ queryKey: ['archives'] });
             queryClient.invalidateQueries({ queryKey: ['queue'] });
+            void invalidateProjectViews(queryClient);
           }}
         />
       )}

@@ -6,7 +6,7 @@ import { api } from '../api/client';
 import { Card, CardContent } from './Card';
 import { Button } from './Button';
 import { useToast } from '../contexts/ToastContext';
-import { invalidateArchiveAndProjectViews } from '../utils/projectQueries';
+import { invalidateArchiveAndProjectViews } from './projects/projectQueries';
 import { assignableProjects } from '../utils/projectTree';
 
 interface BatchProjectModalProps {
@@ -77,8 +77,9 @@ export function BatchProjectModal({ selectedIds, onClose }: BatchProjectModalPro
       }
       return selectedIds.length;
     },
+    // A partial failure has still changed some archives: refresh either way.
+    onSettled: () => invalidateProjectQueries(),
     onSuccess: (count) => {
-      invalidateProjectQueries();
       showToast(t('archives.batchProject.removed', { count }));
       onClose();
     },
@@ -105,8 +106,9 @@ export function BatchProjectModal({ selectedIds, onClose }: BatchProjectModalPro
               onClick={onClose}
               className="text-bambu-gray hover:text-white transition-colors"
               disabled={isPending}
+              aria-label={t('common.close')}
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" aria-hidden />
             </button>
           </div>
 
@@ -184,7 +186,7 @@ export function BatchProjectModal({ selectedIds, onClose }: BatchProjectModalPro
                       <p className="text-white font-medium truncate">{project.name}</p>
                       <p className="text-sm text-bambu-gray truncate">
                         {t('archives.batchProject.archiveCount', { count: project.archive_count })}
-                        {project.status && ` • ${project.status}`}
+                        {project.status && ` • ${t(`projectDetail.status.${project.status}`, { defaultValue: project.status })}`}
                       </p>
                     </div>
                     {assignMutation.isPending && assignMutation.variables === project.id && (

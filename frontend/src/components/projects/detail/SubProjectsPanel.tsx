@@ -5,8 +5,10 @@ import type { ProjectChildPreview } from '../../../api/client';
 import { ProjectPanel } from './ProjectPanel';
 import { StatusBadge } from './StatusBadge';
 import { formatFilament } from './format';
+import { formatMoney } from '../../../utils/pricing';
 
-/** The project's direct sub-projects, one link row each with its own branch's figures (#1264). */
+/** The project's direct sub-projects, one link row each with its own branch's figures (#1264).
+ *  `currency` is the ISO code (formatMoney). */
 export function SubProjectsPanel({ subProjects, currency }: { subProjects: ProjectChildPreview[]; currency: string }) {
   const { t } = useTranslation();
   return (
@@ -46,7 +48,7 @@ export function SubProjectsPanel({ subProjects, currency }: { subProjects: Proje
                 <span className="hidden md:inline">{formatFilament(child.total_filament_grams)}</span>
               )}
               {child.total_cost > 0 && (
-                <span className="hidden md:inline">{currency}{child.total_cost.toFixed(2)}</span>
+                <span className="hidden md:inline">{formatMoney(child.total_cost, currency)}</span>
               )}
               {child.progress_percent !== null && (
                 <span>{child.progress_percent.toFixed(0)}%</span>

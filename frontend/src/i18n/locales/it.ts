@@ -12414,6 +12414,8 @@ export default {
       saveFailed: 'Impossibile salvare la modifica della cartella',
       moveFailed: 'Impossibile spostare il progetto',
       keyboardHelp: '↑ ↓ sposta · ↵ apri',
+      loadFailed: 'Impossibile caricare i progetti',
+      parentFolder: 'Cartella principale',
       mobile: {
         back: 'Indietro',
         projectsHere: 'Progetti qui',
@@ -12533,7 +12535,7 @@ export default {
       details: 'Dettagli',
       outdatedBadge: 'Superato',
       dropToCreate: 'Rilascia un .3mf o fai clic',
-      dropToCreateHint: 'Crea un nuovo elemento',
+      dropToCreateHint: 'Crea un nuovo elemento, o una nuova revisione dell\'elemento con lo stesso nome',
     },
     slice: {
       failed: 'Elaborazione non riuscita: {{detail}}',
@@ -12565,6 +12567,7 @@ export default {
       suggestionSimilar: 'Titolo simile',
       saveTaskFirst: 'Salva prima l\'attività',
       deliveredFiles: 'File consegnati',
+      deliveredFilesLabel: 'File consegnati:',
       deliveredNone: 'Ancora nulla registrato',
       cardWarningOutdated: "Un file di stampa consegnato è obsoleto",
       cardWarningNoRevision: "Fase di stampa senza file di stampa",

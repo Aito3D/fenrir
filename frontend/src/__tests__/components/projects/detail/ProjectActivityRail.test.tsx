@@ -2,8 +2,8 @@
  *  (`animate-rise`); the first load, a loading -> loaded transition and a refetch of the same
  *  events do not. Timestamps are years in the past, so every event sits under "Earlier" whatever
  *  the clock says (no fake timers needed). */
-import { describe, it, expect } from 'vitest';
-import { screen } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { fireEvent, screen } from '@testing-library/react';
 import { render } from '../../../utils';
 import { ProjectActivityRail } from '../../../../components/projects/detail/ProjectActivityRail';
 import type { TimelineEvent } from '../../../../api/client';
@@ -78,5 +78,24 @@ describe('ProjectActivityRail arrivals', () => {
     rerender(rail([...base(), ev('Queued bracket', '2020-03-01T10:00:00Z', { description: 'second plate' })]));
     expect(risen()).toEqual(['Queued bracket']);
     expect(screen.getByText('second plate').closest('li')).toHaveClass('animate-rise');
+  });
+});
+
+describe('ProjectActivityRail keys and Show all', () => {
+  it('renders two identical events as two rows (unique keys)', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(rail([ev('Queued bracket', '2020-03-01T10:00:00Z'), ev('Queued bracket', '2020-03-01T10:00:00Z')]));
+    expect(screen.getAllByTestId('activity-event')).toHaveLength(2);
+    expect(errors.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false);
+    errors.mockRestore();
+  });
+
+  it('says "N+" when the page may have more, and asks for the rest on Show all', async () => {
+    const onShowAll = vi.fn();
+    const events = Array.from({ length: 20 }, (_, i) => ev(`E${i}`, `2020-03-01T10:${String(59 - i).padStart(2, '0')}:00Z`));
+    render(<ProjectActivityRail events={events} isLoading={false} timeFormat="24h" limit={20} onShowAll={onShowAll} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show all (20+)' }));
+    expect(onShowAll).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByTestId('activity-event')).toHaveLength(20);
   });
 });

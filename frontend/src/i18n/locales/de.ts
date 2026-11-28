@@ -12429,6 +12429,8 @@ export default {
       saveFailed: 'Ordneränderung konnte nicht gespeichert werden',
       moveFailed: 'Projekt konnte nicht verschoben werden',
       keyboardHelp: '↑ ↓ bewegen · ↵ öffnen',
+      loadFailed: 'Projekte konnten nicht geladen werden',
+      parentFolder: 'Übergeordneter Ordner',
       mobile: {
         back: 'Zurück',
         projectsHere: 'Projekte hier',
@@ -12548,7 +12550,7 @@ export default {
       details: 'Einzelheiten',
       outdatedBadge: 'Veraltet',
       dropToCreate: '.3mf ablegen oder klicken',
-      dropToCreateHint: 'Erstellt ein neues Element',
+      dropToCreateHint: 'Erstellt ein neues Element oder eine neue Revision des gleichnamigen Elements',
     },
     slice: {
       failed: 'Slicen fehlgeschlagen: {{detail}}',
@@ -12580,6 +12582,7 @@ export default {
       suggestionSimilar: 'Ähnlicher Titel',
       saveTaskFirst: 'Speichern Sie zuerst die Aufgabe',
       deliveredFiles: 'Gelieferte Dateien',
+      deliveredFilesLabel: 'Gelieferte Dateien:',
       deliveredNone: 'Noch nichts erfasst',
       cardWarningOutdated: "Eine gelieferte Druckdatei ist veraltet",
       cardWarningNoRevision: "Druckschritt ohne Druckdatei",

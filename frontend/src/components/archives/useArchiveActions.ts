@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import type { Archive } from '../../api/client';
 import type { PlateMetadata } from '../../types/plates';
-import { invalidateArchiveAndProjectViews } from '../../utils/projectQueries';
+import { invalidateArchiveAndProjectViews } from '../projects/projectQueries';
 import { verdictSourceKey } from '../../utils/verdictSource';
 import { useToast } from '../../contexts/ToastContext';
 import { useAuth } from '../../contexts/AuthContext';

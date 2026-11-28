@@ -1,6 +1,7 @@
 /** T-528: a file action, a hand-sliced upload and a slice landing refresh the catalog row
  *  (files count, recommended file, thumbnail) beside the project tree; never the folder counts,
- *  which no file action changes. */
+ *  which no file action changes. File actions go through invalidateProjectViews (prefix keys),
+ *  so the activity rail and KPIs refresh too (audit D6). */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -30,7 +31,8 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 );
 const invalidated = (spy: ReturnType<typeof vi.spyOn>) =>
   spy.mock.calls.map(([filters]) => JSON.stringify((filters as { queryKey: unknown }).queryKey));
-const TREE = JSON.stringify(projectKeys.tree(7));
+const TREE = JSON.stringify(['project-tree']);
+const TIMELINE = JSON.stringify(['project-timeline']);
 const CATALOG = JSON.stringify(catalogKeys.all());
 const FOLDERS = JSON.stringify(catalogKeys.folders());
 
@@ -46,7 +48,7 @@ describe('file actions refresh the catalog, not the folders (T-528)', () => {
     const spy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useFileActions(7), { wrapper });
     await act(() => result.current.setStatus(2, 'valide'));
-    expect(invalidated(spy).sort()).toEqual([CATALOG, TREE].sort());
+    expect(invalidated(spy)).toEqual(expect.arrayContaining([CATALOG, TREE, TIMELINE]));
     expect(invalidated(spy)).not.toContain(FOLDERS);
   });
 
@@ -55,7 +57,7 @@ describe('file actions refresh the catalog, not the folders (T-528)', () => {
     const spy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useFileActions(7), { wrapper });
     await act(() => result.current.deleteItem(20));
-    expect(invalidated(spy).sort()).toEqual([CATALOG, TREE].sort());
+    expect(invalidated(spy)).toEqual(expect.arrayContaining([CATALOG, TREE, TIMELINE]));
     expect(invalidated(spy)).not.toContain(FOLDERS);
   });
 
@@ -64,7 +66,7 @@ describe('file actions refresh the catalog, not the folders (T-528)', () => {
     const spy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useFileActions(7), { wrapper });
     await act(() => expect(result.current.uploadSlicedFile(3, new File(['x'], 'a.gcode.3mf'))).rejects.toThrow('refused'));
-    expect(invalidated(spy).sort()).toEqual([CATALOG, TREE].sort());
+    expect(invalidated(spy)).toEqual(expect.arrayContaining([CATALOG, TREE, TIMELINE]));
     expect(invalidated(spy)).not.toContain(FOLDERS);
   });
 
