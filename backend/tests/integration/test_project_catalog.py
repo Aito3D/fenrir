@@ -343,3 +343,27 @@ async def test_unknown_folder_is_404_on_patch_and_delete(async_client: AsyncClie
 
     assert (patched.status_code, patched.json()["detail"]) == (404, "Folder not found")
     assert (deleted.status_code, deleted.json()["detail"]) == (404, "Folder not found")
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_catalog_cut_keeps_the_rows_with_the_newest_activity(async_client: AsyncClient, db_session, monkeypatch):
+    """The limit cuts on last_activity, the key the rows are sorted by: an old project with a fresh
+    revision outranks newer projects without one."""
+    from backend.app.services import project_catalog
+
+    monkeypatch.setattr(project_catalog, "CATALOG_LIMIT", 2)
+    old = await _project(async_client, "Old")
+    rev = await _item_with_file(async_client, old["id"], "Support", "p.3mf")
+    mid, new = await _project(async_client, "Mid"), await _project(async_client, "New")
+    now = datetime.now()
+    for project_id, days in ((old["id"], 30), (mid["id"], 20), (new["id"], 10)):
+        stamp = now - timedelta(days=days)
+        await db_session.execute(
+            update(Project).where(Project.id == project_id).values(created_at=stamp, updated_at=stamp)
+        )
+    await db_session.execute(update(ProjectRevision).where(ProjectRevision.id == rev["id"]).values(created_at=now))
+    await db_session.commit()
+
+    res = (await async_client.get(f"{API}/catalog")).json()
+    assert [i["name"] for i in res["items"]] == ["Old", "New"] and res["truncated"]

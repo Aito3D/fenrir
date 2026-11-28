@@ -9,16 +9,19 @@ once it lives there — and every path that reaches the filesystem goes through
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
 import unicodedata
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from backend.app.core.config import settings
 from backend.app.utils.safe_path import PathTraversalError, safe_join_under
+
+logger = logging.getLogger(__name__)
 
 PROJECTS_DIRNAME = "projects"
 MAX_COMPONENT_CHARS = 100
@@ -267,3 +270,51 @@ def move_to_trash(project, path: Path) -> Path | None:
     target = unique_file_path(target_parent, trashed)
     shutil.move(str(resolved), str(target))
     return target
+
+
+TRASH_RETENTION = timedelta(days=30)
+# ``move_to_trash`` suffix: ``R1-20261128153000`` or ``plate-20261128153000.gcode.3mf`` (+ ``_2``… when taken).
+_TRASH_STAMP = re.compile(r"-(\d{14})(?:_\d+)?(?:\.|$)")
+
+
+def purge_trash(project, *, now: datetime | None = None) -> int:
+    """Delete what ``move_to_trash`` put in the project's ``_trash`` more than ``TRASH_RETENTION`` ago.
+
+    An entry's age is its name stamp, and its ctime (the move) must be that old too, so a layout folder
+    whose real name merely ends in 14 digits is not taken for an entry while it still receives some.
+    Never raises: a failure is logged. Returns the number of entries removed."""
+    try:
+        if not project.storage_dir:
+            return 0
+        trash = resolve_in_projects(project.storage_dir, TRASH_DIRNAME)
+        if not trash.is_dir() or trash.is_symlink():
+            return 0
+        cutoff = (now or datetime.now()) - TRASH_RETENTION
+        return _purge_under(trash, cutoff)
+    except Exception:
+        logger.warning("Could not purge the trash of project %s", getattr(project, "id", None), exc_info=True)
+        return 0
+
+
+def _purge_under(folder: Path, cutoff: datetime) -> int:
+    removed = 0
+    for entry in list(folder.iterdir()):
+        match = _TRASH_STAMP.search(entry.name)
+        stamped_old = False
+        if match:
+            try:
+                stamped_old = datetime.strptime(match.group(1), "%Y%m%d%H%M%S") < cutoff
+            except ValueError:
+                stamped_old = False
+        if stamped_old and datetime.fromtimestamp(entry.lstat().st_ctime) < cutoff:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+            removed += 1
+        elif entry.is_dir() and not entry.is_symlink():
+            inside = _purge_under(entry, cutoff)
+            if inside and not any(entry.iterdir()):
+                entry.rmdir()  # a layout folder this purge emptied
+            removed += inside
+    return removed

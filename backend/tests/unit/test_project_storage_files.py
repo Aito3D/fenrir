@@ -153,3 +153,20 @@ def test_move_to_trash_keeps_a_files_extension(root):
     moved_step = move_to_trash(project, step)
     assert moved_plate.name.startswith("plate-") and moved_plate.name.endswith(".gcode.3mf")
     assert moved_step.name.startswith("a-") and moved_step.name.endswith(".step")
+
+
+def test_purge_trash_drops_only_entries_past_the_retention(root):
+    from datetime import datetime, timedelta
+
+    project = _P()
+    old = revision_dir(project, "scan", "Mesh", 1)
+    (old / "scan.ply").write_bytes(b"x")
+    moved = move_to_trash(project, old)
+    keep = revision_dir(project, "scan", "Mesh", 2)
+    later = datetime.now() + project_storage.TRASH_RETENTION + timedelta(days=1)
+
+    assert project_storage.purge_trash(project) == 0  # just trashed
+    assert moved.exists()
+    assert project_storage.purge_trash(project, now=later) == 1
+    assert not moved.exists() and not moved.parent.exists()  # the emptied layout folder goes too
+    assert keep.exists()  # outside the trash: untouched

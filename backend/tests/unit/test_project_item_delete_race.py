@@ -668,15 +668,15 @@ async def test_link_task_on_a_task_gone_meanwhile_is_a_404_and_stores_nothing(
 
 
 @pytest.mark.asyncio
-async def test_delete_project_takes_its_items_and_trashes_their_files(sessions, root):
+async def test_delete_project_takes_its_items_and_removes_their_files(sessions, root):
     project_id, item_id, revision_id, _, storage_dir = await _item_with_a_revision(sessions)
     async with sessions() as db:
         assert await projects_routes.delete_project(project_id, db=db, _=None) == {"message": "Project deleted"}
         await db.commit()
     assert await _counts(sessions, project_id) == (0, 0)
     assert await _item_state(sessions, item_id, revision_id) == (0, 0, 0)
-    trashed = (root / storage_dir / "_trash").rglob("a.step")
-    assert [p.read_bytes() for p in trashed] == [b"data"]
+    # Items go to the trash first; once the project is committed gone, its folder (trash included) goes too.
+    assert not (root / storage_dir).exists()
 
 
 @pytest.mark.asyncio

@@ -128,3 +128,29 @@ async def test_a_reused_revision_id_does_not_inherit_deleted_pins(async_client: 
             again = up.json()["revision"]
         assert again["id"] == rev["id"]
         assert (await async_client.get(f"/api/v1/projects/revisions/{again['id']}/pins")).json() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_only_the_author_or_projects_delete_removes_a_pin(async_client: AsyncClient, db_session, roots):  # noqa: F811
+    _, rev = await _upload(async_client)
+    db_session.add(Settings(key="auth_enabled", value="true"))
+    editor = [P.PROJECTS_READ.value, P.PROJECTS_UPDATE.value]
+    author = await add_user_with_group(db_session, username="pin-a", group_name="pin-a", permissions=editor)
+    other = await add_user_with_group(db_session, username="pin-b", group_name="pin-b", permissions=editor)
+    admin = await add_user_with_group(
+        db_session, username="pin-c", group_name="pin-c", permissions=[*editor, P.PROJECTS_DELETE.value]
+    )
+    await db_session.commit()
+    url = f"/api/v1/projects/revisions/{rev['id']}/pins"
+    pins = [
+        (
+            await async_client.post(url, json={"x": 1, "y": 2, "z": 3, "text": "n"}, headers=bearer_headers(author))
+        ).json()["id"]
+        for _ in range(2)
+    ]
+
+    delete = "/api/v1/projects/revisions/pins/{}"
+    assert (await async_client.delete(delete.format(pins[0]), headers=bearer_headers(other))).status_code == 403
+    assert (await async_client.delete(delete.format(pins[0]), headers=bearer_headers(author))).status_code == 204
+    assert (await async_client.delete(delete.format(pins[1]), headers=bearer_headers(admin))).status_code == 204

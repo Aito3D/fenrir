@@ -304,13 +304,20 @@ def test_find_item_and_find_revision_return_none_when_the_tree_lacks_them():
     assert project_files.find_revision(tree, 8) is None
 
 
-def test_require_printable_uploads_names_every_refused_file():
-    project_files.require_printable_uploads(
-        [upload("ok.3mf"), upload("p.gcode"), upload("q.BGCODE")]
-    )  # nothing refused, no error
-    with pytest.raises(ProjectFilesError) as refused:
-        project_files.require_printable_uploads([upload("a.3mf"), upload("plan.pdf"), upload("mesh.stl")])
-    assert (refused.value.status_code, refused.value.detail) == (
-        400,
-        "Projects only accept printing files (.3mf, .gcode, .bgcode); refused: plan.pdf, mesh.stl",
+@pytest.mark.asyncio
+async def test_tree_has_snapshot_matches_python_none_without_loading_the_snapshot(db_session, root):
+    project = await _project(db_session)
+    item, r1 = await _rev(db_session, project)
+    r2, _ = await add_revision(
+        db_session, project, item, [upload("b.step")], note=None, derived_from_id=None, user_id=None
     )
+    r1.config_snapshot, r2.config_snapshot = None, {"layer_height": "0.2"}  # None is stored as JSON 'null'
+    await db_session.commit()
+    db_session.expunge_all()
+
+    tree = await load_tree(db_session, project)
+
+    flags = {r.number: r.has_snapshot for r in tree.sections[1].items[0].revisions}
+    assert flags == {1: False, 2: True}
+    rows = await project_files._load_tree_rows(db_session, project)
+    assert rows.revisions and all("config_snapshot" not in rev.__dict__ for rev in rows.revisions)  # deferred

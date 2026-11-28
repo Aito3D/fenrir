@@ -89,6 +89,18 @@ def projects_root_fixture(
     return _root
 
 
+def _require_printable_uploads(uploads: list[UploadFile]) -> None:
+    """The pre-server-slicing name gate: 400 naming every non-printable upload."""
+    from backend.app.services import project_files
+
+    names = [project_files.upload_basename(upload) for upload in uploads]
+    rejected = [name for name in names if not project_storage.is_printable_filename(name)]
+    if rejected:
+        raise project_files.ProjectFilesError(
+            400, "Projects only accept printing files (.3mf, .gcode, .bgcode); refused: " + ", ".join(rejected)
+        )
+
+
 def legacy_uploads_fixture(*, autouse: bool = False) -> Callable:
     """A ``legacy_uploads`` fixture putting the pre-server-slicing upload rules back.
 
@@ -102,8 +114,8 @@ def legacy_uploads_fixture(*, autouse: bool = False) -> Callable:
     def _legacy_uploads(monkeypatch) -> None:
         from backend.app.services import project_files
 
-        monkeypatch.setattr(project_files, "require_source_uploads", project_files.require_printable_uploads)
-        monkeypatch.setattr(project_files, "require_source_names", project_files.require_printable_uploads)
+        monkeypatch.setattr(project_files, "require_source_uploads", _require_printable_uploads)
+        monkeypatch.setattr(project_files, "require_source_names", _require_printable_uploads)
         monkeypatch.setattr(project_files, "require_one_file", lambda _uploads: None)
         monkeypatch.setattr(project_files, "_require_source_content", lambda _path, _name: None)
 

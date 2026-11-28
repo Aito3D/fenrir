@@ -1,7 +1,9 @@
-import io
+import asyncio
 import json
 import logging
 import os
+import shutil
+import tempfile
 import uuid
 import zipfile
 from collections.abc import Sequence
@@ -9,20 +11,23 @@ from dataclasses import dataclass, fields
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse
+from pydantic import ValidationError
 from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.app.api.routes.library import (
+    _stream_upload_to_path,
     classify_file_type,
     get_library_dir,
     get_library_files_dir,
     to_absolute_path,
     to_relative_path,
 )
+from backend.app.api.routes.project_files import _build_zip, _TempFileResponse, content_length_capped_route
 from backend.app.core.auth import (
     ApiKeyActor,
     RequestActor,
@@ -68,7 +73,10 @@ from backend.app.schemas.project import (
     ProjectUpdate,
     TimelineEvent,
 )
-from backend.app.services import project_files as project_files_svc  # Fenrir: a project delete takes its items
+from backend.app.services import (
+    project_files as project_files_svc,  # Fenrir: a project delete takes its items
+    project_storage,
+)
 from backend.app.services.library_folder_access import load_folder_index, visible_folder_ids
 from backend.app.services.project_files import revision_label
 from backend.app.services.project_tags import (
@@ -83,6 +91,69 @@ from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/projects", tags=["projects"])
+
+# Serialises sub-project moves so the cycle check and the commit see no other move in between
+# (as project_catalog._FOLDER_TREE_LOCK). shortcut: one process only; a second worker needs a DB lock.
+_PARENT_TREE_LOCK = asyncio.Lock()
+
+
+def _capped_post(path: str, permission: Permission, **kwargs):
+    """``router.post`` on a route class that refuses an over-cap body before it is spooled."""
+    route_class = content_length_capped_route(permission)
+
+    def register(endpoint):
+        router.add_api_route(path, endpoint, methods=["POST"], route_class_override=route_class, **kwargs)
+        return endpoint
+
+    return register
+
+
+_RESPONSE_FIELDS = (
+    "id",
+    "code",
+    "name",
+    "description",
+    "color",
+    "status",
+    "target_count",
+    "target_parts_count",
+    "target_sets",
+    "notes",
+    "attachments",
+    "url",
+    "cover_image_filename",
+    "tags",
+    "due_date",
+    "priority",
+    "budget",
+    "is_template",
+    "template_source_id",
+    "parent_id",
+    "created_at",
+    "updated_at",
+)
+
+
+async def _project_response(
+    db: AsyncSession, project: Project, *, parent_name: str | None = None, subtree: "_SubtreeReport | None" = None
+) -> ProjectResponse:
+    """The detail payload: own stats, tags and, given ``subtree``, the sub-project roll-up."""
+    stats = await compute_project_stats(db, project.id, project.target_count, project.target_parts_count)
+    return ProjectResponse(
+        **{name: getattr(project, name) for name in _RESPONSE_FIELDS},
+        tag_list=await _tag_list(db, project.id),
+        parent_name=parent_name,
+        children=subtree.child_previews if subtree else [],
+        descendant_count=subtree.descendant_count if subtree else 0,
+        rollup_stats=subtree.rollup if subtree else None,
+        stats=stats,
+    )
+
+
+async def _parent_name(db: AsyncSession, project: Project) -> str | None:
+    if not project.parent_id:
+        return None
+    return (await db.execute(select(Project.name).where(Project.id == project.parent_id))).scalar()
 
 
 def _imported_priority(value: object) -> str:
@@ -505,59 +576,48 @@ async def list_projects(
         ).all()
     )
 
-    # Compute quick stats for each project. Same per-run aggregation as
-    # ``compute_project_stats`` — counts and quantities come from
-    # ``print_log_entries`` joined to ``print_archives`` so reprints and
-    # multi-plate prints contribute every run, not just the source file
-    # (#1593). Quick stats and the full stats endpoint must agree.
+    # Quick stats from the same grouped per-run aggregation as
+    # ``compute_project_stats`` (#1593): quick stats and the full stats
+    # endpoint must agree. Queue count = queued + printing.
+    ids = [project.id for project in projects]
+    totals = await _load_totals(db, ids)
+
+    # Up to 6 most recent archive previews per project, in one windowed query.
+    previews: dict[int | None, list[PrintArchive]] = {}
+    if preview_scope is not None and ids:
+        ranked = (
+            select(
+                PrintArchive.id.label("id"),
+                func.row_number()
+                .over(
+                    partition_by=PrintArchive.project_id,
+                    order_by=(PrintArchive.created_at.desc(), PrintArchive.id.desc()),
+                )
+                .label("rn"),
+            )
+            .where(PrintArchive.project_id.in_(ids), _LIVE_ARCHIVE, *preview_scope)
+            .subquery()
+        )
+        rows = await db.execute(
+            select(PrintArchive)
+            .join(ranked, ranked.c.id == PrintArchive.id)
+            .where(ranked.c.rn <= 6)
+            .order_by(PrintArchive.created_at.desc(), PrintArchive.id.desc())
+        )
+        for archive in rows.scalars():
+            previews.setdefault(archive.project_id, []).append(archive)
+
     response = []
     for project in projects:
-        log_quick_result = await db.execute(
-            select(
-                func.count(PrintLogEntry.id).label("archive_count"),
-                func.coalesce(func.sum(PrintArchive.quantity), 0).label("total_items"),
-                func.coalesce(
-                    func.sum(case((COMPLETED_PARTS_RUN, PrintArchive.quantity), else_=0)),
-                    0,
-                ).label("completed_count"),
-                func.coalesce(
-                    func.sum(case((PrintLogEntry.status.in_(_FAILURE_STATUSES), 1), else_=0)),
-                    0,
-                ).label("failed_count"),
-            )
-            .join(PrintArchive, PrintArchive.id == PrintLogEntry.archive_id)
-            .where(PrintArchive.project_id == project.id, _LIVE_ARCHIVE)
-        )
-        log_quick = log_quick_result.first()
-        archive_count = int(log_quick.archive_count or 0)
-        total_items = int(log_quick.total_items or 0)
-        completed_count = int(log_quick.completed_count or 0)
-        failed_count = int(log_quick.failed_count or 0)
-
-        # Get queue count
-        queue_count_result = await db.execute(
-            select(func.count(PrintQueueItem.id)).where(
-                PrintQueueItem.project_id == project.id,
-                PrintQueueItem.status.in_(["pending", "printing", *SLICE_WAIT_STATUSES]),
-            )
-        )
-        queue_count = queue_count_result.scalar() or 0
+        quick = totals[project.id]
+        archive_count = quick.total_runs
 
         # Plates progress: archive_count / target_count
         progress_percent = None
         if project.target_count and project.target_count > 0:
             progress_percent = round((archive_count / project.target_count) * 100, 1)
 
-        # Get archive previews (up to 6 most recent)
-        archives = []
-        if preview_scope is not None:
-            archives_result = await db.execute(
-                select(PrintArchive)
-                .where(PrintArchive.project_id == project.id, _LIVE_ARCHIVE, *preview_scope)
-                .order_by(PrintArchive.created_at.desc())
-                .limit(6)
-            )
-            archives = archives_result.scalars().all()
+        archives = previews.get(project.id, [])
         archive_previews = [
             ArchivePreview(
                 id=a.id,
@@ -587,10 +647,10 @@ async def list_projects(
                 priority=project.priority,
                 created_at=project.created_at,
                 archive_count=archive_count,
-                total_items=total_items,
-                completed_count=completed_count,
-                failed_count=failed_count,
-                queue_count=queue_count,
+                total_items=quick.total_items,
+                completed_count=quick.completed_items,
+                failed_count=quick.failed_runs,
+                queue_count=quick.queued_prints + quick.in_progress_prints,
                 progress_percent=progress_percent,
                 parent_id=project.parent_id,
                 child_count=child_counts.get(project.id, 0),
@@ -641,37 +701,7 @@ async def create_project(
     await db.flush()
     await _write_project_tags(db, project, data, legacy_sent=bool(data.tags))
     await db.refresh(project)
-
-    stats = await compute_project_stats(db, project.id, project.target_count, project.target_parts_count)
-
-    return ProjectResponse(
-        id=project.id,
-        code=project.code,
-        tag_list=await _tag_list(db, project.id),
-        name=project.name,
-        description=project.description,
-        color=project.color,
-        status=project.status,
-        target_count=project.target_count,
-        target_parts_count=project.target_parts_count,
-        target_sets=project.target_sets,
-        notes=project.notes,
-        attachments=project.attachments,
-        url=project.url,
-        cover_image_filename=project.cover_image_filename,
-        tags=project.tags,
-        due_date=project.due_date,
-        priority=project.priority,
-        budget=project.budget,
-        is_template=project.is_template,
-        template_source_id=project.template_source_id,
-        parent_id=project.parent_id,
-        parent_name=parent_name,
-        children=[],
-        created_at=project.created_at,
-        updated_at=project.updated_at,
-        stats=stats,
-    )
+    return await _project_response(db, project, parent_name=parent_name)
 
 
 # ============ Phase 8: Template Endpoints (Static routes BEFORE dynamic {project_id}) ============
@@ -686,13 +716,21 @@ async def list_templates(
     result = await db.execute(select(Project).where(Project.is_template.is_(True)).order_by(Project.name))
     templates = result.scalars().all()
 
+    archive_counts: dict[int | None, int] = {}
+    if templates:
+        archive_counts = dict(
+            (
+                await db.execute(
+                    select(PrintArchive.project_id, func.count(PrintArchive.id))
+                    .where(PrintArchive.project_id.in_([t.id for t in templates]), _LIVE_ARCHIVE)
+                    .group_by(PrintArchive.project_id)
+                )
+            ).all()
+        )
+
     response = []
     for project in templates:
-        # Get archive count
-        archive_count_result = await db.execute(
-            select(func.count(PrintArchive.id)).where(PrintArchive.project_id == project.id, _LIVE_ARCHIVE)
-        )
-        archive_count = archive_count_result.scalar() or 0
+        archive_count = archive_counts.get(project.id, 0)
 
         response.append(
             ProjectListResponse(
@@ -779,37 +817,7 @@ async def create_project_from_template(
 
     await db.flush()
     await db.refresh(project)
-
-    stats = await compute_project_stats(db, project.id, project.target_count, project.target_parts_count)
-
-    return ProjectResponse(
-        id=project.id,
-        code=project.code,
-        tag_list=await _tag_list(db, project.id),
-        name=project.name,
-        description=project.description,
-        color=project.color,
-        status=project.status,
-        target_count=project.target_count,
-        target_parts_count=project.target_parts_count,
-        target_sets=project.target_sets,
-        notes=project.notes,
-        attachments=project.attachments,
-        url=project.url,
-        cover_image_filename=project.cover_image_filename,
-        tags=project.tags,
-        due_date=project.due_date,
-        priority=project.priority,
-        budget=project.budget,
-        is_template=project.is_template,
-        template_source_id=project.template_source_id,
-        parent_id=project.parent_id,
-        parent_name=None,
-        children=[],
-        created_at=project.created_at,
-        updated_at=project.updated_at,
-        stats=stats,
-    )
+    return await _project_response(db, project)
 
 
 # ============ Dynamic {project_id} Routes ============
@@ -828,45 +836,8 @@ async def get_project(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    # Get parent name
-    parent_name = None
-    if project.parent_id:
-        parent_result = await db.execute(select(Project.name).where(Project.id == project.parent_id))
-        parent_name = parent_result.scalar()
-
-    subtree = await compute_subtree_stats(db, project.id)
-
-    stats = await compute_project_stats(db, project.id, project.target_count, project.target_parts_count)
-
-    return ProjectResponse(
-        id=project.id,
-        code=project.code,
-        tag_list=await _tag_list(db, project.id),
-        name=project.name,
-        description=project.description,
-        color=project.color,
-        status=project.status,
-        target_count=project.target_count,
-        target_parts_count=project.target_parts_count,
-        target_sets=project.target_sets,
-        notes=project.notes,
-        attachments=project.attachments,
-        url=project.url,
-        cover_image_filename=project.cover_image_filename,
-        tags=project.tags,
-        due_date=project.due_date,
-        priority=project.priority,
-        budget=project.budget,
-        is_template=project.is_template,
-        template_source_id=project.template_source_id,
-        parent_id=project.parent_id,
-        parent_name=parent_name,
-        children=subtree.child_previews,
-        descendant_count=subtree.descendant_count,
-        created_at=project.created_at,
-        updated_at=project.updated_at,
-        stats=stats,
-        rollup_stats=subtree.rollup,
+    return await _project_response(
+        db, project, parent_name=await _parent_name(db, project), subtree=await compute_subtree_stats(db, project.id)
     )
 
 
@@ -934,55 +905,23 @@ async def update_project(
             # Refusing only the project itself left A -> B -> A reachable in two
             # calls, and a cycle has no root to roll figures up to — the walk in
             # ``_descendants_of`` would revisit forever without its seen-set
-            # (#1264).
-            if data.parent_id in await _project_descendants(db, project_id):
-                raise HTTPException(status_code=400, detail="Project cannot be moved under one of its own sub-projects")
-            project.parent_id = data.parent_id
+            # (#1264). Check and commit under one lock: two concurrent moves
+            # A -> B and B -> A would each pass a check the other then breaks.
+            async with _PARENT_TREE_LOCK:
+                if data.parent_id in await _project_descendants(db, project_id):
+                    raise HTTPException(
+                        status_code=400, detail="Project cannot be moved under one of its own sub-projects"
+                    )
+                project.parent_id = data.parent_id
+                await db.commit()
         else:
             project.parent_id = None
 
     await db.flush()
     await db.refresh(project)
 
-    # Get parent name
-    parent_name = None
-    if project.parent_id:
-        parent_result = await db.execute(select(Project.name).where(Project.id == project.parent_id))
-        parent_name = parent_result.scalar()
-
-    subtree = await compute_subtree_stats(db, project.id)
-
-    stats = await compute_project_stats(db, project.id, project.target_count, project.target_parts_count)
-
-    return ProjectResponse(
-        id=project.id,
-        code=project.code,
-        tag_list=await _tag_list(db, project.id),
-        name=project.name,
-        description=project.description,
-        color=project.color,
-        status=project.status,
-        target_count=project.target_count,
-        target_parts_count=project.target_parts_count,
-        target_sets=project.target_sets,
-        notes=project.notes,
-        attachments=project.attachments,
-        url=project.url,
-        cover_image_filename=project.cover_image_filename,
-        tags=project.tags,
-        due_date=project.due_date,
-        priority=project.priority,
-        budget=project.budget,
-        is_template=project.is_template,
-        template_source_id=project.template_source_id,
-        parent_id=project.parent_id,
-        parent_name=parent_name,
-        children=subtree.child_previews,
-        descendant_count=subtree.descendant_count,
-        created_at=project.created_at,
-        updated_at=project.updated_at,
-        stats=stats,
-        rollup_stats=subtree.rollup,
+    return await _project_response(
+        db, project, parent_name=await _parent_name(db, project), subtree=await compute_subtree_stats(db, project.id)
     )
 
 
@@ -1069,6 +1008,7 @@ async def delete_project(
 
     await db.execute(delete(ProjectTag).where(ProjectTag.project_id == project_id))
     await db.execute(delete(ProjectEvent).where(ProjectEvent.project_id == project_id))
+    storage_dir = project.storage_dir
     await db.delete(project)
 
     # Fenrir: the check above ran before this request held the write lock, so a
@@ -1077,8 +1017,31 @@ async def delete_project(
     await db.flush()
     # Same for a task link made on a live order since the link check.
     await _refuse_if_in_use(db, project_id, live_link)
+    await db.commit()
+
+    # Only once the rows are gone: the project folder (its _trash included) and the cover image.
+    await asyncio.to_thread(_remove_project_dirs, project_id, storage_dir)
 
     return {"message": "Project deleted"}
+
+
+def _remove_project_dirs(project_id: int, storage_dir: str | None) -> None:
+    """Best-effort removal of a deleted project's folders; a failure is logged, not raised."""
+    dirs = [get_project_attachments_dir(project_id).parent]
+    if storage_dir:
+        try:
+            path = project_storage.resolve_in_projects(storage_dir)
+            if path != project_storage.projects_root().resolve():  # never the root holding every project
+                dirs.append(path)
+        except PathTraversalError:
+            logger.warning("Project %s storage dir %r escapes the projects root; left alone", project_id, storage_dir)
+    for path in dirs:
+        if not path.exists():
+            continue
+        try:
+            shutil.rmtree(path)
+        except OSError as exc:
+            logger.warning("Failed to remove %s of deleted project %s: %s", path, project_id, exc)
 
 
 async def _archive_trace_labels(db: AsyncSession, archives: Sequence[PrintArchive]) -> dict[int, dict]:
@@ -1111,8 +1074,8 @@ async def _archive_trace_labels(db: AsyncSession, archives: Sequence[PrintArchiv
 @router.get("/{project_id}/archives")
 async def list_project_archives(
     project_id: int,
-    limit: int = 100,
-    offset: int = 0,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.PROJECTS_READ),
     can_read_aito: bool = Depends(probe_permissions_if_auth_enabled(Permission.AITO_READ)),  # Fenrir
@@ -1414,9 +1377,10 @@ COVER_IMAGE_CONTENT_TYPES = {
     ".gif": "image/gif",
     ".webp": "image/webp",
 }
+COVER_IMAGE_MAX_BYTES = 20 * 1024 * 1024
 
 
-@router.post("/{project_id}/cover-image")
+@_capped_post("/{project_id}/cover-image", Permission.PROJECTS_UPDATE)
 async def upload_project_cover_image(
     project_id: int,
     file: UploadFile = File(...),
@@ -1427,8 +1391,8 @@ async def upload_project_cover_image(
 
     Stored alongside other attachments but tracked via Project.cover_image_filename
     so swap/delete operations don't touch the attachments list. Replaces any
-    existing cover image — the prior file is deleted on disk before the new one
-    lands so a stuck filesystem reference can't accumulate orphaned images.
+    existing cover image — the prior file is deleted once the new one is saved
+    and recorded, so a failed upload keeps the old cover.
     """
     result = await db.execute(select(Project).where(Project.id == project_id))
     project = result.scalar_one_or_none()
@@ -1446,36 +1410,33 @@ async def upload_project_cover_image(
     attachments_dir = get_project_attachments_dir(project_id)
     attachments_dir.mkdir(parents=True, exist_ok=True)
 
-    # Remove the previous cover-image file from disk first so we don't accumulate
-    # orphans when users repeatedly replace it. Best-effort: a missing/locked file
-    # shouldn't block a successful replacement.
-    if project.cover_image_filename:
-        old_path = attachments_dir / project.cover_image_filename
-        if old_path.exists():
-            try:
-                os.remove(old_path)
-            except OSError as e:
-                logger.warning("Failed to delete old cover image %s: %s", old_path, e)
-
     unique_filename = f"cover_{uuid.uuid4().hex}{ext}"
     file_path = attachments_dir / unique_filename  # SEC-PATH-OK: unique_filename = f"cover_{uuid.uuid4().hex}{ext}"
     try:
-        with open(file_path, "wb") as f:
-            content = await file.read()
-            f.write(content)
+        size, _digest = await _stream_upload_to_path(file, file_path, COVER_IMAGE_MAX_BYTES)
     except OSError as e:
         logger.error("Failed to save cover image: %s", e)
         raise HTTPException(status_code=500, detail="Failed to save cover image")
 
+    old_filename = project.cover_image_filename
     project.cover_image_filename = unique_filename
-    db.add(project)
-    await db.flush()
-    await db.commit()
+    try:
+        await db.commit()
+    except BaseException:
+        file_path.unlink(missing_ok=True)
+        raise
+
+    # Best-effort: a missing/locked old file shouldn't fail a saved replacement.
+    if old_filename:
+        try:
+            safe_join_under(attachments_dir, old_filename, http=False).unlink(missing_ok=True)
+        except (OSError, PathTraversalError) as e:
+            logger.warning("Failed to delete old cover image %s: %s", old_filename, e)
 
     return {
         "status": "success",
         "filename": unique_filename,
-        "size": len(content),
+        "size": size,
     }
 
 
@@ -1791,37 +1752,7 @@ async def create_template_from_project(
 
     await db.flush()
     await db.refresh(template)
-
-    stats = await compute_project_stats(db, template.id, template.target_count, template.target_parts_count)
-
-    return ProjectResponse(
-        id=template.id,
-        code=template.code,
-        tag_list=await _tag_list(db, template.id),
-        name=template.name,
-        description=template.description,
-        color=template.color,
-        status=template.status,
-        target_count=template.target_count,
-        target_parts_count=template.target_parts_count,
-        target_sets=template.target_sets,
-        notes=template.notes,
-        attachments=template.attachments,
-        url=template.url,
-        cover_image_filename=template.cover_image_filename,
-        tags=template.tags,
-        due_date=template.due_date,
-        priority=template.priority,
-        budget=template.budget,
-        is_template=template.is_template,
-        template_source_id=template.template_source_id,
-        parent_id=template.parent_id,
-        parent_name=None,
-        children=[],
-        created_at=template.created_at,
-        updated_at=template.updated_at,
-        stats=stats,
-    )
+    return await _project_response(db, template)
 
 
 # ============ Phase 9: Timeline Endpoint ============
@@ -1872,9 +1803,10 @@ def _project_event_description(event: ProjectEvent) -> str | None:
 @router.get("/{project_id}/timeline", response_model=list[TimelineEvent])
 async def get_project_timeline(
     project_id: int,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1, le=500),
     db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.PROJECTS_READ),
+    can_read_aito: bool = Depends(probe_permissions_if_auth_enabled(Permission.AITO_READ)),  # Fenrir
     printer_scope: PrinterScope = RequestPrinterScope,
     actor: User | ApiKeyActor | None = RequestActor,
 ):
@@ -1980,13 +1912,9 @@ async def get_project_timeline(
             )
 
     # Fenrir: the project's own event log (spec §4.4). Events naming an order
-    # only for callers who may read Aito, like GET /aito/projects/{id}/orders.
-    user = actor.owner if isinstance(actor, ApiKeyActor) else actor
-    kinds = [
-        kind
-        for kind in _PROJECT_EVENT_TITLES
-        if not kind.startswith("task.") or user is None or user.has_permission(Permission.AITO_READ.value)
-    ]
+    # only for callers who may read Aito, like GET /aito/projects/{id}/orders
+    # (an API key never may: aito:read is API-key-denied).
+    kinds = [kind for kind in _PROJECT_EVENT_TITLES if can_read_aito or not kind.startswith("task.")]
     stored = await db.execute(
         select(ProjectEvent)
         .where(ProjectEvent.project_id == project_id, ProjectEvent.kind.in_(kinds))
@@ -2150,27 +2078,32 @@ async def export_project(
     if format == "json":
         return project_data
 
-    # Create ZIP in memory
-    zip_buffer = io.BytesIO()
-    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-        # Add project.json
-        zf.writestr("project.json", json.dumps(project_data, indent=2))
-
-        # Add files
-        for file_path, zip_path in files_to_include:
-            zf.write(file_path, zip_path)
-
-    zip_buffer.seek(0)
+    # Built off the event loop into a temp file the response deletes once sent.
+    fd, archive_name = tempfile.mkstemp(suffix=".zip")
+    os.close(fd)
+    archive = Path(archive_name)
+    try:
+        await asyncio.to_thread(_build_export_zip, files_to_include, json.dumps(project_data, indent=2), archive)
+    except BaseException:
+        archive.unlink(missing_ok=True)
+        raise
 
     # Generate filename
     safe_name = "".join(c if c.isalnum() or c in "-_ " else "_" for c in project.name)
     filename = f"{safe_name}_{datetime.now().strftime('%Y-%m-%d')}.zip"
 
-    return StreamingResponse(
-        zip_buffer,
+    return _TempFileResponse(
+        str(archive),
         media_type="application/zip",
         headers={"Content-Disposition": build_content_disposition(filename)},
     )
+
+
+def _build_export_zip(files: list[tuple[Path, str]], project_json: str, archive: Path) -> None:
+    """Blocking: the project's files, then ``project.json`` appended to the same archive."""
+    _build_zip(files, archive)
+    with zipfile.ZipFile(archive, "a", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+        zf.writestr("project.json", project_json)
 
 
 async def _import_folder(
@@ -2211,15 +2144,10 @@ async def _import_folder(
     return folder
 
 
-@router.post("/import", response_model=ProjectResponse)
-async def import_project(
-    data: ProjectImport,
-    db: AsyncSession = Depends(get_db, scope="function"),
-    _: User | None = RequirePermissionIfAuthEnabled(Permission.PROJECTS_CREATE),
-    actor: User | ApiKeyActor | None = RequestActor,
-):
-    """Import a project with optional BOM items and linked folders."""
-    # Create the project
+async def _create_imported_project(
+    db: AsyncSession, data: ProjectImport, actor: User | ApiKeyActor | None
+) -> tuple[Project, list[tuple[str, LibraryFolder]]]:
+    """The project, its BOM and a linked library folder per ``linked_folders`` entry (name, folder)."""
     project = Project(
         name=data.name,
         description=data.description,
@@ -2238,61 +2166,133 @@ async def import_project(
     await db.flush()
     await sync_project_tags_from_string(db, project)
 
-    # Create BOM items
     for idx, bom_data in enumerate(data.bom_items):
-        bom_item = ProjectBOMItem(
-            project_id=project.id,
-            name=bom_data.name,
-            quantity_needed=bom_data.quantity_needed,
-            quantity_acquired=bom_data.quantity_acquired,
-            unit_price=bom_data.unit_price,
-            sourcing_url=bom_data.sourcing_url,
-            stl_filename=bom_data.stl_filename,
-            remarks=bom_data.remarks,
-            sort_order=idx,
+        db.add(
+            ProjectBOMItem(
+                project_id=project.id,
+                name=bom_data.name,
+                quantity_needed=bom_data.quantity_needed,
+                quantity_acquired=bom_data.quantity_acquired,
+                unit_price=bom_data.unit_price,
+                sourcing_url=bom_data.sourcing_url,
+                stl_filename=bom_data.stl_filename,
+                remarks=bom_data.remarks,
+                sort_order=idx,
+            )
         )
-        db.add(bom_item)
 
-    # Link a folder in the library for each
+    folders = []
     for folder_data in data.linked_folders:
-        await _import_folder(db, folder_data.name, project.id, actor)
-
+        folders.append((folder_data.name, await _import_folder(db, folder_data.name, project.id, actor)))
     await db.flush()
+    return project, folders
+
+
+@router.post("/import", response_model=ProjectResponse)
+async def import_project(
+    data: ProjectImport,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    _: User | None = RequirePermissionIfAuthEnabled(Permission.PROJECTS_CREATE),
+    actor: User | ApiKeyActor | None = RequestActor,
+):
+    """Import a project with optional BOM items and linked folders."""
+    project, _folders = await _create_imported_project(db, data, actor)
     await db.refresh(project)
-
-    stats = await compute_project_stats(db, project.id, project.target_count, project.target_parts_count)
-
-    return ProjectResponse(
-        id=project.id,
-        code=project.code,
-        tag_list=await _tag_list(db, project.id),
-        name=project.name,
-        description=project.description,
-        color=project.color,
-        status=project.status,
-        target_count=project.target_count,
-        target_parts_count=project.target_parts_count,
-        target_sets=project.target_sets,
-        notes=project.notes,
-        attachments=project.attachments,
-        url=project.url,
-        cover_image_filename=project.cover_image_filename,
-        tags=project.tags,
-        due_date=project.due_date,
-        priority=project.priority,
-        budget=project.budget,
-        is_template=project.is_template,
-        template_source_id=project.template_source_id,
-        parent_id=project.parent_id,
-        parent_name=None,
-        children=[],
-        created_at=project.created_at,
-        updated_at=project.updated_at,
-        stats=stats,
-    )
+    return await _project_response(db, project)
 
 
-@router.post("/import/file", response_model=ProjectResponse)
+# project.json is metadata only; anything bigger is not one this app wrote.
+_MAX_PROJECT_JSON_BYTES = 10 * 1024 * 1024
+_BOM_IMPORT_DEFAULTS = {
+    "name": "Unnamed",
+    "quantity_needed": 1,
+    "quantity_acquired": 0,
+    "unit_price": None,
+    "sourcing_url": None,
+    "stl_filename": None,
+    "remarks": None,
+}
+
+
+def _parse_import_json(raw: bytes) -> ProjectImport:
+    """A ``project.json`` as the import schema, with the defaults older exports relied on; 400 when malformed."""
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+        data = {**data, "name": data.get("name") or "Imported Project", "due_date": data.get("due_date") or None}
+        data["status"] = _imported_status(data.get("status"))
+        data["priority"] = _imported_priority(data.get("priority"))
+        data["bom_items"] = [{**_BOM_IMPORT_DEFAULTS, **item} for item in data.get("bom_items") or []]
+        # A folder entry without a name was always skipped.
+        data["linked_folders"] = [f for f in data.get("linked_folders") or [] if f.get("name")]
+        return ProjectImport.model_validate(data)
+    except (ValueError, TypeError, AttributeError, ValidationError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON file") from exc
+
+
+def _extract_import_files(
+    zf: zipfile.ZipFile, entries: list[tuple[zipfile.ZipInfo, str]], cap: int, written: list[Path]
+) -> list[tuple[str, Path, int, str]]:
+    """Blocking: copy each (entry, filename) to a name of its own in the library (run in a thread).
+
+    Streamed, with a running decompressed total refused (413) past ``cap``, so a zip bomb
+    never sits in memory or fills the disk. Every path is put on ``written`` before a byte
+    lands, so the caller can remove them all. Returns (filename, path, size, file_type)."""
+    files_dir = get_library_files_dir()
+    total = 0
+    out = []
+    for info, relative_path in entries:
+        # Stored under a name of its own, as an upload is: another folder
+        # of the same name must not share (and overwrite) its files.
+        lower = relative_path.lower()
+        suffix = ".gcode.3mf" if lower.endswith(".gcode.3mf") else Path(relative_path).suffix.lower()
+        dest = files_dir / f"{uuid.uuid4().hex}{suffix}"
+        written.append(dest)
+        size = 0
+        with zf.open(info) as src, open(dest, "wb") as dst:
+            while chunk := src.read(1 << 20):
+                size += len(chunk)
+                total += len(chunk)
+                if total > cap:
+                    raise HTTPException(
+                        status_code=413, detail=f"ZIP contents exceed the maximum of {cap // (1024 * 1024)} MB"
+                    )
+                dst.write(chunk)
+        out.append((relative_path, dest, size, classify_file_type(relative_path, dest)))
+    return out
+
+
+def _unlink_all(paths: list[Path]) -> None:
+    for path in paths:
+        path.unlink(missing_ok=True)
+
+
+def _folder_entries(zf: zipfile.ZipFile, folder_name: str) -> list[tuple[zipfile.ZipInfo, str]]:
+    """The files a linked folder imports: ``files/{folder}/…``, thumbnails and directories left out."""
+    library_dir = get_library_dir()
+    prefix = f"files/{folder_name}/"
+    entries = []
+    for info in zf.infolist():
+        name = info.filename
+        if not name.startswith(prefix) or "/.thumbnails/" in name or info.is_dir():
+            continue  # Skip thumbnails, we'll regenerate them
+        relative_path = name[len(prefix) :]
+        if not relative_path:
+            continue
+        # Containment check on the per-entry relative path. ZIP names
+        # can carry ``..`` segments by spec; without resolve + parent
+        # containment, ``files/<folder>/../../../etc/x`` escapes
+        # ``library_dir`` entirely. ``relative_path`` is split into
+        # parts because ``safe_join_under`` rejects parts that start
+        # with ``/``, and a single combined string would hide an
+        # embedded ``..`` segment behind a forward slash.
+        safe_join_under(library_dir, folder_name, *Path(relative_path).parts)
+        entries.append((info, relative_path))
+    return entries
+
+
+@_capped_post("/import/file", Permission.PROJECTS_CREATE, response_model=ProjectResponse)
 async def import_project_file(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db, scope="function"),
@@ -2303,152 +2303,66 @@ async def import_project_file(
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
 
-    # Determine file type
     filename_lower = file.filename.lower()
-    content = await file.read()
-
-    if filename_lower.endswith(".zip"):
-        # Extract project.json from ZIP
-        try:
-            with zipfile.ZipFile(io.BytesIO(content)) as zf:
-                if "project.json" not in zf.namelist():
-                    raise HTTPException(status_code=400, detail="ZIP must contain project.json")
-                project_json = zf.read("project.json")
-                data = json.loads(project_json)
-
-                # Get list of files in the ZIP
-                zip_files = {name: zf.read(name) for name in zf.namelist() if name.startswith("files/")}
-        except zipfile.BadZipFile:
-            raise HTTPException(status_code=400, detail="Invalid ZIP file")
-    elif filename_lower.endswith(".json"):
-        try:
-            data = json.loads(content)
-            zip_files = {}
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=400, detail="Invalid JSON file")
-    else:
+    if filename_lower.endswith(".json"):
+        raw = await file.read(_MAX_PROJECT_JSON_BYTES + 1)
+        if len(raw) > _MAX_PROJECT_JSON_BYTES:
+            raise HTTPException(status_code=413, detail="project.json is too large")
+        project, _folders = await _create_imported_project(db, _parse_import_json(raw), actor)
+        await db.refresh(project)
+        return await _project_response(db, project)
+    if not filename_lower.endswith(".zip"):
         raise HTTPException(status_code=400, detail="File must be .zip or .json")
 
-    # Create the project
-    project = Project(
-        name=data.get("name", "Imported Project"),
-        description=data.get("description"),
-        color=data.get("color"),
-        status=_imported_status(data.get("status")),
-        target_count=data.get("target_count"),
-        target_parts_count=data.get("target_parts_count"),
-        target_sets=data.get("target_sets"),
-        notes=data.get("notes"),
-        tags=data.get("tags"),
-        due_date=datetime.fromisoformat(data["due_date"]) if data.get("due_date") else None,
-        priority=_imported_priority(data.get("priority")),
-        budget=data.get("budget"),
-    )
-    db.add(project)
-    await db.flush()
-    await sync_project_tags_from_string(db, project)
+    # The upload stays in its spooled temp file; entries are read one at a time.
+    try:
+        zf = await asyncio.to_thread(zipfile.ZipFile, file.file)
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=400, detail="Invalid ZIP file")
+    written: list[Path] = []
+    try:
+        with zf:
+            try:
+                info = zf.getinfo("project.json")
+            except KeyError:
+                raise HTTPException(status_code=400, detail="ZIP must contain project.json")
+            if info.file_size > _MAX_PROJECT_JSON_BYTES:
+                raise HTTPException(status_code=413, detail="project.json is too large")
+            data = _parse_import_json(await asyncio.to_thread(zf.read, info))
 
-    # Create BOM items
-    for idx, bom_data in enumerate(data.get("bom_items", [])):
-        bom_item = ProjectBOMItem(
-            project_id=project.id,
-            name=bom_data.get("name", "Unnamed"),
-            quantity_needed=bom_data.get("quantity_needed", 1),
-            quantity_acquired=bom_data.get("quantity_acquired", 0),
-            unit_price=bom_data.get("unit_price"),
-            sourcing_url=bom_data.get("sourcing_url"),
-            stl_filename=bom_data.get("stl_filename"),
-            remarks=bom_data.get("remarks"),
-            sort_order=idx,
-        )
-        db.add(bom_item)
+            # Containment check on the folder name — refuses absolute paths and
+            # ``..`` traversal in ``project.json[linked_folders[*].name]``.
+            library_dir = get_library_dir()
+            for folder_data in data.linked_folders:
+                safe_join_under(library_dir, folder_data.name)
 
-    # Create linked folders and files
-    library_dir = get_library_dir()
-    for folder_data in data.get("linked_folders", []):
-        folder_name = folder_data.get("name")
-        if not folder_name:
-            continue
+            project, folders = await _create_imported_project(db, data, actor)
+            cap = settings.library_max_zip_extract_bytes
+            for folder_name, folder in folders:
+                extracted = await asyncio.to_thread(
+                    _extract_import_files, zf, _folder_entries(zf, folder_name), cap, written
+                )
+                for relative_path, disk_path, size, file_type in extracted:
+                    cap -= size
+                    db.add(
+                        LibraryFile(
+                            folder_id=folder.id,
+                            filename=relative_path,
+                            file_path=to_relative_path(disk_path),
+                            file_type=file_type,
+                            file_size=size,
+                            is_external=False,
+                            created_by_id=actor.id if actor else None,
+                        )
+                    )
+        # Committed here so a failure removes the files no row will point at.
+        await db.commit()
+    except zipfile.BadZipFile as exc:
+        await asyncio.to_thread(_unlink_all, written)
+        raise HTTPException(status_code=400, detail="Invalid ZIP file") from exc
+    except BaseException:
+        await asyncio.to_thread(_unlink_all, written)
+        raise
 
-        # Containment check on the folder name — refuses absolute paths and
-        # ``..`` traversal in ``project.json[linked_folders[*].name]``. The
-        # previous code did ``library_dir / folder_name`` directly, which
-        # collapses to ``Path(folder_name)`` when folder_name is absolute
-        # and lets ``..`` escape after mkdir.
-        safe_join_under(library_dir, folder_name)
-
-        folder = await _import_folder(db, folder_name, project.id, actor)
-
-        # Import files for this folder from ZIP
-        folder_prefix = f"files/{folder_name}/"
-        for zip_path, file_content in zip_files.items():
-            if not zip_path.startswith(folder_prefix):
-                continue
-            if "/.thumbnails/" in zip_path:
-                continue  # Skip thumbnails, we'll regenerate them
-
-            relative_path = zip_path[len(folder_prefix) :]
-            if not relative_path:
-                continue
-
-            # Containment check on the per-entry relative path. ZIP names
-            # can carry ``..`` segments by spec; without resolve + parent
-            # containment, ``files/<folder>/../../../etc/x`` escapes
-            # ``library_dir`` entirely. ``relative_path`` is split into
-            # parts because ``safe_join_under`` rejects parts that start
-            # with ``/``, and a single combined string would hide an
-            # embedded ``..`` segment behind a forward slash.
-            safe_join_under(library_dir, folder_name, *Path(relative_path).parts)
-            # Stored under a name of its own, as an upload is: another folder
-            # of the same name must not share (and overwrite) its files.
-            suffix = (
-                ".gcode.3mf" if relative_path.lower().endswith(".gcode.3mf") else Path(relative_path).suffix.lower()
-            )
-            file_disk_path = get_library_files_dir() / f"{uuid.uuid4().hex}{suffix}"
-            file_disk_path.write_bytes(file_content)
-
-            # Create library file record
-            lib_file = LibraryFile(
-                folder_id=folder.id,
-                filename=relative_path,
-                file_path=to_relative_path(file_disk_path),
-                file_type=classify_file_type(relative_path, file_disk_path),
-                file_size=len(file_content),
-                is_external=False,
-                created_by_id=actor.id if actor else None,
-            )
-            db.add(lib_file)
-
-    await db.flush()
     await db.refresh(project)
-
-    stats = await compute_project_stats(db, project.id, project.target_count, project.target_parts_count)
-
-    return ProjectResponse(
-        id=project.id,
-        code=project.code,
-        tag_list=await _tag_list(db, project.id),
-        name=project.name,
-        description=project.description,
-        color=project.color,
-        status=project.status,
-        target_count=project.target_count,
-        target_parts_count=project.target_parts_count,
-        target_sets=project.target_sets,
-        notes=project.notes,
-        attachments=project.attachments,
-        url=project.url,
-        cover_image_filename=project.cover_image_filename,
-        tags=project.tags,
-        due_date=project.due_date,
-        priority=project.priority,
-        budget=project.budget,
-        is_template=project.is_template,
-        template_source_id=project.template_source_id,
-        parent_id=project.parent_id,
-        parent_name=None,
-        children=[],
-        created_at=project.created_at,
-        updated_at=project.updated_at,
-        stats=stats,
-    )
+    return await _project_response(db, project)
