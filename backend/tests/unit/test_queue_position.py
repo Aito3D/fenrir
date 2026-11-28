@@ -1,4 +1,4 @@
-"""The queue position lock: PostgreSQL takes an advisory lock, SQLite executes nothing."""
+"""The queue position lock: PostgreSQL takes an advisory lock, SQLite a write lock via a no-op UPDATE."""
 
 from unittest.mock import AsyncMock, MagicMock
 
@@ -27,9 +27,10 @@ async def test_postgresql_takes_the_advisory_lock_with_the_queue_key():
 
 
 @pytest.mark.asyncio
-async def test_sqlite_executes_nothing():
+async def test_sqlite_takes_the_write_lock_with_a_no_op_update():
     db = _session("sqlite")
 
     await lock_queue_positions(db)
 
-    db.execute.assert_not_awaited()
+    db.execute.assert_awaited_once()
+    assert str(db.execute.await_args.args[0]) == "UPDATE print_queue SET position = position WHERE id = -1"

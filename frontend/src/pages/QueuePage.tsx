@@ -1897,7 +1897,7 @@ function HistorySection({
 
 const HISTORY_PAGE_SIZE = 50;
 // The statuses the Queue tab works with; the rest is history.
-const ACTIVE_STATUSES = ['pending', 'printing', 'skipped'];
+const ACTIVE_STATUSES = ['pending', 'slicing', 'slice_failed', 'printing', 'skipped'];
 const EMPTY_QUEUE: PrintQueueItem[] = [];
 
 // Positions are one sequence across every pending job, so a reorder of a filtered
@@ -2120,6 +2120,7 @@ export function QueuePage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['queue'] });
       queryClient.invalidateQueries({ queryKey: ['queue-todo'] }); // #3615
+      queryClient.invalidateQueries({ queryKey: ['batches'] });
       showToast(t('queue.toast.cancelled'));
     },
     onError: () => showToast(t('queue.toast.cancelFailed'), 'error'),
@@ -2228,6 +2229,7 @@ export function QueuePage() {
     onSuccess: ({ cancelled, failed }) => {
       queryClient.invalidateQueries({ queryKey: ['queue'] });
       queryClient.invalidateQueries({ queryKey: ['queue-todo'] }); // #3615
+      queryClient.invalidateQueries({ queryKey: ['batches'] });
       setSelectedItems([]);
       if (failed > 0) showToast(t('queue.toast.bulkCancelledSome', { cancelled, failed }), 'error');
       else showToast(t('queue.toast.bulkCancelled', { count: cancelled }));
@@ -2296,6 +2298,7 @@ export function QueuePage() {
     onSuccess: (batch) => {
       queryClient.invalidateQueries({ queryKey: ['queue'] });
       queryClient.invalidateQueries({ queryKey: ['queue-todo'] }); // #3615
+      queryClient.invalidateQueries({ queryKey: ['batches'] });
       setSelectedItems([]);
       setGroupBatchModal(false);
       // New batches start expanded so the user sees what they just grouped.
@@ -2310,11 +2313,14 @@ export function QueuePage() {
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['queue'] });
       queryClient.invalidateQueries({ queryKey: ['queue-todo'] }); // #3615
+      queryClient.invalidateQueries({ queryKey: ['batches'] });
       setUngroupBatchId(null);
       showToast(t('queue.toast.batchUngrouped', { count: result.ungrouped_count }));
     },
     onError: () => showToast(t('queue.toast.batchUngroupFailed'), 'error'),
   });
+
+  const canUngroup = hasAnyPermission('queue:update_own', 'queue:update_all');
 
   const handleToggleSelect = (id: number) => {
     setSelectedItems(prev =>
@@ -2388,6 +2394,12 @@ export function QueuePage() {
       return pendingSortAsc ? cmp : -cmp;
     });
   }, [queue, pendingSortBy, pendingSortAsc, matchesLocationFilter, filterLocation, settings?.queue_shortest_first]);
+  // Drop selected jobs that left the visible list (filter change, started, cancelled
+  // elsewhere) so bulk actions never hit hidden jobs. Same array back = no re-render.
+  useEffect(() => {
+    const visible = new Set(pendingItems.map((i) => i.id));
+    setSelectedItems((prev) => (prev.every((id) => visible.has(id)) ? prev : prev.filter((id) => visible.has(id))));
+  }, [pendingItems]);
   // Rows that can join a bulk edit (items still waiting on a slice cannot).
   const selectableCount = pendingItems.filter((i) => i.status === 'pending').length;
 
@@ -3024,9 +3036,13 @@ export function QueuePage() {
           printers={printers || []}
           printerStatuses={printerStatusMap}
           sjfEnabled={settings?.queue_shortest_first ?? false}
+          timeFormat={timeFormat}
           onItemClick={(item) => {
+            // Same permission gates as the list view's buttons.
             if (['completed', 'failed', 'skipped', 'cancelled'].includes(item.status)) {
-              setRequeueItem(item);
+              if (hasPermission('queue:create')) setRequeueItem(item);
+            } else if (!canModify('queue', 'update', item.created_by_id)) {
+              return;
             } else if (item.status === 'pending') {
               setEditItem(item);
             } else if (item.status === 'printing') {
@@ -3159,7 +3175,7 @@ export function QueuePage() {
                       {t('queue.bulkEdit.selected', { count: selectedItems.length })}
                     </span>
                     <div className="animate-rise-sm hidden sm:block h-4 w-px bg-bambu-dark-tertiary" />
-                    {canGroupSelected && (
+                    {canGroupSelected && hasPermission('queue:create') && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -3238,7 +3254,7 @@ export function QueuePage() {
                           row={row}
                           collapsed={row.kind === 'batch' ? (batchCollapsed[row.batchId] ?? true) : false}
                           onToggleBatch={row.kind === 'batch' ? () => toggleBatchCollapsed(row.batchId) : undefined}
-                          onUngroup={row.kind === 'batch' ? () => setUngroupBatchId(row.batchId) : undefined}
+                          onUngroup={row.kind === 'batch' && canUngroup ? () => setUngroupBatchId(row.batchId) : undefined}
                           setEditItem={setEditItem}
                           setConfirmAction={setConfirmAction}
                           startMutation={startMutation}
@@ -3278,7 +3294,7 @@ export function QueuePage() {
                                   row={row}
                                   collapsed={row.kind === 'batch' ? (batchCollapsed[row.batchId] ?? true) : false}
                                   onToggleBatch={row.kind === 'batch' ? () => toggleBatchCollapsed(row.batchId) : undefined}
-                                  onUngroup={row.kind === 'batch' ? () => setUngroupBatchId(row.batchId) : undefined}
+                                  onUngroup={row.kind === 'batch' && canUngroup ? () => setUngroupBatchId(row.batchId) : undefined}
                                   setEditItem={setEditItem}
                                   setConfirmAction={setConfirmAction}
                                   startMutation={startMutation}

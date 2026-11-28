@@ -269,6 +269,7 @@ function EntryRow({ group, entry, onNavigate, onOpenQueue, onStart, startPending
           confirmText={t('printers.plateChanger.refill')}
           variant="warning"
           overlayZIndex={overlayZIndex}
+          isolateEscape
           onConfirm={() => {
             refillPlates.mutate();
             setShowRefillConfirm(false);

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Clock, Layers, FolderKanban, Receipt, Printer as PrinterIcon } from 'lucide-react';
-import { formatDuration, formatTimeOnly, parseLocalDateKey } from '../utils/date';
+import { formatDuration, formatTimeOnly, parseLocalDateKey, type TimeFormat } from '../utils/date';
 import type { PrintQueueItem } from '../api/client';
 import { api } from '../api/client';
 
@@ -21,6 +21,7 @@ interface QueueJobHoverCardProps {
    *  when the lane sits too close to the top of the viewport. */
   anchor: HTMLElement;
   nowMs: number;
+  timeFormat?: TimeFormat;
   t: (key: string, options?: Record<string, unknown>) => string;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
@@ -62,7 +63,7 @@ function Section({ icon, title, children }: { icon: React.ReactNode; title: stri
  *  project/revision and the Aito client task behind the job. Replaces the
  *  native `title` tooltip, which truncated to one line and could show none
  *  of this. Portaled + fixed so it escapes the lanes' overflow clipping. */
-export function QueueJobHoverCard({ event, anchor, nowMs, t, onMouseEnter, onMouseLeave }: QueueJobHoverCardProps) {
+export function QueueJobHoverCard({ event, anchor, nowMs, timeFormat = 'system', t, onMouseEnter, onMouseLeave }: QueueJobHoverCardProps) {
   const { item } = event;
   const cardRef = useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState<{ top: number; left: number; above: boolean } | null>(null);
@@ -182,8 +183,8 @@ export function QueueJobHoverCard({ event, anchor, nowMs, t, onMouseEnter, onMou
 
       <Section icon={<Clock className="w-3 h-3" />} title={c('schedule')}>
         <div className="grid grid-cols-2 gap-x-4">
-          <Row label={c('start')}>{formatTimeOnly(event.estimatedStart)}</Row>
-          <Row label={c('end')}>{formatTimeOnly(event.estimatedEnd)}</Row>
+          <Row label={c('start')}>{formatTimeOnly(event.estimatedStart, timeFormat)}</Row>
+          <Row label={c('end')}>{formatTimeOnly(event.estimatedEnd, timeFormat)}</Row>
           <Row label={c('duration')}>{item.print_time_seconds ? formatDuration(item.print_time_seconds) : '—'}</Row>
           {remainingSeconds != null ? (
             <Row label={c('remaining')}>{formatDuration(remainingSeconds)}</Row>

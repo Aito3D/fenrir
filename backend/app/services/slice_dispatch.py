@@ -98,7 +98,17 @@ class SliceDispatchService:
 
         task = asyncio.create_task(self._run_job(job, run), name=f"slice-job-{job.id}")
         self._tasks[job.id] = task
+        task.add_done_callback(lambda t: self._on_task_done(job, t))
         return job
+
+    def _on_task_done(self, job: SliceJob, task: asyncio.Task) -> None:
+        """A task cancelled before its first step never enters _run_job's try/finally."""
+        self._tasks.pop(job.id, None)
+        if task.cancelled() and job.status in ("pending", "running"):
+            job.status = "failed"
+            job.error_status = 499
+            job.error_detail = "Cancelled"
+            job.completed_at = datetime.now(timezone.utc)
 
     async def _run_job(
         self,

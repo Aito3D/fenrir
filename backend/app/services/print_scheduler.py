@@ -1072,6 +1072,24 @@ _DISPATCH_INPUTS = (
 )
 
 
+# What ``PrintScheduler._resolve_variant`` writes onto a cross-model row.
+_VARIANT_COLUMNS = (
+    "library_file_id",
+    "library_file",
+    "archive_id",
+    "archive",
+    "target_model",
+    "plate_id",
+    "ams_mapping",
+    "nozzle_mapping",
+    "nozzle_rack_choice",
+    "filament_overrides",
+    "required_filament_types",
+    "clears_plate",
+    "print_time_seconds",
+)
+
+
 async def _edited_since_loaded(db: AsyncSession, item: PrintQueueItem) -> bool:
     """Whether ``item`` was changed or removed since ``check_queue`` loaded it.
 
@@ -1660,15 +1678,20 @@ class PrintScheduler:
         # (printer_id, ams_id) (#2770). Entries only exist between arming a
         # cycle and the humidity finally coming down, so the normal steady
         # state is an empty dict. Fields:
-        #   running      — a cycle we armed is (or should be) on the firmware
+        #   running      — a cycle we armed is (or should be) on the firmware.
+        #                  Set only by a successful send_drying_command and
+        #                  cleared when that cycle closes: the entry itself
+        #                  outlives the cycle (the #2801 cooldown), so this
+        #                  flag, not membership, is what makes a cycle "ours"
+        #   armed_at     — monotonic stamp of that send (close-out grace)
         #   ended_at     — monotonic when we observed that cycle end
         #   unproductive — consecutive armed cycles that ended with the reading
         #                  still above the threshold
         #   suspended    — we have stopped arming this unit and said so
         self._auto_dry_units: dict[tuple[int, int], dict[str, object]] = {}
         # Sustained-humidity streaks for the ambient-drying wait (#2518). Keyed
-        # like _auto_dry_units but deliberately a SEPARATE dict: membership in
-        # _auto_dry_units means "Fenrir armed a cycle on this unit", and the
+        # like _auto_dry_units but deliberately a SEPARATE dict: a running
+        # entry in _auto_dry_units means "Fenrir armed a cycle on this unit", and the
         # print-takes-priority stop, the manual-cycle adoption guard, and the
         # arming setdefault all act on that meaning -- a unit that is merely
         # waiting out its streak must not become stoppable or judgeable.
@@ -1766,6 +1789,9 @@ class PrintScheduler:
         # `_dispatch_one` takes it back on every unsuccessful exit, like the
         # expected print above: it marks the printer's next print as Fenrir's.
         self._unconfirmed_print_user: dict[int, int] = {}
+        # Same for the End G-code flag `print_dispatch_context.mark_pending` set
+        # (item_id -> printer_id): left behind, a later manual print adopts it.
+        self._unconfirmed_end_gcode: dict[int, int] = {}
         # Prints whose command went out but which the printer has not been
         # seen starting yet: item_id -> (printer_id, remote_filename, archive_id),
         # the file and archive None for a library print. The watchdog drops the
@@ -2414,6 +2440,10 @@ class PrintScheduler:
                 entry = pinned_printers.get(printer_id)
                 return (entry[0] if entry else "") or f"printer {printer_id}"
 
+            # Set once this pass has waited on a smart plug: the jobs it loaded
+            # may have been cancelled or deleted in the meantime.
+            waited_for_power = False
+
             async def hold_item(item: PrintQueueItem, reason: str | None, *, notify: bool = True) -> None:
                 """Record why *item* is not going out, in the words the queue row shows.
 
@@ -2449,6 +2479,9 @@ class PrintScheduler:
                 queue *displays* is not the place to start (#1148).
                 """
                 if item.waiting_reason == reason:
+                    return
+                if waited_for_power and await _edited_since_loaded(db, item):
+                    # Writing to a row deleted meanwhile aborts the pass.
                     return
                 # Busy-only and empty are the same thing here: neither is the
                 # queue asking the user for anything.
@@ -2829,12 +2862,24 @@ class PrintScheduler:
                             )
                             skip_reasons["filament_wait"] = skip_reasons.get("filament_wait", 0) + 1
                             continue
+                        if auto_on_plugs and self._wake_recently_failed(item.printer_id):
+                            # Its plug did not bring it back a moment ago: hold
+                            # without spending another boot wait on it, as the
+                            # model branch does (#2786).
+                            await hold_for_printer(
+                                item,
+                                item.printer_id,
+                                "smart-plug power-on failed",
+                                f"Offline: {printer_label(item.printer_id)} — the smart plug could not power it on",
+                            )
+                            continue
                         if auto_on_plugs:
                             logger.info("Printer %s offline, attempting to power on via smart plug(s)", item.printer_id)
                             # Power on using the plug that actually feeds the printer, and
                             # wait for it to boot on that one only (#2629).
                             primary_plug = self._pick_power_plug(auto_on_plugs)
                             powered_on = await self._power_on_and_wait(primary_plug, item.printer_id, db)
+                            waited_for_power = True
                             if powered_on:
                                 # Also turn on any remaining auto_on plugs (e.g., filter)
                                 for extra_plug in [p for p in auto_on_plugs if p.id != primary_plug.id]:
@@ -2853,10 +2898,19 @@ class PrintScheduler:
                                         )
                                     except Exception as e:
                                         logger.warning("Failed to power on extra plug '%s': %s", extra_plug.name, e)
-                                printer_connected = True
-                                printer_idle = self._is_printer_idle(item.printer_id, require_plate_clear)
+                                # Hold this pass, as the model branch does: its AMS
+                                # has not reported yet, so a mapping built now would
+                                # be empty. The next pass sees the live state.
+                                mark_busy(item.printer_id, "just powered on, waiting for it to report")
+                                skip_reasons["powered_on_printer"] = skip_reasons.get("powered_on_printer", 0) + 1
+                                continue
                             else:
-                                logger.warning("Could not power on printer %s via smart plug", item.printer_id)
+                                logger.warning(
+                                    "Could not power on printer %s via smart plug; not trying it again for %ss",
+                                    item.printer_id,
+                                    self._wake_failure_cooloff,
+                                )
+                                self._wake_failures[item.printer_id] = time.monotonic() + self._wake_failure_cooloff
                                 if self._pass_power_failed is not None:
                                     self._pass_power_failed.add(item.printer_id)
                                 await hold_for_printer(
@@ -2975,6 +3029,12 @@ class PrintScheduler:
                             )
                             continue
 
+                    # Before the skip below too: after a power-on wait the row
+                    # may have been cancelled or deleted, and skipping it would
+                    # overwrite that.
+                    if await _edited_since_loaded(db, item):
+                        continue
+
                     # Check condition (previous print success)
                     if item.require_previous_success:
                         if not await self._check_previous_success(db, item):
@@ -3002,6 +3062,7 @@ class PrintScheduler:
                     # (all -1). A stored all-[-1] mapping is a bug artifact — a
                     # frontend status-load race can persist [-1] (#2589) — and
                     # must be recomputed from live trays rather than trusted.
+                    # Checked again: the previous-print check above can wait.
                     if await _edited_since_loaded(db, item):
                         continue
 
@@ -3168,6 +3229,9 @@ class PrintScheduler:
                             )
                         )
 
+                    # Probing below folds each candidate onto the row in turn;
+                    # with no winner the row goes back to what it was.
+                    unprobed = {name: getattr(item, name) for name in _VARIANT_COLUMNS} if item.variants else None
                     for candidate in candidates:
                         effective_types, filament_overrides = _filament_constraints(candidate)
 
@@ -3273,6 +3337,9 @@ class PrintScheduler:
                         for held_pid, held_fils in call_holds.items():
                             known = model_holds.setdefault(held_pid, (candidate.target_model, []))[1]
                             known.extend(f for f in held_fils if f not in known)
+                    if chosen is None and unprobed is not None:
+                        for name, value in unprobed.items():
+                            setattr(item, name, value)
 
                     # Nothing is available and nothing has been woken this pass:
                     # switch one matching printer on. Assignment is left to the
@@ -3297,6 +3364,7 @@ class PrintScheduler:
                         # waiting reason and suppress the notification, since
                         # an all-busy reason is treated as needing no action.
                         power_on_attempted = attempted_id is not None
+                        waited_for_power = waited_for_power or power_on_attempted
                         if woken_id is not None:
                             # Hold this item back rather than dispatching onto a
                             # printer whose AMS has not reported yet. Its
@@ -3622,13 +3690,6 @@ class PrintScheduler:
             # Same reasoning as the deficit check's guard below: never let an
             # auxiliary check wedge the queue. The bed simply stays wherever it
             # was, and the next tick tries again.
-            try:
-                await self._apply_keep_warm(
-                    db, items, dispatch_ids, busy_printers - backoff_printers - reserved_printers, require_plate_clear
-                )
-            except Exception as e:
-                logger.warning("Keep-warm pass failed, continuing with dispatch: %s", e, exc_info=True)
-
             # Read the concurrency limit BEFORE the commit below, not inside
             # _dispatch_selected(). A SELECT on this session after the commit
             # implicitly opens a fresh transaction that nothing then closes, and
@@ -3637,6 +3698,27 @@ class PrintScheduler:
             # and on SQLite a pinned WAL read snapshot that stops the WAL being
             # checkpointed while every dispatch is writing to it.
             upload_limit = max(1, await self._get_int_setting(db, "queue_max_concurrent_uploads", default=4))
+            # What the upload pool launches this tick; the rest waits for a
+            # later one. Nothing else adds to _inflight in between, so the
+            # pool launches all of launch_ids.
+            launch_ids = dispatch_ids[: max(0, upload_limit - len(self._inflight))]
+            deferred_ids = set(dispatch_ids[len(launch_ids) :])
+            if deferred_ids:
+                logger.info("Upload pool full — deferring %s to a later tick", sorted(deferred_ids))
+            for it in items:
+                # A deferred "Any <model>" job goes back to the pool, so a
+                # sibling printer free on the next tick can take it.
+                if it.id in deferred_ids and it.target_model:
+                    it.printer_id = None
+
+            try:
+                # Only launched items: a deferred one would hand its printer's
+                # keep-warm bed to a preheat pin nothing ever unwinds.
+                await self._apply_keep_warm(
+                    db, items, launch_ids, busy_printers - backoff_printers - reserved_printers, require_plate_clear
+                )
+            except Exception as e:
+                logger.warning("Keep-warm pass failed, continuing with dispatch: %s", e, exc_info=True)
 
             # Selection is done; every decision above is recorded on `db`
             # (model-based printer assignment, computed ams_mapping). Flush it
@@ -3645,9 +3727,9 @@ class PrintScheduler:
             # connection back to the pool for the duration of the dispatch.
             await db.commit()
 
-            if dispatch_ids:
+            if launch_ids:
                 item_printers = {it.id: it.printer_id for it in items}
-                self._launch_uploads(dispatch_ids, item_printers, upload_limit)
+                self._launch_uploads(launch_ids, item_printers, upload_limit)
 
             # Auto-drying: start drying on idle printers that have no pending queue items
             await self._check_auto_drying(db, items, dispatching_printers)
@@ -3810,6 +3892,9 @@ class PrintScheduler:
                 # Likewise the print user it set: the printer's next print is
                 # not this item's.
                 self._rollback_unconfirmed_print_user(item_id)
+                # And the End G-code flag, which would otherwise bind to it.
+                if (end_gcode_printer := self._unconfirmed_end_gcode.pop(item_id, None)) is not None:
+                    print_dispatch_context.discard_pending(end_gcode_printer)
                 # Its archive is no longer held for it (archive_work).
                 self._release_held_archive(item_id)
                 # Mirror the pre-#1625 background-dispatch lifecycle: a
@@ -5568,6 +5653,11 @@ class PrintScheduler:
                 stored_mapping = json.loads(item.ams_mapping)
             except (json.JSONDecodeError, TypeError):
                 stored_mapping = None
+            if not isinstance(stored_mapping, list):
+                # Unreadable: recompute it below instead of trusting it.
+                logger.info("Queue item %s: stored ams_mapping is not a list; recomputing", item.id)
+                item.ams_mapping = None
+                stored_mapping = None
 
         # A mapping that sends a slot to a tray the creator may not use is
         # dropped and recomputed on allowed trays (#3522) -- before the "Print
@@ -7266,11 +7356,15 @@ class PrintScheduler:
             # back to 55C/12h per missing field, which is a temperature nobody
             # chose and would deform a PLA spool.
             preset = presets[base_type]
-            if not preset:
+            if not preset or not isinstance(preset, dict):
                 continue
 
-            temp = preset.get(temp_key, 55)
-            hours = preset.get(hours_key, 12)
+            # A null or non-numeric field is a bad row: skip it rather than
+            # let a TypeError take the rest of check_queue down with it.
+            temp = _int_or(preset.get(temp_key, 55), -1)
+            hours = _int_or(preset.get(hours_key, 12), -1)
+            if temp <= 0 or hours <= 0:
+                continue
 
             # Conservative: lowest temp, longest duration
             if min_temp is None or temp < min_temp:
@@ -8110,8 +8204,13 @@ class PrintScheduler:
                         # Drying we didn't start (manual or from before restart) —
                         # track it so scheduling stops still apply; never auto-stop it.
                         self._drying_in_progress[pid] = time.monotonic()
-                    if unit_state is not None:
-                        unit_state["running"] = True
+                    # Deliberately no ``running`` write here: an entry left from
+                    # an earlier cycle (the #2801 cooldown) does not make a dry
+                    # somebody started by hand ours to judge or stop. For our
+                    # own cycle the firmware has now reported the timer, so the
+                    # post-arm grace below is spent.
+                    if unit_state is not None and unit_state.get("running"):
+                        unit_state.pop("armed_at", None)
                     logger.debug(
                         "Auto-drying: printer %d AMS %d — drying (%dm left, humidity %s%%), letting it run",
                         pid,
@@ -8157,7 +8256,19 @@ class PrintScheduler:
                 # Comparing against the running minimum rather than the previous
                 # end is what stops a sensor oscillating by one point between two
                 # values from reading as progress every other cycle.
+                armed_at = unit_state.get("armed_at") if unit_state is not None else None
+                if (
+                    dry_time == 0
+                    and unit_state is not None
+                    and unit_state.get("running")
+                    and isinstance(armed_at, float)
+                    and time.monotonic() - armed_at < self.SCHEDULED_DRYING_GRACE_SECONDS
+                ):
+                    # Just armed: the firmware has not reported the timer yet,
+                    # so dry_time==0 here is not a finished cycle.
+                    continue
                 if unit_state is not None and unit_state.pop("running", False):
+                    unit_state.pop("armed_at", None)
                     unit_state["ended_at"] = time.monotonic()
                     # The streak that armed this cycle is spent; the next one
                     # starts fresh (and accumulates through the re-arm cooldown
@@ -8433,6 +8544,7 @@ class PrintScheduler:
                         unit_key, {"unproductive": 0, "suspended": False, "ended_at": None}
                     )
                     armed["running"] = True
+                    armed["armed_at"] = time.monotonic()
 
     async def _notify_auto_drying_suspended(
         self,
@@ -8495,6 +8607,7 @@ class PrintScheduler:
         state = self._auto_dry_units.get((printer_id, ams_id))
         if state is not None:
             state.pop("running", None)
+            state.pop("armed_at", None)
             state["ended_at"] = time.monotonic()
         # A stopped cycle spends the streak that armed it, same as a completed
         # one (#2518).
@@ -8520,6 +8633,10 @@ class PrintScheduler:
             if not state:
                 to_remove.append(pid)
                 continue
+            if self._recently_armed(pid):
+                # The firmware has not reported the timer of a cycle we just
+                # armed yet; dry_time==0 now is not the end of it.
+                continue
             # Check if any AMS unit is still drying
             ams_list = state.raw_data.get("ams", [])
             # A parked timer is not drying (#3478): it never ends on its own,
@@ -8540,6 +8657,17 @@ class PrintScheduler:
         # entries.
         for key in [k for k in self._auto_dry_above if printer_manager.get_status(k[0]) is None]:
             self._auto_dry_above.pop(key, None)
+
+    def _recently_armed(self, printer_id: int) -> bool:
+        """True while a cycle Fenrir armed on this printer is inside the report grace."""
+        now = time.monotonic()
+        return any(
+            key[0] == printer_id
+            and state.get("running")
+            and isinstance(armed_at := state.get("armed_at"), float)
+            and now - armed_at < self.SCHEDULED_DRYING_GRACE_SECONDS
+            for key, state in self._auto_dry_units.items()
+        )
 
     @staticmethod
     def _drying_is_only_parked(printer_id: int) -> bool:
@@ -8583,7 +8711,8 @@ class PrintScheduler:
     async def _stop_drying(self, printer_id: int):
         """Stop drying cycles Fenrir armed on a printer (print takes priority).
 
-        Scoped to units in ``_auto_dry_units``. It used to send a stop to every
+        Scoped to units whose ``_auto_dry_units`` entry is ``running`` (a cycle
+        we armed; the entry alone outlives it for the cooldown). It used to send a stop to every
         AMS reporting ``dry_time > 0``, which meant one auto-dried unit was
         enough to kill a cycle the user had started by hand on a *different*
         unit of the same printer (#2801). That contradicted the contract
@@ -8601,7 +8730,7 @@ class PrintScheduler:
             dry_time = int(ams_data.get("dry_time") or 0)
             if dry_time > 0:
                 ams_id = int(ams_data.get("id", 0))
-                if (printer_id, ams_id) not in self._auto_dry_units:
+                if not (self._auto_dry_units.get((printer_id, ams_id)) or {}).get("running"):
                     logger.debug(
                         "Auto-drying: leaving printer %d AMS %d alone — not a cycle Fenrir started",
                         printer_id,
@@ -11194,6 +11323,8 @@ class PrintScheduler:
                 item.printer_id,
                 pre_dispatch_state,
             )
+            if item.target_model:
+                await self._release_model_assignment(db, item, printer.id)
             return
 
         # Plate changer guard (#3575). The queue pass already keeps an empty
@@ -11538,6 +11669,27 @@ class PrintScheduler:
                         )
                         return
 
+            # The consumed library file's bytes. Its row is gone and the archive
+            # copy is what gets uploaded, so they go now that the delete has
+            # committed: unlinked any later, an aborted dispatch left them on
+            # disk with nothing pointing at them.
+            for cleanup_path in cleanup_disk_paths:
+                try:
+                    if cleanup_path.exists():
+                        cleanup_path.unlink()
+                except OSError as cleanup_err:
+                    logger.warning(
+                        "TRANSIENT_LIBRARY_FILE_ORPHAN %s",
+                        json.dumps(
+                            {
+                                "queue_item_id": queue_item_id,
+                                "path": str(cleanup_path),
+                                "error": str(cleanup_err),
+                            },
+                            sort_keys=True,
+                        ),
+                    )
+
         else:
             # Neither archive nor library file specified
             if not await self._fail_dispatch(db, item, "No source file specified"):
@@ -11655,6 +11807,7 @@ class PrintScheduler:
         # the print once the printer confirms it running.
         if end_gcode_injected:
             print_dispatch_context.mark_pending(printer.id)
+            self._unconfirmed_end_gcode[item.id] = printer.id
 
         # Upload to root directory (not /cache/) - the start_print command references
         # files by name only (ftp://{filename}), so they must be in the root
@@ -12009,23 +12162,6 @@ class PrintScheduler:
             # always recover the internal billing identity.
             await db.commit()
 
-        for cleanup_path in cleanup_disk_paths:
-            try:
-                if cleanup_path.exists():
-                    cleanup_path.unlink()
-            except OSError as cleanup_err:
-                logger.warning(
-                    "TRANSIENT_LIBRARY_FILE_ORPHAN %s",
-                    json.dumps(
-                        {
-                            "queue_item_id": item.id,
-                            "path": str(cleanup_path),
-                            "error": str(cleanup_err),
-                        },
-                        sort_keys=True,
-                    ),
-                )
-
         # Clear the awaiting-plate-clear flag now that we're starting a new print
         printer_manager.set_awaiting_plate_clear(item.printer_id, False)
 
@@ -12282,6 +12418,7 @@ class PrintScheduler:
             self._unconfirmed_expected_print.pop(item.id, None)
             self._unconfirmed_budget_reservations.discard(item.id)
             self._unconfirmed_print_user.pop(item.id, None)
+            self._unconfirmed_end_gcode.pop(item.id, None)
             if item.printer_id is not None:
                 self._sent_unstarted_print[item.id] = (
                     item.printer_id,
@@ -12322,19 +12459,21 @@ class PrintScheduler:
             # up instead of leaving it stuck in "printing" (#967). subtask_id
             # check avoids false reverts on slow H2D FINISH→PREPARE transitions
             # that would otherwise cause the item to re-dispatch as a reprint
-            # of the just-finished job (#1078).
-            if pre_state:
-                spawn_background_task(
-                    self._watchdog_print_start(
-                        item.id,
-                        item.printer_id,
-                        pre_state,
-                        pre_subtask_id,
-                        pre_gcode_file,
-                        created_by_id=toast_uid,
-                    ),
-                    name=f"watchdog-print-start-{item.id}",
-                )
+            # of the just-finished job (#1078). Spawned even without a
+            # pre_state: it waits for an active state, not for a change away
+            # from pre_state (only its log lines name it), and skipping it left
+            # the item stuck in "printing".
+            spawn_background_task(
+                self._watchdog_print_start(
+                    item.id,
+                    printer.id,
+                    pre_state or "",
+                    pre_subtask_id,
+                    pre_gcode_file,
+                    created_by_id=toast_uid,
+                ),
+                name=f"watchdog-print-start-{item.id}",
+            )
 
             # Get estimated time for notification.
             #
@@ -12645,6 +12784,12 @@ class PrintScheduler:
                     "then start the job again."
                 )
                 item.completed_at = datetime.now(timezone.utc)
+                await release_budget_reservation(
+                    db,
+                    source_type="print_queue",
+                    source_id=item.id,
+                    status="released",
+                )
                 await db.commit()
                 return "command_rejected"
             if item.dispatch_attempts >= DISPATCH_MAX_ATTEMPTS:

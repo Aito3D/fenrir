@@ -55,6 +55,12 @@ class TestConservativeDryingParams:
         assert temp == 80  # ABS n3s=80, PVA n3s=85 → lowest=80
         assert hours == 18  # ABS n3s_hours=8, PVA n3s_hours=18 → longest=18
 
+    def test_bad_preset_rows_are_skipped(self, scheduler):
+        """A null, non-numeric or non-dict row must not raise out of check_queue."""
+        trays = [{"tray_type": "PLA"}, {"tray_type": "PETG"}, {"tray_type": "ABS"}]
+        presets = {"PLA": {"n3f": None, "n3f_hours": 12}, "PETG": "junk", "ABS": {"n3f": "80", "n3f_hours": 8}}
+        assert scheduler._get_conservative_drying_params(trays, "n3f", presets) == (80, 8, "ABS")
+
     def test_empty_trays_returns_none(self, scheduler):
         """No loaded trays returns None."""
         result = scheduler._get_conservative_drying_params([], "n3f", PrintScheduler.DEFAULT_DRYING_PRESETS)
@@ -450,8 +456,8 @@ class TestStopDrying:
     async def test_stops_all_ams_units(self, mock_pm, scheduler):
         """Sends stop command to each auto-armed AMS unit that is drying."""
         scheduler._drying_in_progress = {1: time.monotonic()}
-        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None}
-        scheduler._auto_dry_units[(1, 128)] = {"ended_at": None}
+        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None, "running": True}
+        scheduler._auto_dry_units[(1, 128)] = {"ended_at": None, "running": True}
         state = MagicMock()
         state.raw_data = {
             "ams": [
@@ -482,7 +488,7 @@ class TestStopDrying:
         action now matches.
         """
         scheduler._drying_in_progress = {1: time.monotonic()}
-        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None}
+        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None, "running": True}
         state = MagicMock()
         state.raw_data = {"ams": [{"id": 0, "dry_time": 120}, {"id": 1, "dry_time": 600}]}
         mock_pm.get_status.return_value = state
@@ -698,8 +704,8 @@ class TestAutoStopOnFeatureDisabled:
     async def test_stops_drying_when_disabled(self, mock_pm, scheduler):
         """Disabling auto-drying should send stop commands to all drying printers."""
         scheduler._drying_in_progress = {1: time.monotonic(), 2: time.monotonic()}
-        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None}
-        scheduler._auto_dry_units[(2, 0)] = {"ended_at": None}
+        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None, "running": True}
+        scheduler._auto_dry_units[(2, 0)] = {"ended_at": None, "running": True}
 
         # Printer 1: drying, Printer 2: drying
         def get_status(pid):
@@ -764,7 +770,7 @@ class TestAutoStopOnNoScheduledItems:
     async def test_stops_when_no_scheduled_items(self, mock_pm, scheduler):
         """Auto-drying stops when queue has no scheduled items (queue mode only)."""
         scheduler._drying_in_progress = {1: time.monotonic()}
-        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None}
+        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None, "running": True}
 
         state = MagicMock()
         state.raw_data = {"ams": [{"id": 0, "dry_time": 120}]}
@@ -794,7 +800,7 @@ class TestAutoStopOnNoScheduledItems:
     async def test_stops_when_empty_queue(self, mock_pm, scheduler):
         """Auto-drying stops when queue is completely empty (queue mode only)."""
         scheduler._drying_in_progress = {1: time.monotonic()}
-        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None}
+        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None, "running": True}
 
         state = MagicMock()
         state.raw_data = {"ams": [{"id": 0, "dry_time": 120}]}
@@ -977,7 +983,7 @@ class TestAmbientDrying(_DryingTestBase):
     async def test_ambient_off_stops_drying_without_queue(self, mock_pm, scheduler):
         """Disabling ambient drying stops drying on printers without queue items."""
         scheduler._drying_in_progress = {1: time.monotonic()}
-        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None}
+        scheduler._auto_dry_units[(1, 0)] = {"ended_at": None, "running": True}
 
         state = MagicMock()
         state.raw_data = {"ams": [{"id": 0, "dry_time": 120}]}
@@ -2019,6 +2025,52 @@ class TestAutoDryRearmGuards(_DryingTestBase):
         scheduler._sync_drying_state()
 
         assert scheduler._auto_dry_units == {}
+
+    @pytest.mark.asyncio
+    @patch("backend.app.services.print_scheduler.printer_manager")
+    @patch("backend.app.services.print_scheduler.supports_drying", return_value=True)
+    async def test_manual_dry_during_cooldown_is_not_adopted_or_stopped(self, mock_sd, mock_pm, scheduler):
+        """The cooldown entry (#2801) outlives our cycle; a manual dry then is still not ours."""
+        mock_pm.is_connected.return_value = True
+        mock_pm.get_model.return_value = "H2D"
+        mock_pm.send_drying_command.return_value = True
+        scheduler._is_printer_idle = MagicMock(return_value=True)
+        db = self._db()
+        scheduler._auto_dry_units[(1, 0)] = {"unproductive": 0, "suspended": False, "ended_at": time.monotonic()}
+
+        await self._pass(scheduler, mock_pm, db, 720, self.ABOVE)
+        await self._pass(scheduler, mock_pm, db, 0, self.ABOVE)
+        assert not scheduler._auto_dry_units[(1, 0)].get("unproductive")
+
+        await self._pass(scheduler, mock_pm, db, 600, self.ABOVE)
+        await scheduler._stop_drying(1)
+        mock_pm.send_drying_command.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("backend.app.services.print_scheduler.printer_manager")
+    @patch("backend.app.services.print_scheduler.supports_drying", return_value=True)
+    async def test_fresh_cycle_survives_passes_before_firmware_reports(self, mock_sd, mock_pm, scheduler):
+        """dry_time is still 0 right after arming; that is not the end of the cycle."""
+        mock_pm.is_connected.return_value = True
+        mock_pm.get_model.return_value = "H2D"
+        mock_pm.send_drying_command.return_value = True
+        scheduler._is_printer_idle = MagicMock(return_value=True)
+        db = self._db()
+
+        await self._pass(scheduler, mock_pm, db, 0, self.ABOVE)
+        await self._pass(scheduler, mock_pm, db, 0, self.ABOVE)
+        scheduler._sync_drying_state()
+
+        unit = scheduler._auto_dry_units[(1, 0)]
+        assert unit["running"] is True
+        assert unit["ended_at"] is None
+        assert 1 in scheduler._drying_in_progress
+        assert mock_pm.send_drying_command.call_count == 1
+
+        # Past the grace, a timer that never showed up closes the cycle.
+        unit["armed_at"] -= PrintScheduler.SCHEDULED_DRYING_GRACE_SECONDS + 1
+        await self._pass(scheduler, mock_pm, db, 0, self.ABOVE)
+        assert "running" not in unit
 
 
 class TestAutoDryStoppedByFenrir(_DryingTestBase):

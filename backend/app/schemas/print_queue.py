@@ -107,8 +107,9 @@ class PrintQueueItemCreate(BaseModel):
     # AMS mapping: list of global tray IDs for each filament slot
     # Format: [5, -1, 2, -1] where position = slot_id-1, value = global tray ID (-1 = unused)
     ams_mapping: list[int] | None = None
-    # Plate ID for multi-plate 3MF files (1-indexed, None = auto-detect/plate 1)
-    plate_id: int | None = None
+    # Plate ID for multi-plate 3MF files (1-indexed, None = auto-detect/plate 1).
+    # 0 is accepted as auto-detect too: add_to_queue reads it as `plate_id or auto`.
+    plate_id: int | None = Field(default=None, ge=0)
     # Print options. bed_levelling / flow_cali / nozzle_offset_cali are tri-state
     # (off/on/auto), defaulting to "auto" to match BambuStudio. vibration_cali /
     # layer_inspect / timelapse stay on/off (BambuStudio exposes no auto for them).
@@ -176,7 +177,7 @@ class PrintQueueItemUpdate(IgnoresNullForRequiredColumns):
     # tray of another material, so the dispatch re-check keeps it (#2799).
     skip_filament_check: bool | None = None
     ams_mapping: list[int] | None = None
-    plate_id: int | None = None
+    plate_id: int | None = Field(default=None, ge=1)
     # Print options
     bed_levelling: TriState | None = None
     flow_cali: TriState | None = None
@@ -384,11 +385,11 @@ class PrintQueueHistoryClearResponse(BaseModel):
 
 class PrintQueueReorderItem(BaseModel):
     id: int
-    position: int
+    position: int = Field(ge=1)
 
 
 class PrintQueueReorder(BaseModel):
-    items: list[PrintQueueReorderItem]
+    items: list[PrintQueueReorderItem] = Field(max_length=1000)
 
     @model_validator(mode="after")
     def _validate_positions_unique(self) -> "PrintQueueReorder":
@@ -420,7 +421,7 @@ class PrintQueueBulkUpdate(IgnoresNullForRequiredColumns):
 
     __orm_table__ = "print_queue"
 
-    item_ids: list[int]
+    item_ids: list[int] = Field(max_length=500)  # empty list: the route answers 400
     # Fields to update (all optional - only set fields are applied)
     printer_id: int | None = None
     scheduled_time: NaiveUTCDatetime = None
@@ -525,7 +526,8 @@ class PrintBatchUpdate(IgnoresNullForRequiredColumns):
     __orm_table__ = "print_batches"
 
     name: str | None = None
-    status: Literal["active", "cancelled"] | None = None
+    # No ``status``: cancelling goes through DELETE /batches/{id}, which also
+    # cancels pending items and releases budget holds.
     plates: list[PrintBatchPlateTarget] | None = None
     project_id: int | None = None
     due_date: datetime | None = None

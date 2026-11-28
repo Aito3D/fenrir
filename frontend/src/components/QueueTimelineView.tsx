@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Clock, Layers, Printer as PrinterIcon } from 'lucide-react';
-import { formatDuration, parseUTCDate } from '../utils/date';
+import { applyTimeFormat, formatDuration, formatTimeOnly, parseUTCDate, type TimeFormat } from '../utils/date';
 import { compareQueueOrder, queueLaneKey } from '../utils/queueOrder';
 import { isBusyOnlyWaitingReason } from '../utils/waitingReason';
 import type { PrintQueueItem, Printer } from '../api/client';
@@ -47,6 +47,8 @@ interface QueueTimelineViewProps {
    *  scheduler had no intention of running (#3043). */
   sjfEnabled: boolean;
   onItemClick: (item: PrintQueueItem) => void;
+  /** The user's 12h/24h setting. */
+  timeFormat?: TimeFormat;
   t: (key: string, options?: Record<string, unknown>) => string;
 }
 
@@ -59,20 +61,13 @@ interface LaneDescriptor {
   targetModel: string | null;
 }
 
-function formatHour(date: Date): string {
-  return date.toLocaleTimeString(undefined, { hour: 'numeric' });
-}
-
-function formatTooltipTime(date: Date): string {
-  return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-}
-
 export function QueueTimelineView({
   queueItems,
   printers,
   printerStatuses,
   sjfEnabled,
   onItemClick,
+  timeFormat = 'system',
   t,
 }: QueueTimelineViewProps) {
   // Tick "now" every minute so the NOW line and ETA labels stay live.
@@ -287,11 +282,11 @@ export function QueueTimelineView({
       ticks.push({
         ms,
         pct: (h / RANGE_HOURS) * 100,
-        label: formatHour(new Date(ms)),
+        label: formatTimeOnly(new Date(ms), timeFormat, { hour: 'numeric', minute: undefined }),
       });
     }
     return ticks;
-  }, [rangeStartMs]);
+  }, [rangeStartMs, timeFormat]);
 
   const nowPct = ((nowMs - rangeStartMs) / RANGE_MS) * 100;
   const nowInView = nowPct >= 0 && nowPct <= 100;
@@ -320,15 +315,15 @@ export function QueueTimelineView({
             <ChevronLeft className="w-4 h-4" />
           </Button>
           <span className="text-sm font-medium text-white min-w-[180px] text-center">
-            {new Date(rangeStartMs).toLocaleString(undefined, {
+            {new Date(rangeStartMs).toLocaleString(undefined, applyTimeFormat({
               weekday: 'short',
               month: 'short',
               day: 'numeric',
               hour: '2-digit',
               minute: '2-digit',
-            })}
+            }, timeFormat))}
             {' → '}
-            {new Date(rangeEndMs).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+            {formatTimeOnly(new Date(rangeEndMs), timeFormat)}
           </span>
           <Button
             variant="ghost"
@@ -354,11 +349,11 @@ export function QueueTimelineView({
           <span className="text-xs text-bambu-gray flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5" />
             {t('queue.timeline.allDoneBy', {
-              time: allDoneBy.toLocaleString(undefined, {
+              time: allDoneBy.toLocaleString(undefined, applyTimeFormat({
                 weekday: 'short',
                 hour: '2-digit',
                 minute: '2-digit',
-              }),
+              }, timeFormat)),
             })}
           </span>
         )}
@@ -460,7 +455,7 @@ export function QueueTimelineView({
                             closeCard();
                             onItemClick(ev.item);
                           }}
-                          aria-label={`${displayName} · ${formatTooltipTime(ev.estimatedStart)} → ${formatTooltipTime(ev.estimatedEnd)}`}
+                          aria-label={`${displayName} · ${formatTimeOnly(ev.estimatedStart, timeFormat)} → ${formatTimeOnly(ev.estimatedEnd, timeFormat)}`}
                           onMouseEnter={(e) => openCard(ev.item.id, e.currentTarget)}
                           onMouseLeave={scheduleClose}
                           onFocus={(e) => openCard(ev.item.id, e.currentTarget)}
@@ -535,6 +530,7 @@ export function QueueTimelineView({
           event={hoveredEvent}
           anchor={hovered.anchor}
           nowMs={nowMs}
+          timeFormat={timeFormat}
           t={t}
           onMouseEnter={clearTimers}
           onMouseLeave={scheduleClose}

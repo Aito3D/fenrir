@@ -83,10 +83,12 @@ from backend.app.services.finance_budget import (
 from backend.app.services.ha_sensor_manager import ha_sensor_manager
 from backend.app.services.print_batch import (
     BatchDispatchError,
+    BatchProgress,
     add_queue_item_clone,
     clone_runs,
     dispatch_remaining,
     load_progress,
+    load_progress_many,
     refresh_batch_status,
     refresh_batch_status_for_item,
     refresh_batches_after,
@@ -201,6 +203,18 @@ def _extract_filament_types_from_3mf(file_path: Path, plate_id: int | None = Non
         logger.warning("Failed to extract filament types from %s: %s", file_path, e)
 
     return sorted(types)
+
+
+def _model_required_filament_types(
+    file_path: Path | None, plate_id: int | None, plate_overrides: list[dict] | None
+) -> str | None:
+    """JSON list of the filament types a model-targeted job needs: the plate's own
+    types plus the override types (overrides may cover only some slots), or None."""
+    types: set[str] = set()
+    if file_path and file_path.exists():
+        types.update(_extract_filament_types_from_3mf(file_path, plate_id))
+    types.update(o["type"] for o in plate_overrides or [] if "type" in o)
+    return json.dumps(sorted(types)) if types else None
 
 
 # Local alias kept so existing call sites stay compact; the implementation lives
@@ -1735,13 +1749,6 @@ async def add_to_queue(
                 requirements = await asyncio.to_thread(extract_filament_requirements, source_path, source_plate)
                 ensure_requirements_allowed(filament_scope, judged_requirements(requirements, overrides))
 
-    if target_model_norm:
-        if file_path and file_path.exists():
-            filament_types = _extract_filament_types_from_3mf(file_path, plate_id)
-            if filament_types:
-                required_filament_types = json.dumps(filament_types)
-                logger.info("Extracted filament types for model-based queue: %s", filament_types)
-
     # If filament overrides are provided, update required_filament_types to match override types.
     # A specific-printer job keeps its overrides too (#3133): an override chosen for
     # "Any P2S" survives the switch to one P2S in the print dialog, and when the
@@ -1750,18 +1757,13 @@ async def add_to_queue(
     # The type list below stays model-only; it gates which printer of a model is
     # eligible, which a printer-targeted job has already settled.
     filament_overrides_json = None
+    plate_overrides: list[dict] = []
     if data.filament_overrides and (target_model_norm or data.printer_id is not None):
         plate_overrides = overrides_for_plate(data.filament_overrides, file_path, data.plate_id)
         if plate_overrides:
             filament_overrides_json = json.dumps(plate_overrides)
-            # Update required_filament_types from overrides so scheduler validates against overridden types
-            override_types = sorted({o["type"] for o in plate_overrides if "type" in o})
-            if override_types and target_model_norm:
-                # Merge with existing types (overrides may only cover some slots)
-                existing_types = set(json.loads(required_filament_types)) if required_filament_types else set()
-                # Replace types for overridden slots, keep others
-                all_types = existing_types | set(override_types)
-                required_filament_types = json.dumps(sorted(all_types))
+    if target_model_norm:
+        required_filament_types = _model_required_filament_types(file_path, plate_id, plate_overrides)
 
     # Validate quantity
     quantity = max(1, data.quantity)
@@ -2569,8 +2571,6 @@ async def update_batch(
         batch.due_date = data.due_date
     if "notes" in data.model_fields_set:
         batch.notes = data.notes
-    if data.status is not None:
-        batch.status = data.status
 
     if plate_targets is not None:
         existing = {row.plate_id: row for row in batch.plates}
@@ -2829,7 +2829,11 @@ async def list_batches(
         rows = await db.execute(select(User.id, User.username).where(User.id.in_(creator_ids)))
         usernames = {row[0]: row[1] for row in rows.all()}
 
-    return [await _build_batch_response(db, batch, usernames=usernames) for batch in batches]
+    progress_by_id = await load_progress_many(db, [b.id for b in batches])
+    return [
+        await _build_batch_response(db, batch, usernames=usernames, progress=progress_by_id[batch.id])
+        for batch in batches
+    ]
 
 
 @router.get("/batches/{batch_id}", response_model=PrintBatchResponse)
@@ -2924,14 +2928,19 @@ async def cancel_batch(
 
 
 async def _build_batch_response(
-    db: AsyncSession, batch: PrintBatch, *, usernames: dict[int, str] | None = None
+    db: AsyncSession,
+    batch: PrintBatch,
+    *,
+    usernames: dict[int, str] | None = None,
+    progress: BatchProgress | None = None,
 ) -> PrintBatchResponse:
     """Build a batch response with per-plate progress derived from queue items.
 
-    ``usernames`` lets the list endpoint resolve every creator in one query
-    instead of one per batch.
+    ``usernames`` and ``progress`` let the list endpoint resolve every creator
+    and every batch's progress in a few queries instead of a few per batch.
     """
-    progress = await load_progress(db, batch)
+    if progress is None:
+        progress = await load_progress(db, batch)
 
     created_by_username = None
     if batch.created_by_id:
@@ -3194,6 +3203,22 @@ async def update_queue_item(
             )
         update_data["filament_overrides"] = json.dumps(overrides) if overrides else None
 
+    # The model/plate/override change moves which printers are eligible: recompute
+    # the type list the way create builds it (#12). A printer-targeted job has none.
+    if update_data.keys() & {"target_model", "plate_id", "filament_overrides"} and not item.variants:
+        required_types = None
+        if new_target_model:
+            source_path = await _resolve_source_path(db, item)
+            new_plate_id = update_data.get("plate_id", item.plate_id)
+            stored_overrides = update_data.get("filament_overrides", item.filament_overrides)
+            overrides = (
+                overrides_for_plate(json.loads(stored_overrides), source_path, new_plate_id) if stored_overrides else []
+            )
+            required_types = await asyncio.to_thread(
+                _model_required_filament_types, source_path, new_plate_id, overrides
+            )
+        update_data["required_filament_types"] = required_types
+
     # Serialize H2C rack-swap nozzle pick (#1780) to JSON for TEXT column
     # storage; same Text-as-opaque-blob convention as ams_mapping above.
     if "nozzle_mapping" in update_data:
@@ -3237,16 +3262,27 @@ async def update_queue_item(
 
     # Re-check the dispatch claim right before mutating (#2615). Several awaited
     # validations ran since the guard above, and a scheduler worker may have
-    # claimed the row in that gap. A fresh read (item isn't dirty yet, so no
-    # autoflush races the check) narrows the window to effectively nothing.
-    current = (
+    # claimed the row in that gap. A conditional no-op write takes the row lock
+    # until commit, so the scheduler's claim can't slip in between check and write.
+    claimed = cast(
+        CursorResult,
         await db.execute(
-            select(PrintQueueItem.status, PrintQueueItem.dispatching_at).where(PrintQueueItem.id == item_id)
-        )
-    ).one_or_none()
-    if current is not None and current.dispatching_at is not None:
-        raise HTTPException(409, "Item is being dispatched — cancel it first to make changes")
-    if current is not None and current.status != "pending":
+            update(PrintQueueItem)
+            .where(
+                PrintQueueItem.id == item_id,
+                PrintQueueItem.status == "pending",
+                PrintQueueItem.dispatching_at.is_(None),
+            )
+            .values(status=PrintQueueItem.status)
+            .execution_options(synchronize_session=False)
+        ),
+    )
+    if claimed.rowcount == 0:
+        current = (
+            await db.execute(select(PrintQueueItem.dispatching_at).where(PrintQueueItem.id == item_id))
+        ).one_or_none()
+        if current is not None and current.dispatching_at is not None:
+            raise HTTPException(409, "Item is being dispatched — cancel it first to make changes")
         raise HTTPException(409, "Item is no longer pending — it has already started printing")
 
     _apply_clears_plate_update(item, update_data)
@@ -3449,13 +3485,17 @@ async def delete_queue_item(
 async def reorder_queue(
     data: PrintQueueReorder,
     db: AsyncSession = Depends(get_db, scope="function"),
-    _: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_UPDATE_ALL),
+    _: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_REORDER),
     printer_scope: PrinterScope = RequestPrinterScope,
 ):
     """Bulk update positions for queue items."""
+    # Same lock as the inserts that read MAX(position), so an append can't interleave.
+    await lock_queue_positions(db)
+    ids = [reorder_item.id for reorder_item in data.items]
+    result = await db.execute(select(PrintQueueItem).where(PrintQueueItem.id.in_(ids)))
+    items_by_id = {item.id: item for item in result.scalars().all()}
     for reorder_item in data.items:
-        result = await db.execute(select(PrintQueueItem).where(PrintQueueItem.id == reorder_item.id))
-        item = result.scalar_one_or_none()
+        item = items_by_id.get(reorder_item.id)
         # Jobs on printers the caller can't see keep their place (#1727)
         # Fenrir: items waiting for a project slice hold their place in the one sequence too.
         if item and item.status in ("pending", *SLICE_WAIT_STATUSES) and printer_scope.allows(item.printer_id):

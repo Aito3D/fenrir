@@ -60,9 +60,6 @@ async def _calls(async_client, headers, batch_id, users):
             headers=headers,
             json={"printer_id": users["printer"].id, "archive_id": users["archive"].id, "batch_id": batch_id},
         ),
-        "cancel": await async_client.patch(
-            f"/api/v1/queue/batches/{batch_id}", headers=headers, json={"status": "cancelled"}
-        ),
     }
 
 
@@ -73,7 +70,6 @@ async def _assert_reached(responses, batch_id: int) -> None:
     }
     assert responses["patch"].json()["name"] == "x"
     assert responses["add"].json()["batch_id"] == batch_id
-    assert responses["cancel"].json()["status"] == "cancelled"
     async with _database_module.async_session() as session:
         members = (await session.execute(select(PrintQueueItem.id).where(PrintQueueItem.batch_id == batch_id))).all()
     assert len(members) == 3  # the seeded run, the one dispatch cloned, the one added

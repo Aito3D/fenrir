@@ -194,3 +194,29 @@ async def test_any_edit_to_what_the_dispatch_is_worked_out_from_waits_a_round(on
         with _edit_during_the_pass(one_printer, scheduler, **edit):
             await scheduler.check_queue()
             assert not scheduler._inflight
+
+
+@pytest.mark.asyncio
+async def test_a_job_cancelled_before_the_previous_print_check_is_not_skipped(one_printer):  # noqa: F811
+    """A failed previous print skips the job; one cancelled after the pass
+    loaded it (a power-on wait, say) must stay cancelled, not turn skipped."""
+    item_id = await _pinned_item(one_printer)
+
+    async def cancel_meanwhile(_db):
+        async with one_printer.session_maker() as other:
+            await other.execute(update(PrintQueueItem).where(PrintQueueItem.id == item_id).values(status="cancelled"))
+            await other.commit()
+        return {}
+
+    async with _scheduler(one_printer, idle=True) as scheduler:
+        with (
+            patch(
+                "backend.app.services.print_scheduler.ha_sensor_manager.blocked_printers",
+                AsyncMock(side_effect=cancel_meanwhile),
+            ),
+            patch.object(scheduler, "_check_previous_success", AsyncMock(return_value=False)),
+        ):
+            await scheduler.check_queue()
+
+    async with one_printer.session_maker() as db:
+        assert (await db.get(PrintQueueItem, item_id)).status == "cancelled"
