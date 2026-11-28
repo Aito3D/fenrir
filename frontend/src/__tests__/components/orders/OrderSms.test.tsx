@@ -94,6 +94,17 @@ describe('OrderSmsModal', () => {
     expect(screen.getByTestId('order-sms-length')).toHaveTextContent(`${DRAFT.length} characters · 1 SMS`);
   });
 
+  it('coming back to the window neither refetches the draft nor takes the text away', async () => {
+    const draft = vi.spyOn(api, 'getOrderSmsDraft').mockResolvedValue({ message: DRAFT, kind: 'filaments', partial: false, due: 0 });
+    render(<OrderSmsModal row={row} phone="+689-89530560" onClose={() => {}} />);
+    const text = await screen.findByDisplayValue(/tes filaments/);
+    window.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(draft).toHaveBeenCalledTimes(1);
+    expect(text).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /send sms/i })).toBeEnabled();
+  });
+
   it('sends through the local relay, marks the order contacted and says so', async () => {
     vi.spyOn(api, 'getOrderSmsDraft').mockResolvedValue({ message: DRAFT, kind: 'filaments', partial: false, due: 0 });
     const posted = relayAnswers(() => new HttpResponse('sent'));

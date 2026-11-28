@@ -1408,6 +1408,8 @@ class AitoStatsSizeBand(BaseModel):
     max: float
     accepted: int
     declined: int
+    # Money of the band's declined quotes; defaulted so an older payload still validates.
+    declined_total: float = 0.0
     rate: float | None
 
 

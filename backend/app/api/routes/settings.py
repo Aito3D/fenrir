@@ -631,6 +631,10 @@ async def update_settings(
         from backend.app.services import zoho_filaments
 
         zoho_filaments.reset_cache()
+        # The cached access token belongs to the previous credentials.
+        from backend.app.services.zoho import zoho_service
+
+        zoho_service.invalidate_token()
 
     if update_data.get("obico_enabled") is False:
         from backend.app.services.obico_detection import obico_detection_service

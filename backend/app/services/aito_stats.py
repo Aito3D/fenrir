@@ -217,7 +217,7 @@ async def _scan_stages(
     ids = list(projects)
     if not ids:
         return scan
-    stmt = select(AitoEvent.project_id, AitoEvent.occurred_at, AitoEvent.changes).where(
+    stmt = select(AitoEvent.project_id, AitoEvent.occurred_at, AitoEvent.changes, AitoEvent.detail).where(
         AitoEvent.kind == "stage.changed", AitoEvent.project_id.in_(ids)
     )
     # A row past `end` can only ever fail `_in_range` downstream, and the
@@ -228,9 +228,12 @@ async def _scan_stages(
         stmt = stmt.where(AitoEvent.occurred_at <= end)
     stmt = stmt.order_by(AitoEvent.project_id, AitoEvent.occurred_at, AitoEvent.id)
     opened_at: dict[int, datetime] = {}
-    for pid, at, changes in (await db.execute(stmt)).all():
+    filed: set[int] = set()  # cards sitting in Done because their quote was declined
+    for pid, at, changes, detail in (await db.execute(stmt)).all():
         if isinstance(changes, str):
             changes = json.loads(changes)
+        if isinstance(detail, str):
+            detail = json.loads(detail)
         left = changes[0].get("from") if changes else None
         to = changes[0].get("to") if changes else None
         began = opened_at.get(pid) or projects[pid].created_at
@@ -243,7 +246,23 @@ async def _scan_stages(
             continue
         if left in _STAGE_COLUMNS and began is not None:
             scan.stays[pid].append(_Stay(column=left, began=began, ended=at))
-        if left in COLUMN_ORDER and to in COLUMN_ORDER and COLUMN_ORDER.index(to) < COLUMN_ORDER.index(left):
+        # The rules only ever move a card INTO Done to file a declined quote
+        # (`evaluate`; a delivery is the manual Finish -> Done drag, which
+        # carries no cause). That filing is neither a delivery nor work
+        # finished, and the move that undoes it is not rework.
+        if to == "done" and (detail or {}).get("cause") == "rule":
+            filed.add(pid)
+            continue
+        unfiled = left == "done" and pid in filed
+        filed.discard(pid)
+        # A move back into the quote gate is the quote's status changing, not rework either.
+        if (
+            left in COLUMN_ORDER
+            and to in COLUMN_ORDER
+            and COLUMN_ORDER.index(to) < COLUMN_ORDER.index(left)
+            and to not in ("devis", "waiting")
+            and not unfiled
+        ):
             scan.backward[pid].append(at)
         if to == "done" and pid not in scan.done:
             scan.done[pid] = at
@@ -399,6 +418,7 @@ def _size_bands(
                 max=chunk[-1][0],
                 accepted=acc,
                 declined=len(chunk) - acc,
+                declined_total=sum(total for total, won in chunk if not won),
                 rate=round(acc / len(chunk), 3),
             )
         )
@@ -511,6 +531,8 @@ def _islands(
         if not _in_range(at, start, end):
             continue
         p = projects[pid]
+        if p.quote_status != "accepted":
+            continue  # "billed" shipping: an unaccepted or declined quote bills nothing
         row = agg.setdefault(p.shipping_island or None, [0, 0.0])
         row[0] += 1
         row[1] += p.shipping_price or 0.0
@@ -662,6 +684,11 @@ async def compute_aito_stats(
             continue
         known = accepted.get(pid)
         accepted[pid] = stamped if known is None or stamped < known else known
+    # A card counts once, as what it is now: declined then accepted is a sale,
+    # accepted then declined is a loss. Filtered here so every block that reads
+    # these maps (conversion, previous window, daily, size bands) agrees.
+    accepted = {pid: at for pid, at in accepted.items() if projects[pid].quote_status != "declined"}
+    declined = {pid: at for pid, at in declined.items() if projects[pid].quote_status != "accepted"}
     # A quote emailed from Books (aito_quote_status.adopt_quote_status) stamps
     # quote_sent_at and records no event at all — only the app's own Email
     # button records `quote.sent` — so a Books-sent quote would otherwise read

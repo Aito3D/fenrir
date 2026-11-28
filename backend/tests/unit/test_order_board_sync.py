@@ -239,10 +239,12 @@ def no_back_off_left_over():
     sync_common._rate_limited_until = 0.0
     sync._unconfirmed.clear()
     sync._written_at.clear()
+    sync_common._refused_at.clear()
     yield
     sync_common._rate_limited_until = 0.0
     sync._unconfirmed.clear()
     sync._written_at.clear()
+    sync_common._refused_at.clear()
 
 
 @pytest.fixture
@@ -360,6 +362,17 @@ async def test_document_deleted_in_zoho_leaves_the_board(db_session, zoho):
     assert [r["id"] for r in (await sync.read_board(db_session))["rows"]] == ["so2"]
     kinds = (await db_session.execute(select(OrderBoardDoc.zoho_id).where(OrderBoardDoc.kind == "salesorder"))).all()
     assert [k[0] for k in kinds] == ["so2"]
+
+
+@pytest.mark.asyncio
+async def test_an_empty_sales_order_listing_deletes_nothing(db_session, zoho):
+    """A Books hiccup, not a shop without orders."""
+    zoho.add(order(1), order(2))
+    await sync.run_pass(db_session)
+    zoho.orders.clear()
+    await sync.run_pass(db_session)
+    kinds = (await db_session.execute(select(OrderBoardDoc.zoho_id).where(OrderBoardDoc.kind == "salesorder"))).all()
+    assert sorted(k[0] for k in kinds) == ["so1", "so2"]
 
 
 @pytest.mark.asyncio
@@ -1601,3 +1614,154 @@ async def test_a_rate_limited_deposit_read_on_a_finished_order_is_busy_and_keeps
     assert sync.zoho_busy()
     doc = await sync.find_stored(db_session, "so1")
     assert doc is not None and doc.detail["_stale"] is True
+
+
+# --- audit 2026-11-28: one bad document, the pass's own listing calls, stock after a write, links, the daily floor ---
+
+
+def _touch(doc: dict) -> None:
+    doc["last_modified_time"] = "2026-11-02T08:00:00-1000"
+
+
+@pytest.mark.asyncio
+async def test_an_order_books_refuses_does_not_stop_the_others(db_session, zoho, monkeypatch):
+    zoho.add(order(1), order(2))
+    await sync.run_pass(db_session)
+    real = zoho.get_salesorder
+
+    async def get_salesorder(db, salesorder_id):
+        if salesorder_id == "so1":
+            raise ZohoRequestRejected("Books refuses this one")
+        return await real(db, salesorder_id)
+
+    monkeypatch.setattr(zoho_service, "get_salesorder", get_salesorder)
+    _touch(zoho.orders["so1"])
+    _touch(zoho.orders["so2"])
+    zoho.orders["so2"]["customer_name"] = "Renamed"
+    await sync.run_pass(db_session)
+    board = await sync.read_board(db_session)
+    assert board["sync"]["last_error"] is None and board["sync"]["pending"] == 1
+    assert {r["id"]: r["customer"] for r in board["rows"]}["so2"] == "Renamed"
+
+
+@pytest.mark.asyncio
+async def test_the_pass_own_listing_calls_do_not_eat_its_detail_budget(db_session, zoho, monkeypatch):
+    zoho.add(order(1))
+    real = zoho.list_salesorders
+
+    async def long_listing(db):
+        zoho.meter += sync.CALL_CEILING + 5  # a long order history: many pages, all inside the last minute
+        return await real(db)
+
+    monkeypatch.setattr(zoho_service, "list_salesorders", long_listing)
+    await sync.run_pass(db_session)
+    assert zoho.calls["detail"] == 1 and sync_common._listing_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_refresh_order_rereads_the_stock_of_its_items(db_session, zoho):
+    zoho.add(order(1))
+    await sync.run_pass(db_session)
+    zoho.stock["A"] = 0  # the invoice made here took it in Books
+    zoho.item_batches.clear()
+    await sync.refresh_order(db_session, "so1")
+    assert zoho.item_batches == [["A"]]
+    item = (await db_session.execute(select(OrderBoardDoc).where(OrderBoardDoc.kind == "item"))).scalar_one()
+    assert item.header["stock_on_hand"] == 0
+
+
+@pytest.mark.asyncio
+async def test_an_open_link_is_cancelled_once_the_order_owes_less_than_it_asks(db_session, zoho, monkeypatch):
+    from backend.app.models.aito_payment_link import AitoPaymentLink
+    from backend.app.services import aito_terminal_payments
+
+    cancelled = []
+
+    async def cancel(db, salesorder_id, *, reason):
+        cancelled.append((salesorder_id, reason))
+
+    monkeypatch.setattr(aito_terminal_payments, "_cancel_open_order_link", cancel)
+    zoho.add(order(1))
+    db_session.add(
+        AitoPaymentLink(
+            project_id=0,
+            salesorder_id="so1",
+            idempotency_key="order:so1:1",
+            heimdall_id="h-1",
+            reference="SO-1",
+            deposit=False,
+            document_kind="salesorder",
+            document_number="SO-1",
+            amount=1000,
+            expires_on="2026-12-11",
+            url="https://pay.example/1",
+            status="pending",
+            created_at=datetime(2026, 11, 1, 8, 0, 0),
+        )
+    )
+    await db_session.commit()
+    await sync.run_pass(db_session)
+    assert cancelled == []  # 1000 asked, 1000 owed
+    zoho.orders["so1"]["invoices"] = [
+        {"invoice_id": "i1", "invoice_number": "FA-1", "status": "paid", "total": 1000, "balance": 0}
+    ]
+    _touch(zoho.orders["so1"])
+    await sync.run_pass(db_session)
+    assert cancelled == [("so1", "paid_elsewhere")]  # paid by transfer in Books: the SMS link must not take it again
+
+
+@pytest.mark.asyncio
+async def test_below_the_daily_floor_one_pass_goes_through_after_an_hour(db_session, zoho, passes, monkeypatch):
+    await sync.save_settings(db_session, sync.OrderBoardSettings(True, 5, 365, []))
+    monkeypatch.setattr(zoho_service, "daily_remaining", sync_common.DAILY_BUDGET_FLOOR - 1, raising=False)
+    monkeypatch.setattr(sync_loop, "_low_seen", None)
+    assert await sync._iteration(db_session) == 5 * 60 and passes == []
+    low, seen = sync_loop._low_seen
+    monkeypatch.setattr(sync_loop, "_low_seen", (low, seen - sync_loop._BUDGET_PROBE_AFTER_SECONDS))
+    await sync._iteration(db_session)
+    assert len(passes) == 1  # the quota may have reset: only a reply from Books can say
+
+
+@pytest.mark.asyncio
+async def test_an_order_books_refuses_holds_back_neither_the_first_board_nor_the_loop(db_session, zoho, monkeypatch):
+    zoho.add(order(1), order(2))
+    await sync.save_settings(db_session, sync.OrderBoardSettings(True, 5, 365, []))
+    real = zoho.get_salesorder
+    asked = []
+
+    async def get_salesorder(db, salesorder_id):
+        asked.append(salesorder_id)
+        if salesorder_id == "so1":
+            raise ZohoRequestRejected("Books refuses this one")
+        return await real(db, salesorder_id)
+
+    monkeypatch.setattr(zoho_service, "get_salesorder", get_salesorder)
+    assert await sync._iteration(db_session) == 5 * 60  # the interval, not the one-minute pace
+    assert [r["id"] for r in (await sync.read_board(db_session))["rows"]] == ["so2"]  # the first board is computed
+    await sync.run_pass(db_session)
+    assert asked.count("so1") == 1  # not asked again on every pass
+    sync_common._refused_at["so1"] -= sync_common.REFUSED_RETRY_SECONDS
+    monkeypatch.setattr(zoho_service, "get_salesorder", real)
+    await sync.run_pass(db_session)
+    assert {r["id"] for r in (await sync.read_board(db_session))["rows"]} == {"so1", "so2"}
+    assert sync_common._refused_at == {}
+
+
+@pytest.mark.asyncio
+async def test_a_listing_older_than_a_write_does_not_drop_the_written_order(db_session, zoho, monkeypatch):
+    zoho.add(order(1, status="draft"))
+    await sync.run_pass(db_session)
+    list_po = zoho.list_purchaseorders
+
+    async def confirmed_meanwhile(db):  # the sales-order listing still says draft; a counter sale confirms it now
+        doc = await sync.find_stored(db, "so1")
+        doc.header, doc.detail, doc.pending = order(1), order(1), True
+        await db.commit()
+        sync.note_write("so1")
+        return await list_po(db)
+
+    monkeypatch.setattr(zoho_service, "list_purchaseorders", confirmed_meanwhile)
+    monkeypatch.setattr(sync_pass, "_fetch_pending_details", lambda db, stored: _return(None))
+    await sync.run_pass(db_session)
+    doc = await sync.find_stored(db_session, "so1")
+    assert (doc.header["status"], doc.detail["status"], doc.pending) == ("open", "open", True)

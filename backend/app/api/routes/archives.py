@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 from sqlalchemy.sql.elements import ColumnElement
 
 from backend.app.core import database
@@ -1824,17 +1825,33 @@ async def export_stats(
     days: int = 30,
     date_from: date | None = Query(None, description="Start date (inclusive), YYYY-MM-DD; takes priority over days"),
     date_to: date | None = Query(None, description="End date (inclusive), YYYY-MM-DD"),
-    tz_offset_minutes: int = Query(0, ge=-840, le=840, description="Client UTC offset in minutes east of UTC"),
+    tz: str | None = Query(
+        None, max_length=64, description="IANA zone the dates are calendar days in; the server's when omitted"
+    ),
+    tz_offset_minutes: int = Query(
+        0, ge=-840, le=840, description="Client UTC offset in minutes east of UTC; used when tz is omitted"
+    ),
     printer_id: int | None = None,
     project_id: int | None = None,
     created_by_id: int | None = Query(None, description="Filter by user who created the print (-1 for no user)"),
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User | None = RequirePermissionIfAuthEnabled(Permission.STATS_READ),
+    auth_result: tuple[User | ApiKeyActor | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.ARCHIVES_READ_ALL,
+            Permission.ARCHIVES_READ_OWN,
+        )
+    ),
     printer_scope: PrinterScope = RequestPrinterScope,
     actor: User | ApiKeyActor | None = RequestActor,
 ):
     """Export statistics summary to CSV or Excel format."""
     _validate_user_filter_permission(actor, created_by_id)
+    # Callers without ARCHIVES_READ_ALL are scoped to their own runs, as on
+    # /slim and /analysis/failures.
+    owner, can_read_all = auth_result
+    if owner is not None and not can_read_all:
+        created_by_id = owner.id
 
     from fastapi.responses import StreamingResponse
 
@@ -1850,7 +1867,7 @@ async def export_stats(
             days=days,
             date_from=date_from,
             date_to=date_to,
-            tz_offset_minutes=tz_offset_minutes,
+            day_zone=request_day_zone(tz, tz_offset_minutes),
             printer_id=printer_id,
             project_id=project_id,
             created_by_id=created_by_id,
@@ -1879,6 +1896,12 @@ async def get_archive_stats(
     created_by_id: int | None = Query(None, description="Filter by user who created the print (-1 for no user)"),
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User | None = RequirePermissionIfAuthEnabled(Permission.STATS_READ),
+    auth_result: tuple[User | ApiKeyActor | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.ARCHIVES_READ_ALL,
+            Permission.ARCHIVES_READ_OWN,
+        )
+    ),
     printer_scope: PrinterScope = RequestPrinterScope,
     actor: User | ApiKeyActor | None = RequestActor,
 ):
@@ -1892,6 +1915,11 @@ async def get_archive_stats(
     from backend.app.models.print_log import PrintLogEntry
 
     _validate_user_filter_permission(actor, created_by_id)
+    # Callers without ARCHIVES_READ_ALL are scoped to their own runs, as on
+    # /slim and /analysis/failures.
+    owner, can_read_all = auth_result
+    if owner is not None and not can_read_all:
+        created_by_id = owner.id
 
     # Build date filter conditions scoped to PrintLogEntry (event-time).
     # date_from/date_to are calendar days in the client's timezone (#local-day).
@@ -1935,28 +1963,25 @@ async def get_archive_stats(
     cancelled_prints = cancelled_result.scalar() or 0
 
     # Total elapsed time — PrintLogEntry stores duration_seconds directly so we
-    # can sum it server-side. Rows missing duration fall back to the slicer
-    # estimate from the archive (joined for that case only).
-    time_rows = await db.execute(
-        select(
-            PrintLogEntry.duration_seconds,
-            PrintLogEntry.started_at,
-            PrintLogEntry.completed_at,
-        ).where(*base_conditions)
+    # sum it server-side. An explicitly stored duration is trusted, INCLUDING
+    # 0: a reconciled abort stores 0 on purpose because its real end time is
+    # unknown, and the started_at→completed_at fallback would otherwise bank
+    # the whole multi-day disconnect gap as print time (#2592). Only rows with
+    # a NULL duration (legacy entries that never recorded one) fall back.
+    duration_result = await db.execute(select(func.sum(PrintLogEntry.duration_seconds)).where(*base_conditions))
+    total_seconds = duration_result.scalar() or 0
+    legacy_rows = await db.execute(
+        select(PrintLogEntry.started_at, PrintLogEntry.completed_at).where(
+            PrintLogEntry.duration_seconds.is_(None),
+            PrintLogEntry.started_at.isnot(None),
+            PrintLogEntry.completed_at.isnot(None),
+            *base_conditions,
+        )
     )
-    total_seconds = 0
-    for duration_seconds, started_at, completed_at in time_rows.all():
-        # Trust an explicitly stored duration, INCLUDING 0: a reconciled abort
-        # stores 0 on purpose because its real end time is unknown, and the
-        # started_at→completed_at fallback would otherwise bank the whole
-        # multi-day disconnect gap as print time (#2592). Only rows with a NULL
-        # duration (legacy entries that never recorded one) fall back.
-        if duration_seconds is not None:
-            total_seconds += duration_seconds
-        elif started_at and completed_at:
-            elapsed = (completed_at - started_at).total_seconds()
-            if elapsed > 0:
-                total_seconds += int(elapsed)
+    for started_at, completed_at in legacy_rows.all():
+        elapsed = (completed_at - started_at).total_seconds() if started_at and completed_at else 0
+        if elapsed > 0:
+            total_seconds += int(elapsed)
     total_time = total_seconds / 3600  # Convert to hours
 
     filament_result = await db.execute(
@@ -2086,18 +2111,25 @@ async def get_archive_stats(
     total_energy_cost: float = 0.0
     energy_data_warming_up = False
 
-    if energy_tracking_mode == "total" and not date_from and not date_to:
+    # A plug's counter belongs to no user: with a user filter (or a caller
+    # pinned to their own runs) energy is the sum of that user's runs.
+    plug_totals = energy_tracking_mode == "total" and created_by_id is None
+    if plug_totals and not date_from and not date_to:
         # All-time total consumption — read live lifetime counters, costed at
         # the price of each hour the snapshots cover (#1251).
-        total_energy_kwh = await _sum_live_plug_totals(db)
-        total_energy_cost = await all_time_cost(db, total_energy_kwh, energy_cost_per_kwh)
-    elif energy_tracking_mode == "total":
+        total_energy_kwh = await _sum_live_plug_totals(db, printer_scope)
+        total_energy_cost = await all_time_cost(db, total_energy_kwh, energy_cost_per_kwh, printer_scope)
+    elif plug_totals:
         # Total consumption mode with a date filter (#941): use hourly snapshots
         # to compute per-plug (endpoint - baseline) deltas.
         dt_from = local_date_start(date_from, request_day_zone(tz, tz_offset_minutes)) if date_from else None
         dt_to = local_date_end(date_to, request_day_zone(tz, tz_offset_minutes)) if date_to else None
-        total_energy_kwh, energy_data_warming_up = await _sum_snapshot_deltas(db, dt_from=dt_from, dt_to=dt_to)
-        costed = await snapshot_cost(db, fallback_price=energy_cost_per_kwh, dt_from=dt_from, dt_to=dt_to)
+        total_energy_kwh, energy_data_warming_up = await _sum_snapshot_deltas(
+            db, dt_from=dt_from, dt_to=dt_to, printer_scope=printer_scope
+        )
+        costed = await snapshot_cost(
+            db, fallback_price=energy_cost_per_kwh, dt_from=dt_from, dt_to=dt_to, printer_scope=printer_scope
+        )
         total_energy_cost = cost_at_average_price(total_energy_kwh, costed.kwh, costed.cost, energy_cost_per_kwh)
     else:
         # Per-print mode: sum the per-run energy column from PrintLogEntry.
@@ -2132,51 +2164,60 @@ async def get_archive_stats(
 # print start and completion and the lifetime counter barely moves in a minute.
 _LIVE_PLUG_TIMEOUT_SECONDS = 5.0
 _LIVE_PLUG_CACHE_SECONDS = 60.0
-_live_plug_total_cache: dict[str, tuple[float, float]] = {}
+# Keyed by the caller's printer scope (None: every printer).
+_live_plug_total_cache: dict[frozenset[int] | None, tuple[float, float]] = {}
 
 
-async def _sum_live_plug_totals(db: AsyncSession) -> float:
-    """Sum the live lifetime counter from every smart plug.
+async def _sum_live_plug_totals(db: AsyncSession, printer_scope: PrinterScope | None = None) -> float:
+    """Sum the live lifetime counter from every smart plug in ``printer_scope``.
 
     Used for all-time "total consumption" mode. Only the current value is
     available so this can't be date-filtered — use `_sum_snapshot_deltas` for
     that case. Plugs are read concurrently with a timeout each (one after
     another, a slow Home Assistant held the request for tens of seconds); a
-    plug that does not answer in time counts as 0.
+    plug that does not answer counts its latest snapshot, and that total is
+    not cached.
     """
     import time as _time
 
     from backend.app.api.routes.settings import get_homeassistant_settings
     from backend.app.models.smart_plug import SmartPlug
+    from backend.app.models.smart_plug_energy_snapshot import SmartPlugEnergySnapshot
     from backend.app.services.homeassistant import homeassistant_service
     from backend.app.services.mqtt_relay import mqtt_relay
     from backend.app.services.plug_energy import mqtt_has_lifetime_counter
     from backend.app.services.rest_smart_plug import rest_smart_plug_service
     from backend.app.services.tasmota import tasmota_service
 
-    cached = _live_plug_total_cache.get("total")
+    cache_key = printer_scope.printer_ids if printer_scope is not None else None
+    cached = _live_plug_total_cache.get(cache_key)
     if cached is not None and _time.monotonic() - cached[0] < _LIVE_PLUG_CACHE_SECONDS:
         return cached[1]
 
-    plugs_result = await db.execute(select(SmartPlug))
+    plugs_query = select(SmartPlug)
+    # Only plugs on printers the caller may see (#1727)
+    if printer_scope is not None and (clause := printer_scope.where(SmartPlug.printer_id)) is not None:
+        plugs_query = plugs_query.where(clause)
+    plugs_result = await db.execute(plugs_query)
     plugs = list(plugs_result.scalars().all())
 
     ha_settings = await get_homeassistant_settings(db)
     homeassistant_service.configure(ha_settings["ha_url"], ha_settings["ha_token"])
 
-    async def _plug_total(plug) -> float:
+    async def _plug_total(plug) -> float | None:
+        """The plug's counter, or None when the plug did not answer."""
         if plug.plug_type == "tasmota":
             energy = await tasmota_service.get_energy(plug)
-            return energy["total"] if energy and energy.get("total") is not None else 0.0
+            return (energy.get("total") or 0.0) if energy else None
         if plug.plug_type == "homeassistant":
             energy = await homeassistant_service.get_energy(plug)
-            return energy["total"] if energy and energy.get("total") is not None else 0.0
+            return (energy.get("total") or 0.0) if energy else None
         if plug.plug_type == "mqtt":
             # The lifetime counter when the plug has one (#3582), else its one
             # energy value, as before.
             mqtt_data = mqtt_relay.smart_plug_service.get_plug_data(plug.id)
             if not mqtt_data:
-                return 0.0
+                return None
             value = mqtt_data.energy_total if mqtt_has_lifetime_counter(plug) else mqtt_data.energy
             return value if value is not None else 0.0
         if plug.plug_type == "rest":
@@ -2190,20 +2231,32 @@ async def _sum_live_plug_totals(db: AsyncSession) -> float:
                 value = energy.get("total")
                 if value is None:
                     value = energy.get("today")
-                if value is not None:
-                    return float(value)
-            return 0.0
+                return float(value) if value is not None else 0.0
+            return None
         return 0.0
 
-    async def _bounded(plug) -> float:
+    async def _bounded(plug) -> float | None:
         try:
             return await asyncio.wait_for(_plug_total(plug), _LIVE_PLUG_TIMEOUT_SECONDS)
         except Exception as e:
             logger.debug("Energy total from plug %s unavailable: %s", getattr(plug, "id", "?"), e)
-            return 0.0
+            return None
 
-    total = float(sum(await asyncio.gather(*(_bounded(plug) for plug in plugs))))
-    _live_plug_total_cache["total"] = (_time.monotonic(), total)
+    readings = await asyncio.gather(*(_bounded(plug) for plug in plugs))
+    total = 0.0
+    for plug, reading in zip(plugs, readings, strict=True):
+        if reading is None:
+            # Not 0: that dropped the plug's whole lifetime counter from the
+            # total. Its last hourly snapshot is at most an hour behind.
+            reading = await db.scalar(
+                select(SmartPlugEnergySnapshot.lifetime_kwh)
+                .where(SmartPlugEnergySnapshot.plug_id == plug.id)
+                .order_by(SmartPlugEnergySnapshot.recorded_at.desc(), SmartPlugEnergySnapshot.id.desc())
+                .limit(1)
+            )
+        total += float(reading or 0.0)
+    if None not in readings:
+        _live_plug_total_cache[cache_key] = (_time.monotonic(), total)
     return total
 
 
@@ -2212,6 +2265,7 @@ async def _sum_snapshot_deltas(
     *,
     dt_from: datetime | None,
     dt_to: datetime | None,
+    printer_scope: PrinterScope | None = None,
 ) -> tuple[float, bool]:
     """Sum per-plug energy consumption over a date range using hourly snapshots.
 
@@ -2220,7 +2274,12 @@ async def _sum_snapshot_deltas(
                     — if missing, fall back to the earliest snapshot ever
                       recorded for the plug and flag the result as warming up.
       * endpoint  = last snapshot at or before `dt_to` (or most recent overall)
-      * delta     = max(0, endpoint - baseline)  — clamp counter resets to 0.
+      * delta     = endpoint - baseline, of the snapshots' running energy
+                    total (``kwh_to_date``), which a counter reset inside the
+                    range does not set back; the raw counter, clamped at 0,
+                    for rows from before they kept one.
+
+    Only the plugs on printers in ``printer_scope`` count.
 
     Returns (total_kwh, warming_up). `warming_up = True` means at least one plug
     had no baseline before `dt_from` (fresh install or fresh upgrade), so the
@@ -2236,10 +2295,17 @@ async def _sum_snapshot_deltas(
     dt_from = to_naive_utc(dt_from)
     dt_to = to_naive_utc(dt_to)
 
-    plug_ids_result = await db.execute(select(SmartPlug.id))
+    plug_ids_query = select(SmartPlug.id)
+    if printer_scope is not None and (clause := printer_scope.where(SmartPlug.printer_id)) is not None:
+        plug_ids_query = plug_ids_query.where(clause)
+    plug_ids_result = await db.execute(plug_ids_query)
     plug_ids = [row[0] for row in plug_ids_result.all()]
     if not plug_ids:
         return 0.0, False
+
+    # A reset mid-range left the raw counter below its baseline, which zeroed
+    # the plug's whole range; the running total only ever grows.
+    energy_to_date = func.coalesce(SmartPlugEnergySnapshot.kwh_to_date, SmartPlugEnergySnapshot.lifetime_kwh)
 
     total = 0.0
     warming_up = False
@@ -2247,7 +2313,7 @@ async def _sum_snapshot_deltas(
         baseline: float | None = None
         if dt_from is not None:
             baseline_q = await db.execute(
-                select(SmartPlugEnergySnapshot.lifetime_kwh)
+                select(energy_to_date)
                 .where(
                     SmartPlugEnergySnapshot.plug_id == plug_id,
                     SmartPlugEnergySnapshot.recorded_at <= dt_from,
@@ -2261,7 +2327,7 @@ async def _sum_snapshot_deltas(
             # snapshot ever recorded. Result undercounts the pre-first-snapshot
             # portion of the range; signal that to the frontend.
             earliest_q = await db.execute(
-                select(SmartPlugEnergySnapshot.lifetime_kwh)
+                select(energy_to_date)
                 .where(SmartPlugEnergySnapshot.plug_id == plug_id)
                 .order_by(SmartPlugEnergySnapshot.recorded_at.asc())
                 .limit(1)
@@ -2277,7 +2343,7 @@ async def _sum_snapshot_deltas(
         if dt_to is not None:
             endpoint_conditions.append(SmartPlugEnergySnapshot.recorded_at <= dt_to)
         endpoint_q = await db.execute(
-            select(SmartPlugEnergySnapshot.lifetime_kwh)
+            select(energy_to_date)
             .where(*endpoint_conditions)
             .order_by(SmartPlugEnergySnapshot.recorded_at.desc())
             .limit(1)
@@ -2951,7 +3017,10 @@ async def recalculate_all_costs(
 
     # Only archives every print of which is on the caller's printers: it
     # reprices the archive and its runs (archive redesign).
-    query = select(PrintArchive)
+    # Only the columns read below: a row's extra_data carries ~9 KB of print data.
+    query = select(PrintArchive).options(
+        load_only(PrintArchive.cost, PrintArchive.filament_used_grams, PrintArchive.filament_type)
+    )
     scoped_ids = None
     if (clause := whole_archive_scope_clause(printer_scope)) is not None:
         query = query.where(clause)
@@ -3028,8 +3097,9 @@ async def recalculate_all_costs(
                 # nothing better to recompute it from here (#2591).
                 new_cost = None
                 preserved += 1
-            elif archive.filament_used_grams and archive.filament_type:
-                primary_type = archive.filament_type.split(",")[0].strip()
+            elif archive.filament_used_grams:
+                # Without a filament type, the default rate, as a single print is priced.
+                primary_type = (archive.filament_type or "").split(",")[0].strip()
                 cost_per_kg = filaments.get(primary_type, default_cost_per_kg)
                 new_cost = price_one_print(
                     archive.filament_used_grams, None, 0.0, 0.0, 0, cost_per_kg, default_cost_per_kg
@@ -3040,8 +3110,12 @@ async def recalculate_all_costs(
             previous_cost = archive.cost
             archive.cost = new_cost
             # Its run had the old figure: statistics read the run's cost. A
-            # run its own usage priced keeps that, repriced above.
-            await mirror_archive_cost(db, archive, previous_cost, skip_runs=repriced.priced_runs)
+            # run its own usage priced keeps that, repriced above. Without
+            # usage every run was priced from the archive, so each one still
+            # at the old figure follows, not only the newest.
+            await mirror_archive_cost(
+                db, archive, previous_cost, skip_runs=repriced.priced_runs, all_runs=usage is None
+            )
             updated += 1
 
     await db.commit()

@@ -37,6 +37,12 @@ async def revenue_db(tmp_path, monkeypatch):
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     monkeypatch.setattr(database, "engine", eng)
+
+    async def no_wait(_s):
+        return None
+
+    # The fixed-costs refresh goes through the sync's pacing: its 0.7 s between calls is not what these tests time.
+    monkeypatch.setattr(sync, "_sleep", no_wait)
     async with async_sessionmaker(eng, expire_on_commit=False)() as db:
         await store.replace_items(
             db,
@@ -803,6 +809,9 @@ async def test_pvm_compares_with_the_period_just_before(async_client, revenue_db
     assert body["current"] == 1000 and body["previous"] == 0 and body["new"] == 1000
     assert body["previousTo"] < month
     assert (await async_client.get(f"{URL}/pvm?from={DAY}&to={month}", headers=tokens["read"])).status_code == 422
+    # A far end is cut at today instead of running the period before it out of the calendar.
+    far = await async_client.get(f"{URL}/pvm?from={month}&to=9999-12-31", headers=tokens["read"])
+    assert far.status_code == 200 and far.json()["current"] == 1000
 
 
 @pytest.mark.asyncio

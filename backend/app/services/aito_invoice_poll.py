@@ -320,9 +320,13 @@ async def poll_invoices(db: AsyncSession) -> int:
         seen.add(key)
         try:
             project = await _match(db, str(row.get("reference_number") or ""), str(row.get("customer_id") or ""))
-            if project is None:
+            if project is None or row.get("status") == "void":
                 # Not ours — most invoices in the org are not. Still counts as
-                # seen, so it advances the watermark with everything else.
+                # seen, so it advances the watermark with everything else. A
+                # void invoice is skipped the same way: it is usually the one a
+                # live invoice replaced, and must not overwrite that one's
+                # cached figures (the hourly sweep shows it when it is the
+                # card's only invoice).
                 _adopt_failures.pop(key, None)
                 if moment and (newest is None or moment > newest):
                     newest = moment

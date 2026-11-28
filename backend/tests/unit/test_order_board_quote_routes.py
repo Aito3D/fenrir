@@ -287,7 +287,7 @@ async def test_edit_quote_keeps_the_line_id_and_drops_nones(async_client, tokens
     r = await async_client.put(BASE, json=body, headers=tokens["both"])
     assert (r.status_code, r.json()) == (200, {"quotes": _NOT_READY, "estimate_id": "e1"})
     lines = [{"item_id": "A", "quantity": 1.0, "line_id": "L1"}, {"item_id": "A", "quantity": 1.0}]
-    assert actions == [("edit_quote", "e1", "c2", lines, {"by": "orders-both"})]
+    assert actions == [("edit_quote", "e1", "c2", lines, {"by": "orders-both", "version": None})]
 
 
 @pytest.mark.asyncio

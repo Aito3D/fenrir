@@ -249,8 +249,7 @@ describe('RevenuePage — view tabs and tax switch', () => {
   });
 
   it('opens Clients on the last period of the window, one level finer, with the filters, and its segment rows drive the page segment filter', async () => {
-    window.history.replaceState(null, '', '/revenue?kind=goods');
-    localStorage.setItem('revenue-view', 'clients');
+    window.history.replaceState(null, '', '/revenue?kind=goods&view=clients');
     stubFetch(payload({ buckets: [{ key: '2026-10', label: 'oct. 2026', start: '2026-10-01', end: '2026-10-31' } as RevenueResponse['buckets'][number]] }));
     const series = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
@@ -275,8 +274,7 @@ describe('RevenuePage — view tabs and tax switch', () => {
   });
 
   it('opens Products on the last period of the window with the filters', async () => {
-    window.history.replaceState(null, '', '/revenue?kind=goods');
-    localStorage.setItem('revenue-view', 'produits');
+    window.history.replaceState(null, '', '/revenue?kind=goods&view=produits');
     stubFetch(payload({ buckets: [{ key: '2026-10', label: 'oct. 2026', start: '2026-10-01', end: '2026-10-31' } as RevenueResponse['buckets'][number]] }));
     const series = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
@@ -296,8 +294,7 @@ describe('RevenuePage — view tabs and tax switch', () => {
   });
 
   it('opens Seasonality with the filters', async () => {
-    window.history.replaceState(null, '', '/revenue?kind=goods');
-    localStorage.setItem('revenue-view', 'saison');
+    window.history.replaceState(null, '', '/revenue?kind=goods&view=saison');
     stubFetch(payload());
     const series = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>

@@ -47,8 +47,9 @@ describe("compactAxis", () => {
     expect(compactAxis(-2_500_000)).toBe(`${MINUS}2,5${NNBSP}M`);
     expect(compactAxis(-1500)).toBe(`${MINUS}2${NNBSP}k`);
   });
-  it("pins the rounding edges as they are", () => {
-    expect(compactAxis(999_600)).toBe(`1000${NNBSP}k`);
+  it("rounds just under a million to a million, never 1000 k", () => {
+    expect(compactAxis(999_600)).toBe(`1,0${NNBSP}M`);
+    expect(compactAxis(999_400)).toBe(`999${NNBSP}k`);
     expect(compactAxis(-0.4)).toBe(`${MINUS}0`);
   });
 });

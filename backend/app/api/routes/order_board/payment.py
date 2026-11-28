@@ -46,11 +46,13 @@ from backend.app.services.aito_terminal_payments import (
     refresh_terminal_payment,
     start_order_terminal_payment,
     terminal_view,
+    unbooked_terminal_total,
 )
 from backend.app.services.heimdall import HeimdallNotConfigured, HeimdallRateLimited, HeimdallUpstreamError
 from backend.app.services.order_board import order_row
 from backend.app.services.order_board_actions._common import _log
 from backend.app.services.order_board_payment import order_facts
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoNotConfiguredError, ZohoUpstreamError
 
 _payment_locks: dict[str, list] = {}  # salesorder_id -> [lock, callers holding or waiting]; dropped by the last one
@@ -118,7 +120,7 @@ async def _order_for_payment(db: AsyncSession, salesorder_id: str) -> tuple[dict
     row = await order_board_sync.find_board_row(db, salesorder_id)
     doc = await order_board_sync.find_stored(db, salesorder_id)
     if row is None and doc is not None and doc.detail and await order_board_sync._finished_docs(db, salesorder_id):
-        row = order_row(doc.detail, {}, date.today())
+        row = order_row(doc.detail, {}, date.fromisoformat(org_today()))
     if row is None or doc is None or not doc.detail:
         raise HTTPException(status_code=404, detail="Order not found.")
     return row, doc.detail
@@ -134,11 +136,12 @@ def _target(
     invoice = _payable(detail.get("invoices"))
     if invoice is not None:
         return "invoice", {**invoice, "id": invoice.get("invoice_id"), "number": invoice.get("invoice_number")}
+    # With or without a quote: a deposit invoice raised by a payment that then failed is paid before a second is raised.
+    retainer = _payable(detail.get("_retainers"))
+    if retainer is not None:
+        return "retainer", retainer
     estimate_id = str(detail.get("estimate_id") or "")
     if estimate_id:
-        retainer = _payable(detail.get("_retainers"))
-        if retainer is not None:
-            return "retainer", retainer
         if left:
             number = order_facts(detail)["quote_number"] or estimate_id
             return "quote", {"id": estimate_id, "number": number, "balance": left}
@@ -167,6 +170,10 @@ async def _payment_document(db: AsyncSession, salesorder_id: str, amount: int):
     to pay (an invoice raised without drawing the quote's deposit has a balance above what the order still owes)."""
     row, detail = await _order_for_payment(db, salesorder_id)
     left = _order_left(row)
+    # A card payment Books has not recorded yet is not in the stored order: without this the full amount could be
+    # taken a second time until the next re-read.
+    if left is not None:
+        left = max(0, left - await unbooked_terminal_total(db, ("order", salesorder_id)))
     if left is not None and amount > left:
         raise _refuse(422, "amount_above_left", f"Amount exceeds what is left to pay on the order ({left})")
     target = _target(detail, left)
@@ -224,6 +231,10 @@ async def create_order_payment_link(
         existing = await current_link(db, ("order", salesorder_id), kind=None)
         if _open_link(existing):
             raise _refuse(409, "link_exists", "A payment link is already open for this order")
+        # A terminal charge still waiting could settle on top of this link.
+        terminal_row = await current_terminal_payment(db, ("order", salesorder_id))
+        if terminal_row is not None and terminal_row.status in BLOCKING_STATUSES:
+            raise _refuse(409, "terminal_in_progress", "A terminal payment is already in progress for this order")
         try:
             link = await create_order_invoice_link(
                 db, salesorder_id, document=document, amount=body.amount, actor_name=_by(user), now=utc_now_naive()
@@ -374,7 +385,7 @@ async def record_order_manual_payment_route(
                 mode=body.mode,
                 amount=body.amount,
                 reference=body.reference,
-                today=date.today(),
+                today=date.fromisoformat(org_today()),
             )
         except DuplicateManualPayment as e:
             raise _refuse(409, "duplicate", str(e)) from e

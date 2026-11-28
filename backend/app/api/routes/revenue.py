@@ -83,8 +83,10 @@ async def _respond(
     flags: memo.CallerFlags | None = None,
     now: datetime,
     extra_stamp: Callable[..., Awaitable[str]] | None = None,
+    by_minute: bool = False,
 ) -> Response:
-    """One snapshot per request: it computes the stamp and then feeds the build."""
+    """One snapshot per request: it computes the stamp and then feeds the build. `by_minute` is for the builds that
+    read the production costs: every other one would be rebuilt each minute for nothing."""
     flags = flags or memo.caller_flags(user)
     sync.ensure_revenue_sync_loop()
     async with store.snapshot() as conn:
@@ -95,10 +97,14 @@ async def _respond(
             stamp += f"|{status}"
         if extra_stamp is not None:
             stamp += f"|{await extra_stamp(conn)}"
-        if flags.margin and (
-            await production.read_fixed_accounts(conn)
-            or await production.read_labor(conn)
-            or production.selected_assets(await production.read_depreciation(conn))
+        if (
+            by_minute
+            and flags.margin
+            and (
+                await production.read_fixed_accounts(conn)
+                or await production.read_labor(conn)
+                or production.selected_assets(await production.read_depreciation(conn))
+            )
         ):
             # Fixed costs, depreciation and today's labour grow by the minute, and so does the margin.
             stamp += f"|{now:%H:%M}"
@@ -194,7 +200,7 @@ async def get_revenue(
             "fetchedAt": now.isoformat(),
         }
 
-    return await _respond(request, user, build, live_sync=True, flags=flags, now=now)
+    return await _respond(request, user, build, live_sync=True, flags=flags, now=now, by_minute=True)
 
 
 @router.get("/items")
@@ -561,6 +567,8 @@ async def get_pvm(
     _ordered_range(from_, to)
     if from_ < REVENUE_HISTORY_START:  # also keeps add_days below inside the calendar
         raise _unprocessable(f"from must be yyyy-MM-dd from {REVENUE_HISTORY_START}")
+    # A far `to` would take the period before it out of the calendar; nothing is sold after today anyway.
+    to = max(from_, min(to, org_today(datetime.now(timezone.utc))))
     flags = memo.caller_flags(user)
     filters = _filters(flags, items, brand, kind, segment)
     prev_to = add_days(from_, -1)
@@ -820,7 +828,7 @@ async def get_result(
             charges[today[:7]].goods if today[:7] in charges else 0.0,
         )
 
-    return await _respond(request, user, build, now=now, extra_stamp=stamp)
+    return await _respond(request, user, build, now=now, extra_stamp=stamp, by_minute=True)
 
 
 @router.get("/depreciation")
@@ -958,7 +966,9 @@ async def refresh_fixed_accounts(
         try:
             accounts = cache["accounts"]
             if not partial:
-                accounts = fixed_accounts.class6_accounts(await zoho_service.list_chart_of_accounts(db))
+                accounts = fixed_accounts.class6_accounts(
+                    await sync.paced_call(zoho_service.list_chart_of_accounts, db)
+                )
                 # An account with a share that Zoho deleted stays listed, inactive.
                 listed = {a["id"] for a in accounts}
                 accounts += [
@@ -967,10 +977,14 @@ async def refresh_fixed_accounts(
             read = {}
             for month in wanted:
                 last_day = days_in_month(int(month[:4]), int(month[5:7]))
-                report = await zoho_service.profit_and_loss(db, f"{month}-01", f"{month}-{last_day:02d}")
+                report = await sync.paced_call(
+                    zoho_service.profit_and_loss, db, f"{month}-01", f"{month}-{last_day:02d}"
+                )
                 read[month] = fixed_accounts.class6_totals(report)
         except ZohoNotConfiguredError:
             raise HTTPException(status_code=409, detail="Zoho is not configured") from None
+        except sync.RevenueRebuildRefused as e:
+            raise HTTPException(status_code=503, detail=str(e)) from None
         except ZohoUpstreamError as e:
             # The upstream message can carry a URL with credentials: only its kind is logged or returned.
             logger.warning("Fixed-account refresh failed: %s", type(e).__name__)
@@ -1017,7 +1031,7 @@ async def delete_annotation(
 
 @router.post("/checks/{month}/refetch")
 async def refetch_month(month: str, user: User | None = RequirePermissionIfAuthEnabled(Permission.REVENUE_SYNC)):
-    """Drops a closed month from the cache; the sync fetches it again (missing days first) and re-checks it."""
+    """Reopens a closed month's days; the sync fetches it again (missing days first) and re-checks it."""
     _check_month(month)
     if month_window(month, REVENUE_HISTORY_START)[1] >= org_today():
         raise _unprocessable("month is not closed yet")

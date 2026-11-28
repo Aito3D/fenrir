@@ -9,7 +9,8 @@ export default defineConfig([
   // src/lib/vendor holds third-party build output copied in verbatim. Linting
   // it produces findings we must not act on -- editing vendored code makes it
   // impossible to re-copy on the next upstream release.
-  globalIgnores(['dist', 'coverage', 'src/lib/vendor']),
+  // demo*/ are gitignored local mock-ups: they exist on a dev machine only.
+  globalIgnores(['dist', 'coverage', 'src/lib/vendor', 'demo*/']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

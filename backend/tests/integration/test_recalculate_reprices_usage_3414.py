@@ -577,3 +577,43 @@ async def test_a_spoolman_spool_losing_its_price_keeps_its_print_and_run_togethe
     assert (await _fresh(db_session, SpoolUsageHistory, usage.id)).cost is None
     assert (await _fresh(db_session, PrintArchive, archive.id)).cost == 2.0
     assert [run.cost for run in await _runs(db_session, archive.id)] == [2.0]
+
+
+async def test_every_run_at_the_archives_old_cost_takes_the_new_one(
+    async_client: AsyncClient, db_session, printer_factory, archive_factory
+):
+    """Three prints of one archive at 2.00 each, repriced to 2.50: statistics
+    add the runs up, so all three move, not only the newest."""
+    printer = await printer_factory()
+    archive = await _print(archive_factory, printer, grams=100, cost=2.0)
+    for n in (1, 2):
+        db_session.add(
+            PrintLogEntry(
+                archive_id=archive.id,
+                printer_id=printer.id,
+                status="completed",
+                started_at=START + timedelta(days=n),
+                filament_used_grams=100,
+                cost=2.0,
+            )
+        )
+    # A failed run keeps its own figure: it printed only part of it.
+    db_session.add(PrintLogEntry(archive_id=archive.id, printer_id=printer.id, status="failed", cost=2.0))
+    await db_session.commit()
+
+    await _recalculate(async_client)
+
+    runs = await _runs(db_session, archive.id)
+    assert [r.cost for r in runs if r.status == "completed"] == [2.5, 2.5, 2.5]  # 100 g at the default 25.00 per kg
+    assert [r.cost for r in runs if r.status == "failed"] == [2.0]
+
+
+async def test_grams_without_a_filament_type_are_priced_at_the_default_rate(
+    async_client: AsyncClient, db_session, printer_factory, archive_factory
+):
+    printer = await printer_factory()
+    archive = await archive_factory(printer.id, cost=99.0, filament_used_grams=100, filament_type=None)
+
+    await _recalculate(async_client)
+
+    assert (await _fresh(db_session, PrintArchive, archive.id)).cost == 2.5  # 100 g at the default 25.00 per kg

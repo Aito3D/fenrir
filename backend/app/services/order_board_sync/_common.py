@@ -52,6 +52,12 @@ _wake: asyncio.Event | None = None
 _written_at: dict[str, float] = {}
 # Orders written to Books here whose re-read has not succeeded yet: the stored copy may not show the write.
 _unconfirmed: set[str] = set()
+# time.monotonic() at which Books last refused the detail of a sales or purchase order. Until REFUSED_RETRY_SECONDS
+# have passed the pass does not ask again and the order does not count as waiting: one such order would hold back the
+# first board and keep the loop at its one-minute pace all day.
+# shortcut: in memory, so a restart asks for each refused order once more; store it on the doc if that ever costs
+REFUSED_RETRY_SECONDS = 3600
+_refused_at: dict[str, float] = {}
 
 
 class OrderNotFinished(Exception):
@@ -135,17 +141,38 @@ async def _state(db: AsyncSession) -> OrderBoardDoc:
     return state
 
 
-async def _pending_count(db: AsyncSession, kinds: tuple[str, ...] | None = None) -> int:
+def refused_recently(zoho_id: str) -> bool:
+    at = _refused_at.get(zoho_id)
+    return at is not None and time.monotonic() - at < REFUSED_RETRY_SECONDS
+
+
+async def _pending_count(db: AsyncSession, kinds: tuple[str, ...] | None = None, *, due: bool = False) -> int:
+    """The pending documents. ``due`` leaves out the ones Books refused recently: the next pass will not ask for them."""
     query = select(func.count()).select_from(OrderBoardDoc).where(OrderBoardDoc.pending.is_(True))
     if kinds is not None:
         query = query.where(OrderBoardDoc.kind.in_(kinds))
+    if due:
+        query = query.where(OrderBoardDoc.zoho_id.not_in([i for i in _refused_at if refused_recently(i)]))
     return (await db.execute(query)).scalar_one()
+
+
+# Calls the running pass spent listing Books: they do not count against the ceilings its own fetches check after,
+# or a long order history would leave no room for a single detail. Capped so listings + CALL_CEILING stay under the
+# operator's ceiling; 0 outside a pass.
+LISTING_ALLOWANCE = 40
+_listing_calls = 0
+
+
+def pass_calls() -> int:
+    """Books calls of the last minute, as the pass counts them: without its own listings."""
+    return max(0, zoho_service.calls_in_last_minute() - _listing_calls)
 
 
 def zoho_busy(ceiling: int = OPERATOR_CALL_CEILING) -> bool:
     """Books is throttling us, or the shared call budget is spent. The default ceiling is the operator's; the
     board's own pass asks with ``CALL_CEILING``."""
-    return time.monotonic() < _rate_limited_until or zoho_service.calls_in_last_minute() >= ceiling
+    calls = pass_calls() if ceiling == CALL_CEILING else zoho_service.calls_in_last_minute()
+    return time.monotonic() < _rate_limited_until or calls >= ceiling
 
 
 def note_write(salesorder_id: str) -> None:

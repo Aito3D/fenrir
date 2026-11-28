@@ -22,17 +22,34 @@ from backend.app.services.zoho import zoho_service
 logger = logging.getLogger(__name__)
 
 
+_BUDGET_PROBE_AFTER_SECONDS = 3600.0
+_low_seen: tuple[int, float] | None = None  # the low reading and when it was first seen
+
+
+def _budget_low() -> bool:
+    """Below the daily floor, until that reading is an hour old: only a Books reply refreshes ``daily_remaining``,
+    so once the quota has reset nothing would tell this loop. One pass is then let through to ask."""
+    global _low_seen
+    remaining = zoho_service.daily_remaining
+    if remaining is None or remaining >= DAILY_BUDGET_FLOOR:
+        _low_seen = None
+        return False
+    now = time.monotonic()
+    if _low_seen is None or _low_seen[0] != remaining:
+        _low_seen = (remaining, now)
+    return now - _low_seen[1] < _BUDGET_PROBE_AFTER_SECONDS
+
+
 async def _iteration(db: AsyncSession) -> float:
     """One loop turn: a pass when allowed. Returns the seconds until the next."""
     settings = await load_settings(db)
     if not (settings.sync_enabled and await zoho_service.is_configured(db)):
         # Look again soon: Zoho may be connected from another settings card.
         return float(PENDING_PAUSE_SECONDS)
-    remaining = zoho_service.daily_remaining
-    if remaining is not None and remaining < DAILY_BUDGET_FLOOR:
+    if _budget_low():
         return settings.sync_minutes * 60.0
     await run_pass(db)
-    return float(PENDING_PAUSE_SECONDS) if await _pending_count(db) else settings.sync_minutes * 60.0
+    return float(PENDING_PAUSE_SECONDS) if await _pending_count(db, due=True) else settings.sync_minutes * 60.0
 
 
 async def run_loop() -> None:

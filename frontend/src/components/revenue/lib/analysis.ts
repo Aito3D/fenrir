@@ -12,12 +12,22 @@ export function shiftBucketKey(key: string, g: RevenueGranularity, delta: number
   return k;
 }
 
-/** The window moved by `delta` whole buckets, clamped to the history and today; null when the last bucket would start after today or end before the history. */
+/**
+ * The window moved by `delta` whole buckets, its start clamped to the history; null when the last bucket would start
+ * after today or end before the history. A window may end after today (a running month keeps its real end, so it is
+ * still that month tomorrow; the server cuts the figures at today): it steps from today.
+ */
 export function shiftWindow(from: string, to: string, g: RevenueGranularity, delta: number, historyStart: string, today: string): { from: string; to: string } | null {
-  const last = bucketRange(shiftBucketKey(bucketKeyFor(to, g), g, delta), g);
+  const last = bucketRange(shiftBucketKey(bucketKeyFor(to > today ? today : to, g), g, delta), g);
   if (last.start > today || last.end < historyStart) return null;
   const first = bucketRange(shiftBucketKey(bucketKeyFor(from, g), g, delta), g).start;
-  return { from: first < historyStart ? historyStart : first, to: last.end > today ? today : last.end };
+  return { from: first < historyStart ? historyStart : first, to: last.end };
+}
+
+/** Exactly one calendar month: to its real end, or cut at today while it runs (ranges stored before ends were kept). */
+export function isWholeMonth(from: string, to: string, today: string): boolean {
+  const month = bucketRange(from.slice(0, 7), "month");
+  return from === month.start && (to === month.end || (to === today && month.end > today));
 }
 
 /**
@@ -26,8 +36,7 @@ export function shiftWindow(from: string, to: string, g: RevenueGranularity, del
  */
 export function stepGranularity(from: string, to: string, g: RevenueGranularity, today: string): RevenueGranularity {
   if (g !== "day" && g !== "week") return g;
-  const month = bucketRange(from.slice(0, 7), "month");
-  return from === month.start && to === (month.end > today ? today : month.end) ? "month" : g;
+  return isWholeMonth(from, to, today) ? "month" : g;
 }
 
 const FINER: Partial<Record<RevenueGranularity, RevenueGranularity>> = { year: "month", quarter: "month", month: "day", week: "day" };

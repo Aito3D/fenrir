@@ -95,12 +95,14 @@ export function useBoardSync() {
     emit();
     if (pendingWrites === 0) {
       queryClient.invalidateQueries({ queryKey: ['aito-projects'] });
+      queryClient.invalidateQueries({ queryKey: ['aitoStats'] }); // the period figures move with the board
     }
   }, []);
 
   const resyncIfIdle = useCallback((queryClient: QueryClient) => {
     if (pendingWrites > 0) return;
     queryClient.invalidateQueries({ queryKey: ['aito-projects'] });
+    queryClient.invalidateQueries({ queryKey: ['aitoStats'] });
   }, []);
 
   const isIdle = useCallback(() => pendingWrites === 0, []);

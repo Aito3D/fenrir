@@ -25,6 +25,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.printer_scope import PrinterScope
 from backend.app.models.smart_plug_energy_snapshot import SmartPlugEnergySnapshot
 from backend.app.utils.local_time import to_naive_utc
 
@@ -253,13 +254,15 @@ async def snapshot_cost(
     fallback_price: float,
     dt_from: datetime | None = None,
     dt_to: datetime | None = None,
+    printer_scope: PrinterScope | None = None,
 ) -> SnapshotCost:
     """Energy and cost over the same span ``_sum_snapshot_deltas`` measures.
 
     Per plug: from the last snapshot at or before ``dt_from`` (or its first
     snapshot) to the last at or before ``dt_to``, as the difference of their
     running totals. Without ``dt_from``, from zero: the whole history. Two
-    indexed lookups per plug, however long the history is.
+    indexed lookups per plug, however long the history is. Only the plugs on
+    printers in ``printer_scope`` count.
     """
     from backend.app.models.smart_plug import SmartPlug
 
@@ -267,7 +270,10 @@ async def snapshot_cost(
     dt_from = to_naive_utc(dt_from)
     dt_to = to_naive_utc(dt_to)
     result = SnapshotCost()
-    for plug_id in (await db.execute(select(SmartPlug.id))).scalars().all():
+    plug_ids = select(SmartPlug.id)
+    if printer_scope is not None and (clause := printer_scope.where(SmartPlug.printer_id)) is not None:
+        plug_ids = plug_ids.where(clause)
+    for plug_id in (await db.execute(plug_ids)).scalars().all():
         end = await _snapshot_at_or_before(db, plug_id, dt_to)
         if end is None:
             continue
@@ -291,12 +297,14 @@ async def snapshot_cost(
     return result
 
 
-async def all_time_cost(db: AsyncSession, live_total_kwh: float, price_now: float) -> float:
+async def all_time_cost(
+    db: AsyncSession, live_total_kwh: float, price_now: float, printer_scope: PrinterScope | None = None
+) -> float:
     """What the plugs' lifetime energy cost, hour by hour where it can be.
 
     Energy since each plug's latest snapshot, and every plug with no snapshots
     (an MQTT plug), is costed at the price now.
     """
-    hist = await snapshot_cost(db, fallback_price=price_now)
+    hist = await snapshot_cost(db, fallback_price=price_now, printer_scope=printer_scope)
     tail = max(0.0, live_total_kwh - hist.last_lifetime_kwh)
     return cost_at_average_price(live_total_kwh, hist.kwh + tail, hist.cost + tail * price_now, price_now)

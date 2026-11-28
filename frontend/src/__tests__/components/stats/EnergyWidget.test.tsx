@@ -32,6 +32,38 @@ describe('EnergyWidget', () => {
     expect(screen.getByText('0.50 kWh')).toBeInTheDocument();
   });
 
+  it('with no range, says it is the last 30 days and drops kWh per print', async () => {
+    server.use(
+      http.get('/api/v1/smart-plugs/energy/history', () => HttpResponse.json(populated)),
+    );
+    render(<EnergyWidget currency="€" totalPrints={7} />);
+
+    expect(await screen.findByText('3.50 kWh')).toBeInTheDocument();
+    expect(screen.getByText('Last 30 Days')).toBeInTheDocument();
+    expect(screen.queryByText('Avg per print')).not.toBeInTheDocument();
+  });
+
+  it('drops kWh per print under a user filter: plug energy is the whole shop', async () => {
+    server.use(
+      http.get('/api/v1/smart-plugs/energy/history', () => HttpResponse.json(populated)),
+    );
+    render(<EnergyWidget dateFrom="2024-06-14" dateTo="2024-06-15" currency="€" totalPrints={7} createdById={3} />);
+
+    expect(await screen.findByText('3.50 kWh')).toBeInTheDocument();
+    expect(screen.queryByText('Avg per print')).not.toBeInTheDocument();
+    expect(screen.queryByText('Last 30 Days')).not.toBeInTheDocument();
+  });
+
+  it('says so when the request fails, instead of "no smart plugs"', async () => {
+    server.use(
+      http.get('/api/v1/smart-plugs/energy/history', () => HttpResponse.json({}, { status: 500 })),
+    );
+    render(<EnergyWidget currency="€" totalPrints={0} />);
+
+    expect(await screen.findByText('Error loading data')).toBeInTheDocument();
+    expect(screen.queryByText('No smart plugs with energy monitoring configured')).not.toBeInTheDocument();
+  });
+
   it('shows the no-plugs empty state', async () => {
     render(<EnergyWidget currency="€" totalPrints={0} />);
     expect(

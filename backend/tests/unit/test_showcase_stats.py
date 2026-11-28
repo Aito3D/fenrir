@@ -217,6 +217,31 @@ async def test_concurrent_misses_recompute_once(db_session, served_from_test_eng
 
 
 @pytest.mark.asyncio
+async def test_expired_snapshot_is_served_while_another_caller_recomputes(
+    db_session, served_from_test_engine, monkeypatch
+):
+    import asyncio
+
+    clock = served_from_test_engine
+    await _seed(db_session, datetime(2026, 11, 1, 12, 0, 0))
+    old = await svc.get_cached()
+    release = asyncio.Event()
+    real = svc.compute
+
+    async def slow(db, now=None):
+        await release.wait()
+        return await real(db, now)
+
+    monkeypatch.setattr(svc, "compute", slow)
+    clock["t"] += 301
+    refresh = asyncio.create_task(svc.get_cached())
+    await asyncio.sleep(0)  # let it take the lock
+    assert await asyncio.wait_for(svc.get_cached(), 1) is old  # no waiting behind the recompute
+    release.set()
+    assert (await refresh).at == clock["t"]
+
+
+@pytest.mark.asyncio
 async def test_failed_recompute_keeps_serving_the_last_snapshot(
     async_client, db_session, served_from_test_engine, monkeypatch
 ):

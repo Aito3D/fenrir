@@ -5639,7 +5639,7 @@ export interface AitoStatsThroughput {
 }
 export interface AitoStatsDay { day: string; created: number; accepted: number; declined?: number; done: number; tracking_views?: number }
 export interface AitoStatsQuoteAge { bucket: '0-3' | '4-7' | '8-14' | '15+'; count: number; total: number }
-export interface AitoStatsSizeBand { min: number; max: number; accepted: number; declined: number; rate: number | null }
+export interface AitoStatsSizeBand { min: number; max: number; accepted: number; declined: number; declined_total: number; rate: number | null }
 export interface AitoStatsOverdue {
   buckets: { bucket: '1-7' | '8-30' | '31+'; count: number; balance: number }[];
   oldest_days: number | null;
@@ -8200,8 +8200,10 @@ export const api = {
     setTzOffsetParam(params, dateFrom, dateTo);
     addDayZone(params);
     if (createdById !== undefined) params.set('created_by_id', String(createdById));
-    const qs = params.toString();
-    return request<ArchiveSlim[]>(`/archives/slim${qs ? `?${qs}` : ''}`);
+    // The route's maximum; its default (10000) cut All time off with no sign.
+    // shortcut: no paging, page when a shop reaches 50000 runs in one range.
+    params.set('limit', '50000');
+    return request<ArchiveSlim[]>(`/archives/slim?${params}`);
   },
   getArchive: (id: number, runId?: number | null) =>
     request<Archive>(`/archives/${id}${runId != null ? `?run_id=${runId}` : ''}`),
@@ -8409,6 +8411,7 @@ export const api = {
     if (options?.dateFrom) params.set('date_from', options.dateFrom);
     if (options?.dateTo) params.set('date_to', options.dateTo);
     setTzOffsetParam(params, options?.dateFrom, options?.dateTo);
+    addDayZone(params);
     if (options?.printerId) params.set('printer_id', String(options.printerId));
     if (options?.projectId) params.set('project_id', String(options.projectId));
     if (options?.createdById !== undefined) params.set('created_by_id', String(options.createdById));
@@ -9200,6 +9203,7 @@ export const api = {
     // Buckets are local calendar days/hours, so the offset matters even for
     // the default (last-30-days) window — always send it.
     params.set('tz_offset_minutes', String(-new Date().getTimezoneOffset()));
+    addDayZone(params);
     if (options?.bucket) params.set('bucket', options.bucket);
     return request<EnergyHistory>(`/smart-plugs/energy/history?${params}`);
   },
@@ -11012,7 +11016,7 @@ export const api = {
   getQuotes: () => request<QuotesResponse>('/order-board/quotes'),
   createQuote: (body: { customer_id: string; client_ref: string; lines: QuoteLineInput[] }) =>
     request<{ quotes: QuotesResponse; estimate_id: string }>('/order-board/quotes', { method: 'POST', body: JSON.stringify(body) }),
-  editQuote: (id: string, body: { customer_id: string; lines: QuoteLineInput[] }) =>
+  editQuote: (id: string, body: { customer_id: string; lines: QuoteLineInput[]; version?: string }) =>
     request<{ quotes: QuotesResponse; estimate_id: string }>(`/order-board/quotes/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
   declineQuote: (id: string) =>
     request<{ quotes: QuotesResponse; estimate_id: string }>(`/order-board/quotes/${encodeURIComponent(id)}/decline`, { method: 'POST' }),

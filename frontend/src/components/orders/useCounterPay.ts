@@ -2,7 +2,7 @@ import { useReducer, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ApiError, api } from '../../api/client';
-import type { CounterOrderLine, OrderBoardLine, OrderBoardResponse, OrderBoardRow, OrderInvoice, OrderPickLines } from '../../api/client';
+import type { CounterOrderLine, OrderBoardLine, OrderBoardResponse, OrderBoardRow, OrderEditResult, OrderInvoice, OrderPickLines } from '../../api/client';
 import { attributed, invoiceOf, pickLines, rowOf, shortLines } from './counterPay';
 import type { PayStep } from './counterPay';
 import { errorReason, failedStepText } from './orderErrors';
@@ -37,13 +37,13 @@ const REPOST_REFUSALS = ['too_many', 'nothing_to_pack'];
 type Stage = 'invoice' | 'parcel' | 'handover';
 
 /** The counter-pay chain: order → payment → invoice → parcel → hand-over. Refs hold the ids and answers of the writes already done. */
-export function useCounterPay(opts?: { onCreateError?: (e: unknown) => void }) {
+export function useCounterPay(opts?: { onCreateError?: (e: unknown) => void; onNoRow?: (res: OrderEditResult & { salesorder_id: string }) => void }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [state, patch] = useReducer((s: CounterPayState, p: Partial<CounterPayState>) => ({ ...s, ...p }), INITIAL);
   const running = useRef(false);
   const fresh = () => ({
-    orderId: '', row: null as OrderBoardRow | null, paid: 0, invoiceNumber: null as string | null, invoiceId: '',
+    orderId: '', row: null as OrderBoardRow | null, paid: 0, credit: 0, invoiceNumber: null as string | null, invoiceId: '',
     queue: [] as OrderBoardLine[], have: new Set<string>(), lines: null as OrderPickLines['lines'] | null, force: [] as string[], picklistPosted: false, parcelPosted: false,
     picklistId: '', packageNumber: '', packageId: '', stage: 'invoice' as Stage,
     asked: null as OrderBoardLine | null, forcedNames: [] as string[], lateNames: [] as string[], held: new Set<string>(),
@@ -90,7 +90,7 @@ export function useCounterPay(opts?: { onCreateError?: (e: unknown) => void }) {
     const invoice = invoiceOf(row ?? undefined, m.current.invoiceNumber);
     if (invoice) m.current.invoiceId = invoice.id;
     patch({ invoice: invoice ?? null });
-    if (attributed(invoice, m.current.paid)) return true;
+    if (attributed(invoice, m.current.paid + m.current.credit)) return true;
     fail('invoice', 'invoice', t('orders.counterPay.notAttributed'));
     return false;
   };
@@ -180,7 +180,9 @@ export function useCounterPay(opts?: { onCreateError?: (e: unknown) => void }) {
     const c = m.current;
     patch({ step: 'invoice', wait: null });
     if (!c.invoiceNumber) {
-      const r = await api.createOrderInvoice(c.orderId, c.paid > 0 ? { apply_credit: true, scope: 'whole', credit_cap: c.paid } : { apply_credit: false, scope: 'whole' });
+      // What this sale took, plus the customer credit the board already counts as paid on this order.
+      const covered = c.paid + c.credit;
+      const r = await api.createOrderInvoice(c.orderId, covered > 0 ? { apply_credit: true, scope: 'whole', credit_cap: covered } : { apply_credit: false, scope: 'whole' });
       const row = await take(r.board);
       const o = r.outcome;
       if (o.invoice === 'created' && o.invoice_number) c.invoiceNumber = o.invoice_number;
@@ -210,9 +212,10 @@ export function useCounterPay(opts?: { onCreateError?: (e: unknown) => void }) {
       let row = await take(await api.getOrderBoard());
       const invoice = invoiceOf(row ?? undefined, c.invoiceNumber);
       // The cap: only what this sale took and the invoice does not hold yet, never the customer's other credit.
-      if (invoice && !attributed(invoice, c.paid)) {
+      const covered = c.paid + c.credit;
+      if (invoice && !attributed(invoice, covered)) {
         try {
-          row = await take((await api.applyOrderCredit(c.orderId, invoice.id, Math.max(0, Math.round((c.paid - (invoice.total - invoice.balance)) * 100) / 100))).board);
+          row = await take((await api.applyOrderCredit(c.orderId, invoice.id, Math.max(0, Math.round((covered - (invoice.total - invoice.balance)) * 100) / 100))).board);
         } catch (e) {
           // The payment is not on the stored board yet, or the first attempt is still writing: say that, not "quantities".
           if (e instanceof ApiError && ((e.status === 400 && (e.code ?? e.message) === 'no_credit') || e.status === 409)) {
@@ -240,13 +243,21 @@ export function useCounterPay(opts?: { onCreateError?: (e: unknown) => void }) {
       }
       m.current = { ...fresh(), orderId: res.salesorder_id };
       const row = (await take(res.board)) ?? res.row;
+      if (!row) {
+        // Created in Books but not on the board yet (its re-read failed, or nothing on it is to prepare): no payment
+        // step can be shown, so the caller opens the order instead of leaving an empty panel.
+        patch({ active: false });
+        opts?.onNoRow?.(res);
+        return;
+      }
+      m.current.credit = (row.payment?.advance ?? 0) + (row.payment?.retainer ?? 0);
       patch({ step: 'payment', wait: 'payment', row });
     });
 
-  const settleWith = (amount: number) => {
+  const settleWith = (amount: number, later = amount <= 0) => {
     if (state.step !== 'payment' || !state.active || running.current) return;
     m.current.paid = amount;
-    patch({ paid: amount, later: amount <= 0 });
+    patch({ paid: amount, later });
     void run(runInvoice);
   };
 
@@ -276,6 +287,23 @@ export function useCounterPay(opts?: { onCreateError?: (e: unknown) => void }) {
     start: startChain,
     settle: settleWith,
     payLater: () => settleWith(0),
+    /** Nothing left to collect: the customer's credit covers the order, and the invoice draws it. */
+    settleOnCredit: () => {
+      if (state.step !== 'payment' || !state.active || running.current) return;
+      m.current.paid = 0;
+      patch({ paid: 0, later: false });
+      void run(async () => {
+        // The credit read at creation misses a payment that landed since (a card booked between two polls, a
+        // colleague's cash): the invoice would be raised without drawing it.
+        try {
+          const row = await take(await api.getOrderBoard());
+          if (row) m.current.credit = (row.payment?.advance ?? 0) + (row.payment?.retainer ?? 0);
+        } catch {
+          // best effort: the figure read at creation stays
+        }
+        await runInvoice();
+      });
+    },
     cancelPayment: () => {
       if (state.step === 'payment' && !running.current) patch({ active: false, wait: null });
     },
@@ -298,6 +326,8 @@ export function useCounterPay(opts?: { onCreateError?: (e: unknown) => void }) {
       if (running.current) return;
       m.current = fresh();
       patch(INITIAL);
+      // The sale just closed may have paid in or drawn the customer's credit: the next cart must not show the old figure.
+      void queryClient.invalidateQueries({ queryKey: ['customer-credit'] });
     },
   };
 }

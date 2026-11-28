@@ -77,7 +77,11 @@ def strip_payload(payload, flags: CallerFlags):
 
     def walk(v):
         if isinstance(v, dict):
-            return {k: walk(x) for k, x in v.items() if k not in drop}
+            out = {k: walk(x) for k, x in v.items() if k not in drop}
+            # The margin by customer segment is a customer figure too.
+            if not flags.customers and isinstance(out.get("marginSplit"), dict):
+                out["marginSplit"] = {k: x for k, x in out["marginSplit"].items() if k != "segment"}
+            return out
         if isinstance(v, list):
             return [walk(x) for x in v]
         return v

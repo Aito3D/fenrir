@@ -10,6 +10,7 @@ import { formatQty } from './orderBoard';
 import { TONE } from './orderStatus';
 import { available, itemCodes, markWords, matchedCode } from './itemSearchText';
 import { ItemSwatch } from './ItemSwatch';
+import { useScan } from './useScan';
 
 /** The "add an item" field of an order: catalogue items by name, SKU or barcode, from two characters, asked once typing
  *  pauses a second, best first (the server ranks, in-stock first), the ones already on the order left out. ↑/↓ pick a
@@ -54,22 +55,33 @@ export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label
   const pop = inline ? 'mt-2' : 'absolute left-0 right-0 top-full z-20 mt-1 shadow-xl';
   const [active, setActive] = useState(0);
   useEffect(() => setActive(0), [data, q]);
-  // The text an Enter was pressed on before its search answered.
+  // The text an Enter was pressed on before its search answered. Until it settles the field is locked and further
+  // scans are dropped: a second code would replace this one (its item never added) or be typed onto the end of it.
   const [pending, setPending] = useState<string | null>(null);
   const add = (item: OrderItemHit) => {
     onAdd(item);
     setText('');
     setQ('');
+    setPending(null);
   };
   const addRef = useRef(add);
   addRef.current = add;
+  // The counter cart: a scan made while a button has focus (the "+" just tapped, Pay) would be lost and its Enter
+  // would press that button. Taken here as if typed into the field, Enter included.
+  useScan(inline && !disabled, raw => {
+    const code = raw.trim(); // the search asks for the trimmed text: an untrimmed code would never settle
+    if (pending !== null || code.length < 2) return;
+    setText(code);
+    setPending(code);
+    setQ(code);
+  });
   const exact = (code: string) => hits.find(h => itemCodes(h).includes(code));
   useEffect(() => {
-    if (pending === null || q !== pending || !data) return;
-    setPending(null);
+    if (pending === null || q !== pending || (!data && !error)) return;
+    setPending(null); // found, not found or failed: the field unlocks either way
     const match = exact(pending) ?? (hits.length === 1 ? hits[0] : undefined);
     if (match) addRef.current(match);
-  }, [pending, q, data]); // eslint-disable-line react-hooks/exhaustive-deps -- hits and exact derive from data and q
+  }, [pending, q, data, error]); // eslint-disable-line react-hooks/exhaustive-deps -- hits and exact derive from data and q
 
   return (
     <div className={`relative ${className}`}>
@@ -81,12 +93,20 @@ export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label
           type="search"
           value={text}
           disabled={disabled}
+          readOnly={pending !== null}
           aria-label={placeholder}
           aria-busy={waiting}
           placeholder={placeholder}
-          onChange={e => setText(e.target.value)}
+          onChange={e => pending === null && setText(e.target.value)}
           onKeyDown={e => {
-            if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && hits.length > 0) {
+            if (pending !== null) {
+              if (e.key === 'Enter') e.preventDefault();
+              else if (e.key === 'Escape') {
+                e.stopPropagation(); // gives up the wait, as it clears the field below
+                setPending(null);
+                setText('');
+              }
+            } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && hits.length > 0) {
               e.preventDefault();
               setActive(a => (a + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length);
             } else if (e.key === 'Enter' && hits[0] && q === typed) {

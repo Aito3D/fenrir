@@ -221,7 +221,12 @@ async def mirror_latest_run(db: AsyncSession, archive_id: int) -> None:
 
 
 async def mirror_archive_cost(
-    db: AsyncSession, archive, previous_cost: float | None, *, skip_runs: AbstractSet[int] = frozenset()
+    db: AsyncSession,
+    archive,
+    previous_cost: float | None,
+    *,
+    skip_runs: AbstractSet[int] = frozenset(),
+    all_runs: bool = False,
 ) -> None:
     """Give the archive's newest run the archive's new cost, if it had the old one.
 
@@ -230,14 +235,19 @@ async def mirror_archive_cost(
     archive cost belongs to it too. A run its spools priced keeps that price,
     and a failed or cancelled run keeps its own: it printed only part of it.
     A run in ``skip_runs`` was given its own new cost already.
+
+    ``all_runs`` (a recalculation, not an edit of the one print the card
+    shows): the earlier completed runs still at the old cost follow as well,
+    or a reprinted archive's total moved by one print's difference only.
     """
-    entry = await db.scalar(
-        select(PrintLogEntry).where(PrintLogEntry.archive_id == archive.id).order_by(PrintLogEntry.id.desc()).limit(1)
-    )
-    if entry is None or entry.id in skip_runs:
-        return
-    if entry.status == "completed" and entry.cost in (None, previous_cost):
-        entry.cost = archive.cost
+    runs = select(PrintLogEntry).where(PrintLogEntry.archive_id == archive.id).order_by(PrintLogEntry.id.desc())
+    if not all_runs or previous_cost is None:
+        runs = runs.limit(1)
+    for older, entry in enumerate((await db.scalars(runs)).all()):
+        if entry.id in skip_runs or entry.status != "completed":
+            continue
+        if entry.cost == previous_cost or (not older and entry.cost is None):
+            entry.cost = archive.cost
 
 
 async def other_runs_of(db: AsyncSession, archive) -> int:

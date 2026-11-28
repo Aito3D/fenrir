@@ -4,6 +4,7 @@ import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { focusRingCls } from '../formStyles';
 import { RevenueSegmented } from './RevenueSegmented';
 import { dateInputCls } from './styles';
+import { isWholeMonth } from './lib/analysis';
 import { RANGE_PRESETS } from './lib/buckets';
 import { REVENUE_HISTORY_START } from './lib/dates';
 import type { RangeChoice } from './lib/dashboard';
@@ -127,11 +128,10 @@ export function RevenueControls(p: {
   const thisYear = Number(p.today.slice(0, 4));
   const firstYear = Number(REVENUE_HISTORY_START.slice(0, 4));
   const [monthYear, setMonthYear] = useState(thisYear);
-  /** A calendar month, its end clamped to today. */
+  /** A calendar month to its real end: cut at today, the running month would still end there tomorrow. */
   const monthRange = (year: number, i: number) => {
     const from = `${year}-${String(i + 1).padStart(2, '0')}-01`;
-    const last = new Date(Date.UTC(year, i + 1, 0)).toISOString().slice(0, 10);
-    return { from, to: last > p.today ? p.today : last };
+    return { from, to: new Date(Date.UTC(year, i + 1, 0)).toISOString().slice(0, 10) };
   };
   const monthShort = new Intl.DateTimeFormat(i18n.language, { month: 'short', timeZone: 'UTC' });
   const monthLong = new Intl.DateTimeFormat(i18n.language, { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -139,8 +139,7 @@ export function RevenueControls(p: {
   const pickedMonth = (() => {
     if (p.range.preset !== 'custom') return null;
     const [y, m] = p.range.from.split('-').map(Number);
-    const r = monthRange(y, m - 1);
-    return r.from === p.range.from && r.to === p.range.to ? monthLong.format(Date.UTC(y, m - 1, 1)) : null;
+    return isWholeMonth(p.range.from, p.range.to, p.today) ? monthLong.format(Date.UTC(y, m - 1, 1)) : null;
   })();
   const short = new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short', year: '2-digit', timeZone: 'UTC' });
   const day = (d: string) => short.format(new Date(`${d}T00:00:00Z`));
@@ -149,7 +148,9 @@ export function RevenueControls(p: {
   // An incomplete, inverted or out-of-bounds pair stays a local draft, tied to the range it was typed
   // against: once the applied range moves (stepping, granularity, a preset) the draft is ignored.
   const appliedFrom = p.range.preset === 'custom' ? p.range.from : p.from;
-  const appliedTo = p.range.preset === 'custom' ? p.range.to : p.to;
+  // A running month ends after today; the date field shows what is read.
+  const rangeTo = p.range.preset === 'custom' ? p.range.to : p.to;
+  const appliedTo = rangeTo > p.today ? p.today : rangeTo;
   const appliedKey = `${p.granularity}|${p.range.preset}|${appliedFrom}|${appliedTo}`;
   const [stored, setDraft] = useState<{ key: string; from: string; to: string } | null>(null);
   const draft = stored?.key === appliedKey ? stored : null;
@@ -206,7 +207,7 @@ export function RevenueControls(p: {
                 <div className="grid grid-cols-4 gap-1">
                   {MONTHS.map((i) => {
                     const m = monthRange(monthYear, i);
-                    const picked = p.range.preset === 'custom' && p.range.from === m.from && p.range.to === m.to;
+                    const picked = p.range.preset === 'custom' && p.range.from === m.from && isWholeMonth(p.range.from, p.range.to, p.today);
                     return (
                       <button key={i} type="button" aria-pressed={picked} disabled={m.to < REVENUE_HISTORY_START || m.from > p.today}
                         aria-label={monthLong.format(Date.UTC(monthYear, i, 1))}

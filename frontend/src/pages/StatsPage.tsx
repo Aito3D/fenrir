@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -45,11 +45,19 @@ import { MaterialNumberStats } from '../components/MaterialNumberStats';
 import { Dashboard, type DashboardWidget } from '../components/Dashboard';
 import { getCurrencySymbol } from '../utils/currency';
 import { formatWeight } from '../utils/weight';
-import { parseUTCDate, formatDuration, localDateKey, parseLocalDateKey } from '../utils/date';
+import {
+  applyTimeFormat,
+  parseUTCDate,
+  formatDuration,
+  localDateKey,
+  parseLocalDateKey,
+  type TimeFormat,
+} from '../utils/date';
 import { estimateFilamentCost } from '../utils/archivePricing';
 import { MetricToggle, type Metric } from '../components/MetricToggle';
 import { CHART_TOOLTIP_STYLE } from '../components/stats/chartTheme';
 import { computeDelta } from '../components/stats/deltas';
+import { isFailedStatus } from '../components/stats/failedStatus';
 import { DeltaBadge } from '../components/stats/DeltaBadge';
 import { PrinterUtilizationWidget } from '../components/stats/PrinterUtilizationWidget';
 import { computeUtilization } from '../components/stats/printerUtilization';
@@ -73,12 +81,18 @@ const DAY_LABEL_KEYS = [
   'stats.weekdays.sun',
 ];
 
-const HOUR_LABELS = [
-  '12am', '1am', '2am', '3am', '4am', '5am',
-  '6am', '7am', '8am', '9am', '10am', '11am',
-  '12pm', '1pm', '2pm', '3pm', '4pm', '5pm',
-  '6pm', '7pm', '8pm', '9pm', '10pm', '11pm',
-];
+/** The 24 hour-of-day labels, in the 12h/24h form of the `time_format` setting. */
+function useHourLabels(): string[] {
+  const { data: settings } = useUiSettings();
+  const timeFormat: TimeFormat = settings?.time_format ?? 'system';
+  return useMemo(
+    () =>
+      Array.from({ length: 24 }, (_, hour) =>
+        new Date(2000, 0, 1, hour).toLocaleTimeString(undefined, applyTimeFormat({ hour: 'numeric' }, timeFormat)),
+      ),
+    [timeFormat],
+  );
+}
 
 const DURATION_BUCKETS = [
   { key: '<30m', max: 1800 },
@@ -440,6 +454,7 @@ function TimeAccuracyWidget({
 
 function HourlyHeatmap({ printDates, dateFrom, dateTo }: { printDates: string[]; dateFrom: string; dateTo: string }) {
   const { t } = useTranslation();
+  const hourLabels = useHourLabels();
   const { days, hourlyCounts, maxCount } = useMemo(() => {
     const start = new Date(dateFrom + 'T00:00:00');
     const end = new Date(dateTo + 'T00:00:00');
@@ -489,7 +504,7 @@ function HourlyHeatmap({ printDates, dateFrom, dateTo }: { printDates: string[];
       <div className="inline-flex flex-col" style={{ gap }}>
         {/* Hour labels row */}
         <div className="flex" style={{ gap, marginLeft: dayLabelWidth + 4 }}>
-          {HOUR_LABELS.map((label, i) => (
+          {hourLabels.map((label, i) => (
             <div
               key={i}
               className="text-bambu-gray text-[10px] text-center"
@@ -516,7 +531,7 @@ function HourlyHeatmap({ printDates, dateFrom, dateTo }: { printDates: string[];
                   key={hour}
                   className={`rounded-sm ${getColor(count)}`}
                   style={{ width: cellSize, height: cellSize }}
-                  title={t('stats.heatmapCellTitle', { day: day.label, hour: HOUR_LABELS[hour], count })}
+                  title={t('stats.heatmapCellTitle', { day: day.label, hour: hourLabels[hour], count })}
                 />
               );
             })}
@@ -572,6 +587,7 @@ function PrinterStatsWidget({
   const { t } = useTranslation();
   const [printerMetric, setPrinterMetric] = useState<Metric>('weight');
   const [habitsMetric, setHabitsMetric] = useState<Metric>('weight');
+  const hourLabels = useHourLabels();
 
   // Per-printer data
   const printerData = useMemo(() => {
@@ -588,7 +604,7 @@ function PrinterStatsWidget({
       const id = String(a.printer_id);
       const entry = map.get(id) || { prints: 0, weight: 0, time: 0 };
       entry.weight += a.filament_used_grams || 0;
-      entry.time += a.actual_time_seconds || a.print_time_seconds || 0;
+      entry.time += a.actual_time_seconds ?? a.print_time_seconds ?? 0;
       if (!stats?.prints_by_printer) entry.prints++;
       map.set(id, entry);
     });
@@ -606,7 +622,7 @@ function PrinterStatsWidget({
   const hourlyData = useMemo(() => {
     const hours = Array.from({ length: 24 }, (_, i) => ({
       hour: i,
-      label: HOUR_LABELS[i],
+      label: hourLabels[i],
       total: 0,
       failures: 0,
     }));
@@ -617,19 +633,19 @@ function PrinterStatsWidget({
       if (!date) return;
       const h = date.getHours();
       hours[h].total++;
-      if (a.status === 'failed') {
+      if (isFailedStatus(a.status)) {
         hours[h].failures++;
       }
     });
 
     return hours;
-  }, [archives]);
+  }, [archives, hourLabels]);
 
   // Duration distribution
   const durationData = useMemo(() => {
     const counts = DURATION_BUCKETS.map(b => ({ name: b.key, count: 0 }));
     archives.forEach(a => {
-      const seconds = a.actual_time_seconds || a.print_time_seconds;
+      const seconds = a.actual_time_seconds ?? a.print_time_seconds;
       if (!seconds || seconds <= 0) return;
       for (let i = 0; i < DURATION_BUCKETS.length; i++) {
         if (seconds <= DURATION_BUCKETS[i].max) {
@@ -651,7 +667,7 @@ function PrinterStatsWidget({
       if (day < 0) day = 6;
       if (habitsMetric === 'prints') dayValues[day]++;
       else if (habitsMetric === 'weight') dayValues[day] += a.filament_used_grams || 0;
-      else dayValues[day] += (a.actual_time_seconds || a.print_time_seconds || 0) / 3600;
+      else dayValues[day] += (a.actual_time_seconds ?? a.print_time_seconds ?? 0) / 3600;
       const weekStart = new Date(date);
       weekStart.setDate(date.getDate() - ((date.getDay() + 6) % 7));
       weeksSet.add(`${weekStart.getFullYear()}-${String(weekStart.getMonth() + 1).padStart(2, '0')}-${String(weekStart.getDate()).padStart(2, '0')}`);
@@ -790,10 +806,11 @@ function FailureAnalysisWidget({ size = 1, dateFrom, dateTo, createdById }: {
 }) {
   const { t } = useTranslation();
   const hasDateRange = !!(dateFrom || dateTo);
-  const { data: analysis, isLoading } = useQuery({
+  const { data: analysis, isLoading, isError } = useQuery({
     queryKey: ['failureAnalysis', dateFrom, dateTo, createdById ?? 'all'],
     queryFn: () => api.getFailureAnalysis({
-      ...(hasDateRange ? { dateFrom, dateTo } : { days: 30 }),
+      // All time has no bounds: send the export's wide window (the backend defaults to 30 days).
+      ...(hasDateRange ? { dateFrom, dateTo } : { days: 3650 }),
       createdById,
     }),
   });
@@ -806,8 +823,13 @@ function FailureAnalysisWidget({ size = 1, dateFrom, dateTo, createdById }: {
     );
   }
 
+  // A failed request is not "no prints".
+  if (isError) {
+    return <p className="text-bambu-gray text-center py-4">{t('common.errorLoading')}</p>;
+  }
+
   if (!analysis || analysis.total_prints === 0) {
-    return <p className="text-bambu-gray text-center py-4">{hasDateRange ? t('stats.noPrintDataInRange') : t('stats.noPrintDataLast30Days')}</p>;
+    return <p className="text-bambu-gray text-center py-4">{hasDateRange ? t('stats.noPrintDataInRange') : t('stats.noPrintData')}</p>;
   }
 
   // Show more reasons when expanded
@@ -1002,7 +1024,7 @@ function RecordsWidget({ archives, currency }: { archives: ArchiveSlim[]; curren
 
     // Success streak
     const sorted = [...archives]
-      .filter(a => a.status === 'completed' || a.status === 'failed')
+      .filter(a => a.status === 'completed' || isFailedStatus(a.status))
       .sort((a, b) => new Date(b.completed_at || b.created_at).getTime() - new Date(a.completed_at || a.created_at).getTime());
     let streak = 0;
     for (const a of sorted) {
@@ -1051,6 +1073,7 @@ function RecordsWidget({ archives, currency }: { archives: ArchiveSlim[]; curren
 export function StatsPage() {
   const { t } = useTranslation();
   const { showToast } = useToast();
+  const queryClient = useQueryClient();
   const { hasPermission, authEnabled } = useAuth();
   const [isExporting, setIsExporting] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
@@ -1062,8 +1085,10 @@ export function StatsPage() {
   const { timeframe, setTimeframe, range: effectiveDateRange } = useTimeframe('bambusy-stats-timeframe', 'all-time');
 
   // Preceding window of equal length for period-over-period deltas.
-  // Null (no comparison) for all-time or half-open custom ranges.
+  // Null (no comparison) for all-time or half-open custom ranges, and for
+  // Today: a day still running against a whole previous day says nothing.
   const previousRange = useMemo(() => {
+    if (timeframe.preset === 'today') return null;
     const { dateFrom, dateTo } = effectiveDateRange;
     if (!dateFrom || !dateTo) return null;
     const from = parseLocalDateKey(dateFrom);
@@ -1075,12 +1100,12 @@ export function StatsPage() {
     const prevFrom = new Date(from);
     prevFrom.setDate(from.getDate() - spanDays);
     return { dateFrom: localDateKey(prevFrom), dateTo: localDateKey(prevTo), spanDays };
-  }, [effectiveDateRange]);
+  }, [effectiveDateRange, timeframe.preset]);
 
   // Only pass createdById when a user is actually selected (not "All Users")
   const createdByIdParam = selectedUserId !== null ? selectedUserId : undefined;
 
-  const { data: stats, isLoading, isFetching: isStatsFetching, refetch: refetchStats } = useQuery({
+  const { data: stats, isLoading, isError: isStatsError, isFetching: isStatsFetching } = useQuery({
     queryKey: ['archiveStats', effectiveDateRange.dateFrom, effectiveDateRange.dateTo, createdByIdParam ?? 'all'],
     queryFn: () => api.getArchiveStats({
       dateFrom: effectiveDateRange.dateFrom,
@@ -1106,7 +1131,7 @@ export function StatsPage() {
     queryFn: api.getPrinters,
   });
 
-  const { data: archives, isFetching: isArchivesFetching, refetch: refetchArchives } = useQuery({
+  const { data: archives, isError: isArchivesError, isFetching: isArchivesFetching } = useQuery({
     queryKey: ['archivesSlim', effectiveDateRange.dateFrom, effectiveDateRange.dateTo, createdByIdParam ?? 'all'],
     queryFn: () => api.getArchivesSlim(effectiveDateRange.dateFrom, effectiveDateRange.dateTo, createdByIdParam),
   });
@@ -1208,7 +1233,12 @@ export function StatsPage() {
     setIsRecalculating(true);
     try {
       const result = await api.recalculateCosts();
-      await Promise.all([refetchStats(), refetchArchives()]);
+      // Every cached range and the previous-period window hold old costs, not only the two on screen.
+      await Promise.all(
+        ['archiveStats', 'archiveStatsPrev', 'archivesSlim'].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
       showToast(t('stats.recalculatedCosts', { count: result.updated }));
       if (result.spoolman_unreachable) {
         showToast(t('stats.recalculateSpoolmanUnreachable', { count: result.spoolman_unreachable }), 'warning');
@@ -1337,6 +1367,7 @@ export function StatsPage() {
           dateTo={effectiveDateRange.dateTo}
           currency={currency}
           totalPrints={stats?.total_prints || 0}
+          createdById={createdByIdParam}
         />
       ),
       defaultSize: 2,
@@ -1549,7 +1580,12 @@ export function StatsPage() {
         </div>
       </div>
 
-      <Dashboard
+      {/* A failed request is not an empty shop: no zeros for stats that did not load,
+          and a word above the widgets the print list feeds when that one failed. */}
+      {(isStatsError || isArchivesError) && (
+        <p role="alert" className="text-status-error text-center py-4">{t('common.errorLoading')}</p>
+      )}
+      {!isStatsError && <Dashboard
         key={dashboardKey}
         widgets={widgets}
         storageKey="bambusy-dashboard-layout-v2"
@@ -1565,7 +1601,7 @@ export function StatsPage() {
             </div>
           ) : null
         }
-      />
+      />}
     </div>
   );
 }

@@ -148,12 +148,11 @@ async def test_item_totals_maps_a_zero_sum_a_negative_sum_and_a_credit_note_only
     ]
 
 
-async def test_clear_revenue_cache_drops_days_and_lines_but_keeps_decisions(engine, db):
+async def test_clear_revenue_cache_drops_days_but_keeps_decisions(engine, db):
     await write(db, "2026-10-01", [L1])
     await store.set_decision(db, "i9", True, NOW)
     await store.clear_revenue_cache(db)
     assert await read_index(engine) == []
-    assert await read_lines(engine, "2024-01-01", "2026-12-31") == []
     async with store.snapshot(engine) as conn:
         assert await store.read_decisions(conn) == [store.RevenueDecision("i9", True, NOW.isoformat())]
 
@@ -598,3 +597,22 @@ async def test_changing_an_items_sales_account_forgets_the_shares(engine, db):
     assert await _shared_invoice(engine, db, items) == 0.5
     await store.replace_items(db, [{**items[0], "account_id": "other"}], LATER)
     assert await _share(engine) is None
+
+
+async def test_a_full_cache_clear_keeps_the_lines_so_a_refetched_day_keeps_its_frozen_cost(engine, db):
+    await write(db, "2026-09-01", [{**L2, "unit_cost": 2000, "tax_percentage": 13}])
+    await store.clear_revenue_cache(db)
+    assert await read_index(engine) == []
+    await write(db, "2026-09-01", [{**L2, "unit_cost": 2500, "tax_percentage": 16}])
+    (ln,) = await read_lines(engine, "2026-09-01", "2026-09-01")
+    assert (ln.unit_cost, ln.tax_percentage) == (2000, 13)
+
+
+async def test_a_new_or_renamed_item_that_stays_out_of_scope_keeps_the_shares(engine, db):
+    items = [{"item_id": "a", "nature": "Filaments"}, {"item_id": "boat", "name": "Hobie", "nature": "Boats"}]
+    assert await _shared_invoice(engine, db, items) == 0.5
+    renamed = [items[0], {**items[1], "name": "Hobie T2"}, {"item_id": "sail", "nature": "Boats"}]
+    await store.replace_items(db, renamed, LATER)
+    assert await _share(engine) == 0.5
+    await store.replace_items(db, [*renamed, {"item_id": "pla2", "nature": "Filaments"}], LATER)
+    assert await _share(engine) is None  # a new item in scope: an invoice read before it was listed is stale

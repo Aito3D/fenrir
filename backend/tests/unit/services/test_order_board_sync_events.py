@@ -157,6 +157,17 @@ async def test_finished_once(db_session, zoho):
 
 
 @pytest.mark.asyncio
+async def test_finished_is_recorded_for_an_order_handed_over_here(db_session, zoho):
+    """Its re-read takes it off the board one pass before its list row says shipped."""
+    zoho.add(order(1, qty=2))
+    await sync.run_pass(db_session)
+    zoho.orders["so1"] = edited(1, "2026-11-02T08:00:00-1000", qty=2, shipped=2)
+    await sync.refresh_order(db_session, "so1")
+    await sync.run_pass(db_session)
+    assert len(await events(db_session, "order.finished")) == 1
+
+
+@pytest.mark.asyncio
 async def test_a_failing_event_write_never_breaks_the_pass(db_session, zoho, monkeypatch):
     zoho.add(order(1, qty=1))
     await sync.run_pass(db_session)

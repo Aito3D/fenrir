@@ -41,6 +41,7 @@ export function OrderTodoEditRows({
             {item.sku && <div className="font-mono text-xs text-bambu-gray">{item.sku}</div>}
             <span className="mt-0.5 inline-block rounded bg-bambu-green/15 px-1.5 py-0.5 text-[10px] text-bambu-green">
               {t('orders.edit.newLine', { price: formatMoney(item.rate, row.currency) })}
+              {available(item) !== null && ` · ${formatQty(available(item) ?? 0)} ${t('orders.col.available').toLowerCase()}`}
             </span>
           </td>
           <td className="animate-rise-sm whitespace-nowrap text-right tabular-nums text-white">
@@ -55,9 +56,12 @@ export function OrderTodoEditRows({
               onChange={v => setEdit({ ...edit, added: edit.added.map(a => (a.item.id === item.id ? { ...a, quantity: v } : a)) })}
             />
           </td>
-          <td className="animate-rise-sm text-right tabular-nums text-white">{available(item) === null ? dash : formatQty(available(item) ?? 0)}</td>
+          {/* The same columns as an edited line: price (the item's own), no discount, the line total. */}
+          <td className="animate-rise-sm pl-4 text-right tabular-nums text-bambu-gray">{formatMoney(item.rate, row.currency)}</td>
           <td className="animate-rise-sm text-right">{dash}</td>
           <td className="max-md:col-span-3 animate-rise-sm pl-4">
+            <span className="flex items-center justify-end gap-3">
+            <span className="font-semibold tabular-nums text-white">{formatMoney(item.rate * quantity, row.currency)}</span>
             <button
               type="button"
               aria-label={`${t('orders.edit.remove')} · ${item.name}`}
@@ -68,6 +72,7 @@ export function OrderTodoEditRows({
             >
               <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
             </button>
+            </span>
           </td>
         </tr>
       ))}

@@ -320,11 +320,14 @@ def _margin_split(acc: "_Acc") -> dict[str, dict[str, int]]:
         merged = dict(acc.margin[dim])
         pool = acc.pool[dim]
         total = sum(pool.values())
+        # A credit note can bring the services to zero or below, or one key below zero: a share by sales would
+        # then be absurd (divided by a few francs) or charge the cost to nobody.
+        shareable = total > 0 and all(ht >= 0 for ht in pool.values())
         for key, ht in pool.items():
-            share = acc.prod_cost * ht / total if total else 0.0
+            share = acc.prod_cost * ht / total if shareable else 0.0
             merged[key] = merged.get(key, 0) + ht - share
-        if acc.prod_cost and not pool:
-            # Printing with no service sold in the bucket: nobody to charge it to.
+        if acc.prod_cost and not shareable:
+            # Printing with no service to share it between: nobody to charge it to.
             key = UNALLOCATED[dim]
             merged[key] = merged.get(key, 0) - acc.prod_cost
         if acc.goods_fixed:

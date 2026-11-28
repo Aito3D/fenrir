@@ -150,7 +150,7 @@ async def _book(
     """The Books writes of a manual payment. An invoice, or an open retainer, takes the payment directly; a quote or a
     sales order first gets a retainer invoice raised against it (reference = its number) and the payment lands on
     that. `owner` names the caller in the logs ("project 12", "order SO-00248")."""
-    if document.kind in ("invoice", "retainer") and document.balance is not None and amount > document.balance:
+    if document.balance is not None and amount > document.balance:
         raise AmountAboveBalance(document.balance)
     mode_name = await _mode_name(db, mode)
     today_s = today.isoformat()
@@ -291,22 +291,27 @@ async def record_manual_payment(
         try:
             result = await _book(db, document=document, mode=mode, amount=amount, ref=ref, today=today, owner=owner)
         except ManualPaymentPartial as exc:
-            await record(
-                db,
-                project_id,
-                "payment.manual.partial",
-                actor_class="user",
-                actor_name=actor_name,
-                subject_type="project",
-                subject_id=project_id,
-                detail={
-                    **base,
-                    "retainer_number": exc.retainer_number,
-                    "reference": ref,
-                    "error": str(exc.cause)[:500],
-                },
-            )
-            await db.commit()
+            # A failed history line must not replace the Partial: `_guarded` would release the key and a retry
+            # would raise a second retainer.
+            try:
+                await record(
+                    db,
+                    project_id,
+                    "payment.manual.partial",
+                    actor_class="user",
+                    actor_name=actor_name,
+                    subject_type="project",
+                    subject_id=project_id,
+                    detail={
+                        **base,
+                        "retainer_number": exc.retainer_number,
+                        "reference": ref,
+                        "error": str(exc.cause)[:500],
+                    },
+                )
+                await db.commit()
+            except Exception:
+                logger.exception("manual payment on %s: recording payment.manual.partial failed", owner)
             raise
 
         async def write() -> None:
@@ -363,7 +368,12 @@ async def record_order_manual_payment(
         await _keep_record(db, result.zoho_payment_id, owner, write)
         return result
 
-    result = await _guarded(_guard_key(("order", salesorder_id), document, amount, reference), run)
+    try:
+        result = await _guarded(_guard_key(("order", salesorder_id), document, amount, reference), run)
+    except (ManualPaymentPartial, ManualPaymentUnrecorded, ManualPaymentOutcomeUnknown):
+        # Books holds, or may hold, the money or its retainer: a board still showing it due invites a second payment.
+        await refresh_order_after_payment(db, salesorder_id)
+        raise
     await refresh_order_after_payment(db, salesorder_id)
     return result
 
@@ -428,7 +438,14 @@ async def refresh_after_payment(db: AsyncSession, project_id: int, kind: str) ->
         else:
             from backend.app.services import aito_quote_sync
 
-            await aito_quote_sync.sync_project(db, project)
+            # A card owed a push is the worker's: a second push from here could land after the worker's and settle
+            # the card idle on older lines. Asked for, not awaited: this also runs inside the worker's own passes.
+            # Only the reconcile (deposits, auto-accept) runs on this session.
+            await db.refresh(project)
+            if project.quote_sync_state == "pending" or not project.quote_id:
+                aito_quote_sync.request_immediate_sync(project_id)
+            else:
+                await aito_quote_sync.sync_project(db, project)
             # Its own catch: the settle can raise AFTER Books took the money
             # and its `invoice.deposit_applied` events were recorded (a 429
             # on the re-read). Escaping to the outer catch would skip the

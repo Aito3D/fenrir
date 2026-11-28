@@ -186,6 +186,8 @@ async def test_a_customer_change_clears_the_old_persons_card_only_facts(db_sessi
     project = await _idle_quoted_project(db_session)
     project.client_social_network = "instagram"
     project.client_social_handle = "@ancien"
+    project.client_contact_person_id = "CP-OLD"
+    project.client_contact_name = "Ancien Contact"
     project.client_contacted_at = datetime(2026, 9, 1, 8, 0, 0)
     await db_session.commit()
     zoho_service.transport = httpx.MockTransport(
@@ -206,6 +208,7 @@ async def test_a_customer_change_clears_the_old_persons_card_only_facts(db_sessi
 
     assert project.client_social_network is None
     assert project.client_social_handle is None
+    assert (project.client_contact_person_id, project.client_contact_name) == (None, None)
     assert project.client_contacted_at is None
     events = await _events(db_session, project.id)
     by_kind = {e.kind: e for e in events}

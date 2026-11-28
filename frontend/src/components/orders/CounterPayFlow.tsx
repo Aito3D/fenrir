@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Check, Loader2 } from 'lucide-react';
 import { ApiError, api } from '../../api/client';
@@ -145,6 +145,12 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
     setDialog(null);
     pay.settle(amount);
   };
+  // A dialog that saw the money closes itself first, so its exit plays; the sale moves on from its onClose.
+  const paidIn = useRef<number | null>(null);
+  const closeDialog = () => {
+    setDialog(null);
+    if (paidIn.current !== null) settle(paidIn.current);
+  };
   // A paid charge whose booking is still pending is "open": the invoice would not find the payment yet.
   const paidAndBooked = (p: AitoTerminalPayment | null | undefined): p is AitoTerminalPayment => p?.status === 'paid' && !isTerminalOpen(p);
   useEffect(() => {
@@ -152,6 +158,14 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
   }, [dialog, onDialog]);
   useEffect(() => () => onDialog?.(false), [onDialog]);
   // The order's current charge, as `Collect` polls it: a card paid behind a closed dialog still settles the sale.
+  const queryClient = useQueryClient();
+  // A charge just started is written into the query below: the lock engages and the polling starts without waiting
+  // on a refetch that may fail (it has no retry), which would leave "pay later" open beside a card on the terminal.
+  const started = async (starting: Promise<AitoTerminalPayment>) => {
+    const row = await starting;
+    queryClient.setQueryData(['order-terminal-current', orderId], row);
+    return row;
+  };
   const charge = useQuery({
     queryKey: ['order-terminal-current', orderId],
     queryFn: () => api.getOrderTerminalPayment(orderId),
@@ -163,8 +177,9 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
   latest.current = settle;
   useEffect(() => {
     const p = charge.data;
-    if (paidAndBooked(p)) latest.current(p.amount_confirmed ?? p.amount);
-  }, [charge.data]);
+    // Not under an open dialog: that one sees the charge itself and closes first.
+    if (!dialog && paidAndBooked(p)) latest.current(p.amount_confirmed ?? p.amount);
+  }, [charge.data, dialog]);
   // The same document `Collect` builds on the order card: the server picks what the charge lands on.
   // A card still open on the terminal: cash or pay later now would leave the customer's tap unapplied.
   const locked = isTerminalOpen(charge.data);
@@ -175,6 +190,12 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
     setOpening(true);
     try {
       const target = await api.getOrderPaymentTarget(orderId);
+      // The customer's credit already covers the order: no charge to take, the invoice draws the credit.
+      if (!target.kind && target.left <= 0) {
+        settled.current = true;
+        pay.settleOnCredit();
+        return;
+      }
       if (!target.kind || !target.document_id || target.max_amount === null) throw new Error(t('common.errorLoading'));
       const due = Math.min(Math.max(0, Math.round(target.left)), target.max_amount);
       const document: PaymentDocument = { kind: 'invoice', id: target.document_id, number: target.number ?? '', due: due > 0 ? due : null, currency };
@@ -194,7 +215,8 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
   };
   return (
     <div className={PANEL}>
-      <p>{t('orders.counterPay.howPay', { amount: formatMoney(total, currency) })}</p>
+      {/* What is left to collect as the order has it: the cart's own sum can be a stale price, or miss the customer's credit. */}
+      <p>{t('orders.counterPay.howPay', { amount: formatMoney(pay.row?.payment?.left ?? pay.row?.total ?? total, currency) })}</p>
       <div className="flex gap-2">
         <button type="button" disabled={opening} onClick={() => void open('terminal')} className={PRIMARY}>{t('orders.counterPay.card')}</button>
         <button type="button" disabled={opening} aria-disabled={locked || undefined} onClick={() => (locked ? blocked() : void open('manual'))} className={`${GHOST} ${locked ? 'opacity-45' : ''}`}>{t('orders.counterPay.cash')}</button>
@@ -207,7 +229,7 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
       >
         {t('orders.counterPay.later')}
       </button>
-      {why && <p role="alert" className="text-xs text-amber-400">{why}</p>}
+      {why && <p role="alert" className="animate-rise text-xs text-amber-400">{why}</p>}
       {givable.length > 0 && (
         <fieldset className="space-y-1 border-t border-bambu-dark-tertiary pt-3">
           <legend className="float-left mb-1 w-full text-xs text-bambu-gray">{t('orders.counterPay.givenNow')}</legend>
@@ -234,10 +256,10 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
         <ManualPaymentModal
           document={dialog.document}
           initialMode="cash"
-          onClose={() => setDialog(null)}
+          onClose={closeDialog}
           onRecord={async (body) => {
             await api.recordOrderManualPayment(orderId, body);
-            settle(body.amount);
+            paidIn.current = body.amount;
           }}
         />
       )}
@@ -246,17 +268,17 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
           document={dialog.document}
           initialPayment={dialog.payment}
           onClose={() => {
-            setDialog(null);
+            closeDialog();
             void charge.refetch();
           }}
           pollKey={['order-terminal-payment', orderId]}
-          onStart={(amount) => api.startOrderTerminalPayment(orderId, amount)}
+          onStart={(amount) => started(api.startOrderTerminalPayment(orderId, amount))}
           recover={(e) =>
             e instanceof ApiError && e.code === 'link_open'
               ? {
                   message: t('orders.pay.linkOpen'),
                   label: t('orders.pay.cancelLinkAndCharge'),
-                  start: (amount) => api.startOrderTerminalPayment(orderId, amount, true),
+                  start: (amount) => started(api.startOrderTerminalPayment(orderId, amount, true)),
                 }
               : null
           }
@@ -266,7 +288,9 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
             return row;
           }}
           onSeen={(payment) => {
-            if (paidAndBooked(payment)) settle(payment.amount_confirmed ?? payment.amount);
+            if (!paidAndBooked(payment)) return false;
+            paidIn.current ??= payment.amount_confirmed ?? payment.amount;
+            return true;
           }}
         />
       )}

@@ -581,7 +581,11 @@ class ZohoService:
                 with contextlib.suppress(ValueError):
                     self.daily_remaining = int(remaining)
             if response.status_code == 401 and attempt == 1:
-                self.invalidate_token()  # token revoked/expired early — refresh once
+                # Token revoked/expired early — refresh once. Only if it is
+                # still the cached one: a concurrent caller may have refreshed
+                # already, and dropping its token costs a second refresh.
+                if self._access_token == token:
+                    self.invalidate_token()
                 continue
             return response
         raise ZohoUpstreamError("Zoho Books rejected the refreshed token")  # unreachable guard
@@ -1038,7 +1042,10 @@ class ZohoService:
             params={"from_date": from_date, "to_date": to_date, "page": page, "per_page": 200},
         )
         # Ungrouped, Books names the rows `sales` (`sales_by_item` only holds the groups of a grouped report).
-        return body.get("sales") or [], bool((body.get("page_context") or {}).get("has_more_page"))
+        if "sales" not in body:
+            # A reply without the rows is not a month worth 0.
+            raise ZohoAmbiguous("Zoho sales report has no rows key")
+        return body["sales"] or [], bool((body.get("page_context") or {}).get("has_more_page"))
 
     async def list_customer_payments_page(self, db: AsyncSession, since: str, page: int) -> tuple[list[dict], bool]:
         """One page of customer payments touched since ``since``, oldest first, raw rows, plus a has-more flag.
@@ -1064,7 +1071,10 @@ class ZohoService:
     async def list_unpaid_invoices_page(self, db: AsyncSession, status: str, page: int) -> tuple[list[dict], bool]:
         """One page of invoices in one Books status (unpaid, overdue, partially_paid), raw rows, plus a has-more flag."""
         body = await self._request(db, "GET", "/invoices", params={"status": status, "per_page": 200, "page": page})
-        return body.get("invoices") or [], bool((body.get("page_context") or {}).get("has_more_page"))
+        if "invoices" not in body:
+            # A reply without the list is not "nobody owes anything": the caller would zero every stored balance.
+            raise ZohoAmbiguous("Zoho invoice listing has no invoices key")
+        return body["invoices"] or [], bool((body.get("page_context") or {}).get("has_more_page"))
 
     # --- Order Board: read-only listings of sales orders, purchase orders and stock ---
 

@@ -3,7 +3,6 @@
 import logging
 import math
 from collections.abc import Mapping
-from datetime import date
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +28,7 @@ from backend.app.services.order_board_actions._common import (
     confirm_stored_copy,
     writing,
 )
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import (
     ZohoAmbiguous,
     ZohoNotFound,
@@ -292,7 +292,7 @@ async def _rewrite_parcel(
         marker = {"old": old, "new": new}
         await _mark(db, package_id, marker)
     if new and not _same(_boxed(package), new):  # B: the package
-        parcel = {"date": package.get("date") or date.today().isoformat(), "line_items": _package_lines(picklist, new)}
+        parcel = {"date": package.get("date") or org_today(), "line_items": _package_lines(picklist, new)}
         await _write(
             salesorder_id, number, "parcel", zoho_service.update_package(db, package_id, salesorder_id, parcel)
         )

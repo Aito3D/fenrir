@@ -1,6 +1,5 @@
 """A new picklist in Books for an order on the board."""
 
-from datetime import date
 from typing import Any
 
 from sqlalchemy import delete
@@ -27,6 +26,7 @@ from backend.app.services.order_board_actions._common import (
     writing,
 )
 from backend.app.services.order_board_payment import _r
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoUpstreamError, zoho_service
 
 
@@ -83,7 +83,7 @@ async def create_picklist(
         prefill, offered = await _pickable(db, salesorder_id, row, doc.detail or {}, force)
         _within(wanted, offered, {line["id"] for line in row["lines"]})
         body = {
-            "date": date.today().isoformat(),
+            "date": org_today(),
             "location_id": prefill.get("location_id"),
             "parent_entity": "salesorder",
             "group_by": "none",
@@ -124,7 +124,9 @@ async def cancel_picklist(db: AsyncSession, salesorder_id: str, picklist_id: str
         doc = await confirm_stored_copy(db, salesorder_id)
         number = doc.header.get("salesorder_number") or ""
         order = await _reread(db, salesorder_id)  # Books may have boxed or completed it since the stored copy
-        if not any(p.get("picklist_id") == picklist_id for p in _open_picklists(order)):
+        # A completed one too: a parcel that failed after its picklist was completed leaves picked units no other
+        # action can free. Units in a box are still refused below.
+        if not any(p.get("picklist_id") == picklist_id for p in order.get("picklists") or []):
             raise OrderActionRefused("unknown_picklist")
         picklist = await _picklist(db, order, picklist_id)
         rows = picklist.get("line_items") or []

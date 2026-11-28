@@ -103,12 +103,13 @@ export function NewOrderDraftRow({ currency, open, finished, mode = 'order', quo
       createFailed.current = true;
       orderFailed(e);
     },
+    onNoRow: res => onCreated(res),
   });
   const [sale, setSale] = useState<{ lines: NewOrderDraft['lines']; total: number; client: string; email: string | null; isDefault: boolean } | null>(null);
   const create = useMutation({
     mutationFn: (customerId: string): Promise<(OrderEditResult & { salesorder_id: string }) | QuoteSaved> => {
       const lines = requestLines();
-      if (quote) return api.editQuote(quote.id, { customer_id: customerId, lines });
+      if (quote) return api.editQuote(quote.id, { customer_id: customerId, lines, version: quote.modified || undefined });
       const body = { customer_id: customerId, client_ref: draft.clientRef, lines };
       return isQuote ? api.createQuote(body) : api.createCounterOrder(body);
     },
@@ -236,7 +237,8 @@ export function NewOrderDraftRow({ currency, open, finished, mode = 'order', quo
                 />
               )}
               {/* The walk-in client too: its credit is what makes an order read as already paid. */}
-              {client && <OrderDepositAvailable key={client.id} customerId={client.id} currency={currency} />}
+              {/* Not during the sale: the draft is reset by then, so `client` is the walk-in fallback, not the sale's customer. */}
+              {client && !selling && <OrderDepositAvailable key={client.id} customerId={client.id} currency={currency} />}
               {/* Re-keyed per client: a new pick rises in instead of swapping in place. */}
               {realClient && (
                 <div key={realClient} className="animate-rise space-y-4">

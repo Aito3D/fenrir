@@ -393,6 +393,24 @@ async def test_the_drain_stops_inside_a_hold_and_keeps_the_whole_queue(db_sessio
 
 
 @pytest.mark.asyncio
+async def test_a_card_whose_reconcile_raises_goes_to_the_back_of_the_queue(db_session, monkeypatch):
+    first = await _quoted(db_session, "E1", client_id="C1")
+    second = await _quoted(db_session, "E2", client_id="C2")
+    ids = [first.id, second.id]  # the drain's rollback expires the instances
+
+    async def boom(*_args, **_kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(aito_quote_sync, "_reconcile_one", boom)
+    monkeypatch.setattr(aito_quote_sync, "_throttled_until", None)
+    monkeypatch.setattr(aito_quote_sync, "_reconcile_queue", list(ids))
+
+    assert await aito_quote_sync._drain_reconcile_queue(db_session) == 0
+
+    assert aito_quote_sync._reconcile_queue == [ids[1], ids[0]]
+
+
+@pytest.mark.asyncio
 async def test_a_card_rate_limited_mid_drain_goes_back_to_the_front_of_the_queue(db_session, monkeypatch):
     first = await _quoted(db_session, "E1", client_id="C1")
     second = await _quoted(db_session, "E2", client_id="C2")

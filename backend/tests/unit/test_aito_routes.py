@@ -918,6 +918,11 @@ async def test_create_project_without_tasks_is_still_valid(async_client):
 
 
 @pytest.mark.asyncio
+async def test_tasks_of_an_unknown_project_are_a_404(async_client):
+    assert (await async_client.get("/api/v1/aito/999999/tasks")).status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_project_list_does_not_include_tasks(async_client):
     """GET /aito/ drives the whole board and is refetched on every WebSocket
     invalidation; loading every task of every card would bloat it. The card's

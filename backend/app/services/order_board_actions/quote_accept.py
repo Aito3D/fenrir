@@ -5,17 +5,15 @@ first. A linked open order refuses (``quote_converted``); a linked draft (a half
 
 import contextlib
 import logging
-from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services import order_board_sync as sync
-from backend.app.services.aito_payment_links import current_link
-from backend.app.services.aito_terminal_payments import BLOCKING_STATUSES, current_terminal_payment
 from backend.app.services.order_board_actions._common import (
     OrderActionRefused,
     OrderNotOnBoard,
     _log,
+    _payment_in_flight,
     _reread,
     writing,
 )
@@ -23,12 +21,15 @@ from backend.app.services.order_board_actions.create import _KEEP_REFS, store_ne
 from backend.app.services.order_board_actions.quotes import QuoteNotStored, _fresh, _owned_quote, _settle
 from backend.app.services.order_board_quotes import draft_order_id
 from backend.app.services.order_board_sync._recompute import recompute
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoRateLimited, zoho_service
 
 logger = logging.getLogger(__name__)
 
 _LINE_KEYS = ("item_id", "name", "description", "rate", "quantity", "discount", "tax_id", "unit", "item_order")
 _FLAGS = ("is_inclusive_tax", "discount_type", "is_discount_before_tax")
+# The quote's whole-order money: left out, the order would total more (or less) than the quote the customer accepted.
+_ORDER_MONEY = ("discount", "shipping_charge", "adjustment", "adjustment_description")
 # shortcut: in-memory, lost on restart (undo is then refused); upgrade to a stored marker if restarts mid-notice matter
 _made: dict[str, str] = {}  # estimate_id -> salesorder_id, only orders an accept click created itself
 
@@ -85,7 +86,7 @@ async def _order_step(db: AsyncSession, estimate_id: str, detail: dict, by: str 
         payload = {
             "customer_id": detail.get("customer_id"),
             "estimate_id": estimate_id,
-            "date": date.today().isoformat(),
+            "date": org_today(),
             "reference_number": detail.get("estimate_number"),
             "line_items": lines,
         }
@@ -97,6 +98,9 @@ async def _order_step(db: AsyncSession, estimate_id: str, detail: dict, by: str 
                 value = detail.get(k)
             if value is not None:
                 payload[k] = value
+        for k in _ORDER_MONEY:
+            if prefill.get(k) not in (None, "", 0, 0.0, "0", "0.00", "0.00%"):
+                payload[k] = prefill[k]
         # A timeout here may still have made the order: the retry's fresh read finds it as the linked draft.
         with sync._busy_on_rate_limit(estimate_id):
             created = await zoho_service.create_salesorder(db, payload)
@@ -155,7 +159,7 @@ async def undo_accept(db: AsyncSession, estimate_id: str, salesorder_id: str, *,
             raise QuoteNotStored(estimate_id)
         quote.pending = True
         await db.commit()
-        deleted = False
+        deleted = unaccepted = False
         try:
             sync.note_write(salesorder_id)
             with sync._busy_on_rate_limit(salesorder_id):
@@ -170,30 +174,15 @@ async def undo_accept(db: AsyncSession, estimate_id: str, salesorder_id: str, *,
             sync.note_write(estimate_id)
             with sync._busy_on_rate_limit(estimate_id):
                 await zoho_service.set_estimate_status(db, estimate_id, "sent")
+            unaccepted = True
             logger.info("Order board write: quote=%s step=unaccept", estimate_id)
         finally:  # after any DELETE attempt: store the quote as Books has it now
-            await _settle(db, estimate_id, "quote.accept_undone" if deleted else None, by)
+            await _settle(db, estimate_id, "quote.accept_undone" if unaccepted else None, by)
             if not deleted:  # an unconfirmed DELETE may still land: the next pass re-reads the quote once more
                 with contextlib.suppress(Exception):
                     if (quote := await sync.find_quote(db, estimate_id)) is not None:
                         quote.pending = True
                         await db.commit()
-
-
-async def _payment_in_flight(db: AsyncSession, salesorder_id: str) -> bool:
-    """An open payment link or an unfinished terminal charge, read as the order page reads them."""
-    link = await current_link(db, ("order", salesorder_id), kind=None)
-    if link is not None and link.heimdall_id is not None and link.status == "pending":  # minted: a customer may pay it
-        return True
-    charge = await current_terminal_payment(db, ("order", salesorder_id))
-    if charge is None:
-        return False
-    # an unknown outcome, or a card taken that Books has not recorded yet: undo would delete the order it books on
-    return (
-        charge.status in BLOCKING_STATUSES
-        or charge.status == "needs_attention"
-        or (charge.status == "paid" and charge.booking_status != "booked")
-    )
 
 
 def _started(row: dict) -> bool:

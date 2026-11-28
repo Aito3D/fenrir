@@ -28,6 +28,7 @@ from backend.app.models.aito_project import AitoProject
 from backend.app.models.aito_task import AitoTask
 from backend.app.services import aito_push_schedule, aito_quote_sync
 from backend.app.services.aito_quote_sync import run_sync_once, sync_project
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import zoho_service
 from backend.tests.unit.test_aito_quote_sync import (  # noqa: F401 — fixtures register by name
     _always,
@@ -568,6 +569,7 @@ async def test_an_adopted_orphan_is_brought_into_sync_in_the_same_pass(db_sessio
                             "estimate_number": "DEV26-9011",
                             "reference_number": f"AITO-{project.id}",
                             "customer_id": "C1",
+                            "date": org_today(),
                             "status": "draft",
                             "total": 5000,
                         }

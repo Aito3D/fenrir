@@ -131,6 +131,16 @@ async def test_create_refuses_a_service_item(db_session, books):
 
 
 @pytest.mark.asyncio
+async def test_edit_is_refused_when_books_saved_the_quote_since_the_operator_read_it(db_session, books, pings):
+    await _stored(db_session, books, _with_line(1))
+    with pytest.raises(actions.OrderActionRefused, match="version"):
+        await actions.edit_quote(
+            db_session, "e1", "c1", [{"line_id": "ql1", "item_id": "A", "quantity": 3}], by=None, version="older"
+        )
+    assert books.sent == []
+
+
+@pytest.mark.asyncio
 async def test_edit_keeps_books_price_and_name_on_kept_lines(db_session, books, pings):
     await _stored(db_session, books, _with_line(1, rate=99.5, name="Bobine sur mesure", tax_id="t1", unit="pcs"))
     await actions.edit_quote(
@@ -278,6 +288,22 @@ async def test_edit_expired_redates_with_the_quotes_own_validity(db_session, boo
         "e1",
         {"date": TODAY.isoformat(), "expiry_date": (TODAY + timedelta(days=30)).isoformat()},
     )
+
+
+@pytest.mark.asyncio
+async def test_edit_whose_redate_fails_still_stores_the_saved_lines(db_session, books, monkeypatch):
+    from backend.app.services.zoho import ZohoUpstreamError
+
+    await _stored(db_session, books, {**_with_line(1), "date": "2026-10-01", "expiry_date": "2026-10-31"})
+
+    async def boom(db, estimate_id, fields):
+        raise ZohoUpstreamError("timeout")
+
+    monkeypatch.setattr(zoho_service, "update_estimate_fields", boom)
+    with pytest.raises(ZohoUpstreamError):
+        await actions.edit_quote(db_session, "e1", "c1", [{"line_id": "ql1", "item_id": "A", "quantity": 1}], by=None)
+    assert (await sync.find_quote(db_session, "e1")).detail["total"] == 1.0  # the lines Books saved are stored
+    assert [e.kind for e in await events_of(db_session, "e1")] == ["quote.edited"]
 
 
 @pytest.mark.asyncio

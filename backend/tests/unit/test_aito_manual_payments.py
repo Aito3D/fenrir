@@ -311,6 +311,47 @@ async def test_a_partial_failure_keeps_the_duplicate_guard(db_session, books):
 
 
 @pytest.mark.asyncio
+async def test_a_partial_whose_history_line_fails_is_still_partial_and_keeps_the_guard(db_session, books, monkeypatch):
+    books["fail_payment"] = True
+    p = await _project(db_session)
+
+    async def broken_record(*a, **kw):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(svc, "record", broken_record)
+    kw = {"document": QUOTE, "mode": "card", "amount": 100, "reference": None, "actor_name": None, "today": TODAY}
+    with pytest.raises(svc.ManualPaymentPartial):
+        await svc.record_manual_payment(db_session, p, **kw)
+    with pytest.raises(svc.DuplicateManualPayment):
+        await svc.record_manual_payment(db_session, p, **kw)
+
+
+@pytest.mark.asyncio
+async def test_quote_deposit_above_what_the_quote_still_owes_is_refused_before_any_write(db_session, books):
+    p = await _project(db_session)
+    capped = PaymentDocument(kind="quote", id="est-1", number="DEV26-0001", customer_id="c1", balance=40000)
+    with pytest.raises(svc.AmountAboveBalance):
+        await svc.record_manual_payment(
+            db_session, p, document=capped, mode="cash", amount=40001, reference=None, actor_name=None, today=TODAY
+        )
+    assert books["calls"] == []
+
+
+@pytest.mark.asyncio
+async def test_refresh_after_quote_payment_leaves_a_pending_cards_push_to_the_worker(db_session, monkeypatch):
+    p = await _project(db_session, quote_sync_state="pending")
+    asked = []
+
+    async def never(db, project, credit_cache=None):
+        raise AssertionError("a pending card must not be pushed from the request")
+
+    monkeypatch.setattr("backend.app.services.aito_quote_sync.sync_project", never)
+    monkeypatch.setattr("backend.app.services.aito_quote_sync.request_immediate_sync", asked.append)
+    await svc.refresh_after_payment(db_session, p.id, "quote")
+    assert asked == [p.id]
+
+
+@pytest.mark.asyncio
 async def test_refresh_after_invoice_payment_writes_the_invoice_figures(db_session, books):
     p = await _project(db_session, invoice_status="sent", invoice_balance=23000.0)
     await svc.refresh_after_payment(db_session, p.id, "invoice")

@@ -15,6 +15,7 @@ from backend.app.services.order_board_actions._common import (
     _log,
     _num,
     _open_picklists,
+    _payment_in_flight,
     _reread,
     _row,
     _write,
@@ -103,6 +104,9 @@ async def edit_lines(
         number = doc.header.get("salesorder_number") or ""
         if _open_picklists(doc.detail or {}):
             raise OrderActionRefused("picklist_open")
+        # A link keeps the amount it was made for: a new total would leave the customer paying the old one.
+        if await _payment_in_flight(db, salesorder_id):
+            raise OrderActionRefused("payment_open")
         detail = await _reread(db, salesorder_id)  # the comparison and the floors must come from Books as it is now
         if detail.get("last_modified_time", "") != version:
             raise OrderActionRefused("version")
@@ -176,7 +180,7 @@ async def edit_lines(
         # A whole-order discount and line discounts do not mix in Books.
         if any(discounts.values()) and detail.get("discount_type") not in (None, "", "item_level"):
             raise OrderActionRefused("bad_discount")
-        if (
+        unchanged = (
             not new
             and not repriced
             and not rediscounted
@@ -184,7 +188,8 @@ async def edit_lines(
             and all(
                 _num(raw.get("quantity")) == edits[raw["line_item_id"]] for raw in raws if raw["line_item_id"] in live
             )
-        ):
+        )
+        if unchanged and not detail.get("estimate_id"):
             raise OrderActionRefused("nothing_changed")
         body_lines = []
         for raw in raws:
@@ -206,6 +211,15 @@ async def edit_lines(
             body_lines.append(
                 {"item_id": i, "quantity": q, "rate": rate, **({"discount": discounts[i]} if discounts.get(i) else {})}
             )
+        if unchanged:
+            # The order already holds these lines: an earlier save whose copy onto the quote failed, or timed out
+            # before it. Saving the same lines again is the retry of that copy.
+            quote = await _mirror_on_quote(db, detail, body_lines, raws, live)
+            if quote not in ("updated", "failed"):
+                raise OrderActionRefused("nothing_changed")
+            if quote == "updated":
+                await _log(db, salesorder_id, "order.edited", by, changes=[], quote=quote)
+            return {**(await _row(db, salesorder_id)), "_quote": quote}
         body: dict = {"line_items": body_lines}
         if any(discounts.values()):  # what the board's own orders carry: line discounts, taken before tax
             body |= {"discount_type": "item_level", "is_discount_before_tax": True}
@@ -268,55 +282,60 @@ async def _mirror_on_quote(
     if not estimate_id:
         return None
     try:
-        if estimate_id in await _aito_quote_ids(db):  # an Aito card owns it and writes its own lines
-            return "skipped"
-        estimate = await zoho_service.get_estimate(db, estimate_id)
-        if not editable_here(estimate):
-            return "skipped"
-        goods = {raw.get("item_id") for raw in raws if raw.get("line_item_id") in live}  # before the edit
-        now = {
-            line.get("item_id"): line for line in sent if line.get("line_item_id") in live or "line_item_id" not in line
-        }
-        lines: list[dict] = []
-        on_quote: set = set()
-        for q_line in estimate.get("line_items") or []:
-            item_id = q_line.get("item_id")
-            kept = {
-                k: q_line[k]
-                for k in (
-                    "line_item_id",
-                    "item_id",
-                    "name",
-                    "description",
-                    "rate",
-                    "tax_id",
-                    "unit",
-                    "quantity",
-                    "discount",
-                )
-                if k in q_line
+        # The quote's own writer lock, as every quote action takes: a quote being edited or accepted right now is
+        # busy (OrderBusy), which answers "failed" below, and saving the order again retries the copy.
+        with writing(estimate_id):
+            if estimate_id in await _aito_quote_ids(db):  # an Aito card owns it and writes its own lines
+                return "skipped"
+            estimate = await zoho_service.get_estimate(db, estimate_id)
+            if not editable_here(estimate):
+                return "skipped"
+            goods = {raw.get("item_id") for raw in raws if raw.get("line_item_id") in live}  # before the edit
+            now = {
+                line.get("item_id"): line
+                for line in sent
+                if line.get("line_item_id") in live or "line_item_id" not in line
             }
-            if item_id in now:
-                on_quote.add(item_id)
-                kept |= {
-                    "quantity": now[item_id]["quantity"],
-                    "rate": now[item_id]["rate"],
-                    "discount": now[item_id].get("discount") or 0,
+            lines: list[dict] = []
+            on_quote: set = set()
+            for q_line in estimate.get("line_items") or []:
+                item_id = q_line.get("item_id")
+                kept = {
+                    k: q_line[k]
+                    for k in (
+                        "line_item_id",
+                        "item_id",
+                        "name",
+                        "description",
+                        "rate",
+                        "tax_id",
+                        "unit",
+                        "quantity",
+                        "discount",
+                    )
+                    if k in q_line
                 }
-            elif item_id in goods:
-                continue  # dropped from the order
-            lines.append(kept)
-        lines += [
-            {k: line[k] for k in ("item_id", "quantity", "rate", "discount") if k in line}
-            for item_id, line in now.items()
-            if item_id not in on_quote
-        ]
-        sync.note_write(estimate_id)
-        await zoho_service.update_estimate_lines(db, estimate_id, lines)
-        logger.info(
-            "Order board write: quote=%s step=lines (from order %s)", estimate_id, order.get("salesorder_number")
-        )
-        return "updated"
+                if item_id in now:
+                    on_quote.add(item_id)
+                    kept |= {
+                        "quantity": now[item_id]["quantity"],
+                        "rate": now[item_id]["rate"],
+                        "discount": now[item_id].get("discount") or 0,
+                    }
+                elif item_id in goods:
+                    continue  # dropped from the order
+                lines.append(kept)
+            lines += [
+                {k: line[k] for k in ("item_id", "quantity", "rate", "discount") if k in line}
+                for item_id, line in now.items()
+                if item_id not in on_quote
+            ]
+            sync.note_write(estimate_id)
+            await zoho_service.update_estimate_lines(db, estimate_id, lines)
+            logger.info(
+                "Order board write: quote=%s step=lines (from order %s)", estimate_id, order.get("salesorder_number")
+            )
+            return "updated"
     except Exception as e:
         logger.warning(
             "Order board: mirroring order %s on quote %s failed (%s)",

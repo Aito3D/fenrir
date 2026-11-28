@@ -129,7 +129,7 @@ export function SplitButton({ label, onClick, ariaDisabled, busy, className = ''
               {item.hint && <span className="block text-xs text-bambu-gray">{item.hint}</span>}
             </button>
           ))}
-          {reason && <p role="alert" className="px-3 pb-1 pt-1.5 text-xs text-amber-400">{reason}</p>}
+          {reason && <p role="alert" className="animate-rise px-3 pb-1 pt-1.5 text-xs text-amber-400">{reason}</p>}
         </div>
       )}
     </div>

@@ -10,12 +10,13 @@ matching the /archives/stats snapshot-delta behaviour.
 """
 
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes.settings import get_energy_cost_per_kwh
+from backend.app.core.printer_scope import PrinterScope
 from backend.app.models.smart_plug import SmartPlug
 from backend.app.models.smart_plug_energy_snapshot import SmartPlugEnergySnapshot
 from backend.app.schemas.smart_plug import (
@@ -23,14 +24,15 @@ from backend.app.schemas.smart_plug import (
     EnergyHistoryPlugSeries,
     EnergyHistoryResponse,
 )
-from backend.app.utils.dates import local_day_bounds
+from backend.app.services.energy_price import cost_at_average_price, snapshot_cost
+from backend.app.utils.local_time import local_date_end, local_date_start, to_naive_utc
 
 DEFAULT_WINDOW_DAYS = 30
 
 
-def _bucket_key(recorded_at: datetime, tz_offset_minutes: int, bucket: str) -> str:
+def _bucket_key(recorded_at: datetime, day_zone: tzinfo, bucket: str) -> str:
     """Bucket key for a naive-UTC timestamp in the client's local time."""
-    local = recorded_at + timedelta(minutes=tz_offset_minutes)
+    local = recorded_at.replace(tzinfo=timezone.utc).astimezone(day_zone)
     if bucket == "hour":
         return local.strftime("%Y-%m-%dT%H:00")
     return local.date().isoformat()
@@ -54,21 +56,30 @@ async def get_energy_history(
     *,
     date_from: date | None = None,
     date_to: date | None = None,
-    tz_offset_minutes: int = 0,
+    day_zone: tzinfo = timezone.utc,
     bucket: str = "day",
+    printer_scope: PrinterScope | None = None,
 ) -> EnergyHistoryResponse:
-    """Per-bucket energy usage across all smart plugs, plus per-plug series."""
+    """Per-bucket energy usage across the smart plugs in ``printer_scope``, plus per-plug series.
+
+    ``day_zone``: the zone the dates and the buckets are in.
+    """
     # Default to the last DEFAULT_WINDOW_DAYS local days ending today
-    local_today = (datetime.now(timezone.utc) + timedelta(minutes=tz_offset_minutes)).date()
     if date_to is None:
-        date_to = local_today
+        date_to = datetime.now(day_zone).date()
     if date_from is None:
         date_from = date_to - timedelta(days=DEFAULT_WINDOW_DAYS - 1)
-    dt_from, dt_to = local_day_bounds(date_from, date_to, tz_offset_minutes)
+    # Naive UTC, as recorded_at is stored.
+    dt_from = to_naive_utc(local_date_start(date_from, day_zone))
+    dt_to = to_naive_utc(local_date_end(date_to, day_zone))
 
     cost_per_kwh = await get_energy_cost_per_kwh(db)
 
-    plugs_result = await db.execute(select(SmartPlug.id, SmartPlug.name, SmartPlug.printer_id))
+    plugs_query = select(SmartPlug.id, SmartPlug.name, SmartPlug.printer_id)
+    # Only plugs on printers the caller may see (#1727)
+    if printer_scope is not None and (clause := printer_scope.where(SmartPlug.printer_id)) is not None:
+        plugs_query = plugs_query.where(clause)
+    plugs_result = await db.execute(plugs_query)
     plugs = plugs_result.all()
 
     # Latest snapshot at/before the window start, per plug (single query)
@@ -125,7 +136,7 @@ async def get_energy_history(
             if prev is not None:
                 delta = max(0.0, lifetime_kwh - prev)
                 if delta > 0:
-                    key = _bucket_key(recorded_at, tz_offset_minutes, bucket)
+                    key = _bucket_key(recorded_at, day_zone, bucket)
                     per_bucket[key] = per_bucket.get(key, 0.0) + delta
                     plug_total += delta
             prev = lifetime_kwh
@@ -145,10 +156,14 @@ async def get_energy_history(
             )
         )
 
+    # Each hour at its own price, as Quick Stats costs the same range (#1251).
+    costed = await snapshot_cost(
+        db, fallback_price=cost_per_kwh, dt_from=dt_from, dt_to=dt_to, printer_scope=printer_scope
+    )
     return EnergyHistoryResponse(
         bucket=bucket,
         total_kwh=round(total_kwh, 4),
-        total_cost=round(total_kwh * cost_per_kwh, 2),
+        total_cost=round(cost_at_average_price(total_kwh, costed.kwh, costed.cost, cost_per_kwh), 2),
         cost_per_kwh=cost_per_kwh,
         buckets=[EnergyHistoryBucket(period=key, kwh=round(kwh, 4)) for key, kwh in combined.items()],
         plugs=plug_series,

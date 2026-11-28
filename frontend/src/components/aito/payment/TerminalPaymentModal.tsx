@@ -60,7 +60,7 @@ export function TerminalPaymentModal({ project, document, initialPayment, onClos
  *  straight on the waiting screen, which has no cancel button because closing
  *  the modal never stops the charge. `onStart` fires the terminal, `fetchPayment`
  *  re-reads a charge (polled under `[...pollKey, id]`), and `onSeen` gets every
- *  read that is paid or settled. The screens show what the returned row says,
+ *  read that is paid or settled; returning true closes the dialog (its exit plays, then `onClose`). The screens show what the returned row says,
  *  with a note when it is not what was typed (a replayed reservation). `recover` may turn a refused start into a
  *  second way to start it (its message replaces the error, its button starts with its own `start`). */
 export function TerminalPaymentDialog({ document, initialPayment, onClose, pollKey, onStart, fetchPayment, onSeen, hint, recover }: {
@@ -72,7 +72,7 @@ export function TerminalPaymentDialog({ document, initialPayment, onClose, pollK
   pollKey: readonly unknown[];
   onStart: (amount: number) => Promise<AitoTerminalPayment>;
   fetchPayment: (paymentId: number) => Promise<AitoTerminalPayment>;
-  onSeen: (payment: AitoTerminalPayment) => void;
+  onSeen: (payment: AitoTerminalPayment) => boolean | void;
   recover?: (error: unknown) => TerminalRecovery | null;
 }) {
   const { t } = useTranslation();
@@ -111,8 +111,8 @@ export function TerminalPaymentDialog({ document, initialPayment, onClose, pollK
   useEffect(() => {
     const stillOpenAndUnpaid = isTerminalOpen(payment) && payment?.status !== 'paid';
     if (!payment || stillOpenAndUnpaid) return;
-    seen.current(payment);
-  }, [payment]);
+    if (seen.current(payment) === true) requestClose();
+  }, [payment]); // eslint-disable-line react-hooks/exhaustive-deps -- requestClose only sets state
 
   const submit = () => {
     const parsed = parseAmount(amount);
@@ -146,7 +146,7 @@ export function TerminalPaymentDialog({ document, initialPayment, onClose, pollK
         <p className="text-xs text-bambu-gray">
           {hint ?? t(document.kind === 'quote' ? 'aito.payment.terminalHintQuote' : 'aito.payment.terminalHintInvoice')}
         </p>
-        {error && <p className="text-status-error text-sm" role="alert">{error}</p>}
+        {error && <p className="animate-rise text-status-error text-sm" role="alert">{error}</p>}
         {recovery && requested !== null && (
           <Button variant="secondary" onClick={() => start.mutate({ value: requested, run: recovery.start })} disabled={start.isPending}>
             {recovery.label}
@@ -197,7 +197,7 @@ export function TerminalPaymentDialog({ document, initialPayment, onClose, pollK
           : 'terminalBookingPending';
     body = (
       <div className="flex flex-col items-center gap-2 py-4 text-center">
-        <span className="w-11 h-11 rounded-full bg-bambu-green/15 text-bambu-green flex items-center justify-center">
+        <span className="animate-aito-rating-ring w-11 h-11 rounded-full bg-bambu-green/15 text-bambu-green flex items-center justify-center">
           <Check className="w-6 h-6" aria-hidden="true" />
         </span>
         <p className="text-2xl font-semibold text-bambu-green">{shown}</p>
@@ -262,7 +262,8 @@ export function TerminalPaymentDialog({ document, initialPayment, onClose, pollK
         <CardContent className="p-6 flex flex-col min-h-0">
           <h3 className="text-lg font-semibold text-white mb-1">{t('aito.payment.terminalTitle')}</h3>
           <p className="text-sm text-bambu-gray mb-4">{t('aito.payment.terminalIntro', { number: document.number })}</p>
-          {body}
+          {/* Keyed per screen: a poll's answer rises in instead of swapping in place. */}
+          <div key={!payment ? 'form' : payment.status === 'processing' ? 'pending' : payment.status} className="animate-rise">{body}</div>
           <div className="flex gap-3 mt-6">{footer}</div>
         </CardContent>
       </Card>

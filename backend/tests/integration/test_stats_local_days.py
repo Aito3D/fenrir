@@ -110,3 +110,27 @@ async def test_an_unknown_zone_falls_back_to_the_server_s(
 
     assert response.status_code == 200
     assert len(response.json()) == 1
+
+
+async def test_the_failure_trend_is_the_weeks_of_the_range(async_client: AsyncClient, printer_factory, db_session):
+    """A January range showed the weeks before today, and counted itself a day short."""
+    printer = await printer_factory()
+    for day, status in ((10, "failed"), (20, "completed"), (31, "failed")):
+        db_session.add(
+            PrintLogEntry(
+                print_name=f"jan {day}", printer_id=printer.id, status=status, created_at=datetime(2024, 1, day, 12, 0)
+            )
+        )
+    await db_session.commit()
+
+    analysis = (
+        await async_client.get("/api/v1/archives/analysis/failures?date_from=2024-01-01&date_to=2024-01-31&tz=UTC")
+    ).json()
+
+    assert analysis["period_days"] == 31
+    assert [(w["week_start"], w["total_prints"], w["failed_prints"], w["failure_rate"]) for w in analysis["trend"]] == [
+        ("2024-01-04", 1, 1, 100.0),
+        ("2024-01-11", 0, 0, 0),
+        ("2024-01-18", 1, 0, 0.0),
+        ("2024-01-25", 1, 1, 100.0),
+    ]

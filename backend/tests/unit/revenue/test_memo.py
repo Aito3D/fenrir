@@ -132,3 +132,9 @@ def test_caller_flags_none_is_auth_disabled_and_users_use_effective_permissions(
     assert caller_flags(None) == ALL
     user = SimpleNamespace(has_permission=lambda p: p == "revenue:view_margin")
     assert caller_flags(user) == CallerFlags(customers=False, margin=True)
+
+
+def test_margin_by_segment_is_a_customer_figure():
+    p = {"buckets": [{"marginSplit": {"nature": {"A": 1}, "segment": {"pro": 1}}}]}
+    assert strip_payload(p, CallerFlags(False, True)) == {"buckets": [{"marginSplit": {"nature": {"A": 1}}}]}
+    assert strip_payload(p, CallerFlags(True, True)) == p

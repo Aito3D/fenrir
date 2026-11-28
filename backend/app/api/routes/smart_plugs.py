@@ -67,6 +67,7 @@ from backend.app.services.smart_plug_manager import (
     smart_plug_manager,
 )
 from backend.app.services.tasmota import tasmota_service
+from backend.app.utils.dates import request_day_zone
 from backend.app.utils.local_time import utcnow_naive
 
 logger = logging.getLogger(__name__)
@@ -601,10 +602,14 @@ async def list_ha_sensor_entities(
 async def get_energy_history_route(
     date_from: date | None = Query(None, description="Start date (inclusive), YYYY-MM-DD; default: last 30 days"),
     date_to: date | None = Query(None, description="End date (inclusive), YYYY-MM-DD; default: today"),
-    tz_offset_minutes: int = Query(0, ge=-840, le=840, description="Client UTC offset in minutes east of UTC"),
+    tz: str | None = Query(None, max_length=64, description="IANA zone the dates and buckets are in"),
+    tz_offset_minutes: int = Query(
+        0, ge=-840, le=840, description="Client UTC offset in minutes east of UTC; used when tz is omitted"
+    ),
     bucket: Literal["day", "hour"] = Query("day"),
     db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.STATS_READ),
+    printer_scope: PrinterScope = RequestPrinterScope,
 ):
     """Energy usage time series from hourly smart-plug snapshots.
 
@@ -615,8 +620,9 @@ async def get_energy_history_route(
         db,
         date_from=date_from,
         date_to=date_to,
-        tz_offset_minutes=tz_offset_minutes,
+        day_zone=request_day_zone(tz, tz_offset_minutes),
         bucket=bucket,
+        printer_scope=printer_scope,
     )
 
 

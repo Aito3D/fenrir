@@ -125,6 +125,11 @@ export function RevenueJournal({ bucket, buckets: periods, granularity, today, f
   const cols = narrow ? (margin ? 3 : 2) : margin ? 7 : 3;
   const amt = (x: { ht: number; ttc: number }) => (taxMode === 'ht' ? x.ht : x.ttc);
   const total = journalTotals(rows ?? []);
+  // The tiles follow the server's bucket, which also charges the goods' part of the fixed costs; the rows stand in without one.
+  const costed = bucket.costedHt != null && bucket.cost != null;
+  const net = costed ? bucket.costedHt! - bucket.cost! : total.margin;
+  const gross = net === null ? null : net + (charges ?? 0);
+  const netRate = costed ? (bucket.costedHt! > 0 ? net! / bucket.costedHt! : null) : total.rate;
   const share = (m: number | null) => (m === null || total.margin === null || total.margin <= 0 ? null : m / total.margin);
 
   const active = sort ?? { key: margin ? 'margin' : 'amount', asc: false };
@@ -211,11 +216,12 @@ export function RevenueJournal({ bucket, buckets: periods, granularity, today, f
         <p className="py-6 text-center text-sm text-bambu-gray">{t('revenue.table.empty')}</p>
       ) : (
         <>
-          <div data-slot="revenue-journal-kpis" className={`mb-3 grid grid-cols-2 gap-2 ${margin ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
+          <div data-slot="revenue-journal-kpis" className={`mb-3 grid grid-cols-2 gap-2 ${margin ? 'sm:grid-cols-3 lg:grid-cols-6' : 'sm:grid-cols-4'}`}>
             <Tile label={t(`revenue.table.${taxMode}`)} value={formatAmount(amt(total))} />
-            {margin && <Tile label={t('revenue.analysis.marginTitle')} value={money(total.margin)} tone={total.margin !== null && total.margin < 0 ? 'alert' : undefined} />}
-            {margin && <Tile label={t('revenue.journal.marginRate')} value={pct(total.rate)} hint={t('revenue.table.coverage', { pct: `${Math.round(total.coverage * 100)} %` })} hintWrap />}
+            {margin && <Tile label={t('revenue.analysis.marginTitle')} value={money(gross)} tone={gross !== null && gross < 0 ? 'alert' : undefined} />}
             {margin && <Tile label={t('revenue.charges.title')} value={money(charges)} />}
+            {margin && <Tile label={t('revenue.journal.netMargin')} value={money(net)} tone={net !== null && net < 0 ? 'alert' : undefined} />}
+            {margin && <Tile label={t('revenue.journal.marginRate')} value={pct(netRate)} hint={t('revenue.table.coverage', { pct: `${Math.round(total.coverage * 100)} %` })} hintWrap />}
             <Tile label={t('revenue.table.units')} value={String(total.quantity)} hint={`${t('revenue.views.journalReferences')} · ${rows.length}`} />
           </div>
           <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -289,7 +295,8 @@ export function RevenueJournal({ bucket, buckets: periods, granularity, today, f
                 <th scope="row" className={`${PAD} py-2 text-left`}>{t('settings.total')}</th>
                 <td className={`${NUM} ${WIDE}`}>{total.quantity}</td>
                 <td className={NUM}>{formatAmount(amt(total))}</td>
-                {marginCells(total, false)}
+                {/* The foot is the period: the bucket's margin, the goods' fixed costs included, as the tile above. */}
+                {marginCells(costed ? { ...total, cost: bucket.cost!, margin: net, rate: netRate } : total, false)}
               </tr>
             </tfoot>
           </table>

@@ -199,14 +199,19 @@ async def test_a_pass_that_raises_part_way_reports_the_same_rows_again(db_sessio
 
 
 @pytest.mark.asyncio
-async def test_a_watermark_write_that_raises_leaves_the_memo_alone(db_session, monkeypatch):
+async def test_a_watermark_write_that_raises_still_returns_the_changes(db_session, monkeypatch):
+    # The estimate watermark is committed before the payment one fails:
+    # raising would drop E1 for good. The changes are returned, and the
+    # payment window is listed again without reporting P1 twice.
     await _configure_zoho(db_session)
+    seen: list = []
     zoho_service.transport = httpx.MockTransport(
         _books(
             {
                 "/estimates": [("E1", "C1", stamp(10))],
                 "/customerpayments": [("P1", "C2", stamp(5))],
-            }
+            },
+            seen,
         )
     )
     real_advance = aito_change_poll.advance_watermark
@@ -217,11 +222,13 @@ async def test_a_watermark_write_that_raises_leaves_the_memo_alone(db_session, m
         await real_advance(db, setting, *args, **kwargs)
 
     monkeypatch.setattr(aito_change_poll, "advance_watermark", advance_then_lock)
-    with pytest.raises(RuntimeError):
-        await aito_change_poll.poll_changes(db_session)
-    assert aito_change_poll._seen == {name: {} for name in aito_change_poll._seen}
+    changes = await aito_change_poll.poll_changes(db_session)
+    assert changes.estimate_ids == {"E1"}
+    assert changes.customer_ids == {"C2"}
+    assert await get_setting(db_session, "aito_payment_poll_since") is None
 
     monkeypatch.undo()
     again = await aito_change_poll.poll_changes(db_session)
-    assert again.estimate_ids == {"E1"}
-    assert again.customer_ids == {"C2"}
+    assert again.estimate_ids == set() and again.customer_ids == set()
+    payment_reads = [since for suffix, since in seen if suffix == "/customerpayments"]
+    assert payment_reads[0] == payment_reads[1]  # the same window, read again

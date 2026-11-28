@@ -132,7 +132,7 @@ describe('editing the order', () => {
     expect(within(list).getByText('3 available')).toBeInTheDocument();
     await user.click(within(list).getByRole('button', { name: /PLA Silk Or/ }));
     expect(qty('add-B')).toHaveValue(1);
-    expect(screen.getByText(`New line · ${money(1500)}`)).toBeInTheDocument();
+    expect(screen.getByText(`New line · ${money(1500)} · 3 available`)).toBeInTheDocument(); // the chip also says what the shelf holds
     expect(screen.getByRole('button', { name: 'One less · PLA Silk Or' })).toBeDisabled(); // a new line is at least 1
     expect(screen.getByRole('searchbox', { name: 'Add an item · name or SKU in Zoho Books' })).toHaveValue('');
     await user.type(screen.getByRole('searchbox', { name: 'Add an item · name or SKU in Zoho Books' }), 'zz');
@@ -216,6 +216,27 @@ describe('editing the order', () => {
     expect(onEdited).toHaveBeenCalledTimes(1);
     expect(bodies).toEqual([{ version: 'v1', lines: [{ line_id: 'l1', quantity: 3 }, { item_id: 'B', quantity: 1 }] }]);
     await waitFor(() => expect(screen.queryByRole('columnheader', { name: 'Ordered' })).not.toBeInTheDocument());
+  });
+
+  it('an emptied price keeps Save off instead of saving 0; a typed price and a discount are sent', async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    server.use(http.put(`${BASE}/lines`, async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json({ board: { rows: [], computed_at: null, stock_loaded_at: null, sync: {} }, row: null });
+    }));
+    render(<OrderLinesPanel row={panelRow({}, two)} />);
+    await openEdit(user);
+    const price = screen.getByLabelText('Unit price · Bambu Lab PLA Basic Noir');
+    await user.click(screen.getByRole('button', { name: 'One more · Filament B' }));
+    await user.clear(price);
+    expect(price).toHaveValue(null); // empty, not 0
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.type(price, '3000');
+    await user.type(screen.getByLabelText('Discount · Filament B'), '10%');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({ version: 'v1', lines: [{ line_id: 'l1', quantity: 2, rate: 3000 }, { line_id: 'l2', quantity: 6, discount: '10%' }] });
   });
 
   it('a quantity typed as 0 is never sent as 0', async () => {

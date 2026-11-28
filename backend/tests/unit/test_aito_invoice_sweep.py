@@ -128,6 +128,23 @@ async def test_paid_drops_out_and_the_newest_invoice_wins(db_session, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_a_void_invoice_is_cached_only_when_it_is_the_only_one(db_session, monkeypatch):
+    replaced = await _project(db_session, quote_id="EST1")
+    only_void = await _project(db_session, quote_id="EST2")
+    ids = (replaced.id, only_void.id)
+    void = _invoice(100.0, "void", "2026-03-10")
+    monkeypatch.setattr(
+        zoho_service,
+        "list_project_invoices",
+        _fake({"EST1": [void, _invoice(0.0, "paid", "2026-01-01")], "EST2": [void]}, []),
+    )
+    await sweep_invoices(db_session, force=True)
+    db_session.expire_all()
+    assert (await db_session.get(AitoProject, ids[0])).invoice_status == "paid"
+    assert (await db_session.get(AitoProject, ids[1])).invoice_status == "void"
+
+
+@pytest.mark.asyncio
 async def test_an_upstream_error_skips_one_project_only(db_session, monkeypatch):
     bad = await _project(db_session, quote_id="EST-BAD")
     good = await _project(db_session, quote_id="EST-GOOD")

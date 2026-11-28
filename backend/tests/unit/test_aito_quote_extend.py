@@ -10,16 +10,10 @@ from backend.app.models.aito_event import AitoEvent
 from backend.app.services.zoho import ZohoNotConfiguredError, ZohoUpstreamError, zoho_service
 
 
-class _FrozenDate(date):
-    @classmethod
-    def today(cls):
-        return cls(2026, 11, 6)
-
-
 @pytest.fixture(autouse=True)
 def _frozen_today(monkeypatch):
-    # The route reads date.today() from its own module namespace.
-    monkeypatch.setattr("backend.app.api.routes.aito.date", _FrozenDate)
+    # The route reads the shop's day (org_today) from its own module namespace.
+    monkeypatch.setattr("backend.app.api.routes.aito.org_today", lambda: "2026-11-06")
 
 
 async def _expired(async_client, quote_id="E1"):

@@ -564,6 +564,24 @@ async def test_cancel_returns_the_board(async_client, tokens, monkeypatch):
     assert r.status_code == 200 and "rows" in r.json()["board"] and calls == ["so1"]
 
 
+@pytest.mark.asyncio
+async def test_cancel_and_line_edit_are_refused_while_a_payment_is_being_set_up(async_client, tokens, monkeypatch):
+    from backend.app.api.routes.order_board.payment import _order_payment_lock
+    from backend.app.services import order_board_actions as actions
+
+    async def never(*a, **k):
+        raise AssertionError("the action ran beside a payment")
+
+    monkeypatch.setattr(actions, "cancel_order", never)
+    monkeypatch.setattr(actions, "edit_lines", never)
+    async with _order_payment_lock("so1", wait=True):
+        r = await async_client.post(f"{BASE}/orders/so1/cancel", headers=tokens["both"])
+        assert r.status_code == 400 and r.json()["detail"] == "payment_open"
+        body = {"version": "v1", "lines": [{"line_id": "l1", "quantity": 1}]}
+        r = await async_client.put(f"{BASE}/orders/so1/lines", json=body, headers=tokens["both"])
+        assert r.status_code == 400 and r.json()["detail"] == "payment_open"
+
+
 @pytest.fixture
 def invoice_mail(monkeypatch):
     """A fake Books for the invoice email: what it offers, what it was asked to send, and the re-read."""

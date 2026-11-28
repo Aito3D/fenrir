@@ -15,6 +15,7 @@ describe('stepGranularity', () => {
   it('steps a whole month when the window is one calendar month in days or weeks, else one bucket', () => {
     expect(stepGranularity('2026-10-01', '2026-10-31', 'day', '2026-11-24')).toBe('month');
     expect(stepGranularity('2026-11-01', '2026-11-24', 'week', '2026-11-24')).toBe('month'); // the running month, cut at today
+    expect(stepGranularity('2026-11-01', '2026-11-30', 'day', '2026-11-25')).toBe('month'); // … or kept to its end: still the month the day after
     expect(stepGranularity('2026-10-02', '2026-10-31', 'day', '2026-11-24')).toBe('day');
     expect(stepGranularity('2026-10-01', '2026-11-30', 'day', '2026-12-24')).toBe('day');
     expect(stepGranularity('2026-10-01', '2026-10-31', 'month', '2026-11-24')).toBe('month');
@@ -150,6 +151,8 @@ describe('RevenueJournal', () => {
     expect(await screen.findAllByText('cost shared')).toHaveLength(2);
     // The period's charges (labour here), in their own tile.
     expect(document.querySelector('[data-slot="revenue-journal-kpis"]')).toHaveTextContent(/Costs\s*2\.500/);
+    // Gross margin − charges = net margin: 12 100 − 2 500 = 9 600.
+    expect(document.querySelector('[data-slot="revenue-journal-kpis"]')).toHaveTextContent(/Gross margin HT\s*12\.100\s*Costs\s*2\.500\s*Net margin HT\s*9\.600/);
     expect(screen.queryByText('cost unknown')).toBeNull();
     expect(print().getAllByRole('cell').map((c) => c.textContent)).toEqual(['1', '8.000', '3.200', '4.800', '60.0 %', '50.0 %']);
     expect(within(screen.getByText('Scan3D').closest('tr')!).getByText('400')).toBeInTheDocument(); // its own cost, no chip

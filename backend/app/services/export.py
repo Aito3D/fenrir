@@ -2,7 +2,7 @@ import csv
 import io
 import re
 from collections.abc import Sequence
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -284,7 +284,7 @@ class ExportService:
         days: int = 30,
         date_from: date | None = None,
         date_to: date | None = None,
-        tz_offset_minutes: int = 0,
+        day_zone: tzinfo | None = None,
         printer_id: int | None = None,
         project_id: int | None = None,
         created_by_id: int | None = None,
@@ -297,7 +297,7 @@ class ExportService:
             days: Number of days to include in stats (used when no dates given)
             date_from: Start date (inclusive, client-local); takes priority over days
             date_to: End date (inclusive, client-local)
-            tz_offset_minutes: Client UTC offset in minutes east of UTC
+            day_zone: Zone the dates are calendar days in (the server's when None)
             printer_id: Filter by printer
             project_id: Filter by project
             created_by_id: Filter by user who created the print (-1 for no user)
@@ -317,7 +317,7 @@ class ExportService:
             project_id=project_id,
             created_by_id=created_by_id,
             printer_scope=printer_scope,
-            day_zone=timezone(timedelta(minutes=tz_offset_minutes)),
+            day_zone=day_zone,
         )
 
         # Build stats rows

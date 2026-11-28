@@ -83,6 +83,44 @@ describe('useCounterPay', () => {
     expect(m.createOrderInvoice).toHaveBeenCalledWith('so1', { apply_credit: true, scope: 'whole', credit_cap: 12400 });
   });
 
+  it('an order created without a board row hands the answer to the caller instead of an empty payment step', async () => {
+    m.createCounterOrder.mockResolvedValue({ board: boardOf(mkRow({ id: 'other' })), row: null, salesorder_id: 'so1' } as never);
+    const onNoRow = vi.fn();
+    const r = setup({ onNoRow });
+    await act(async () => r.result.current.start(body));
+    expect(onNoRow).toHaveBeenCalledWith(expect.objectContaining({ salesorder_id: 'so1' }));
+    expect(r.result.current).toMatchObject({ active: false, wait: null, busy: false });
+  });
+
+  it('the customer credit the board counts on the order is drawn with the payment', async () => {
+    arrange(mkRow({ payment: { advance: 2400, retainer: 0, invoices: [inv(12400)] } }));
+    const r = setup();
+    await toPayment(r);
+    await act(async () => r.result.current.settle(10000));
+    await waitFor(() => expect(r.result.current.step).toBe('handover'));
+    expect(m.createOrderInvoice).toHaveBeenCalledWith('so1', { apply_credit: true, scope: 'whole', credit_cap: 12400 });
+  });
+
+  it('an order the credit covers settles with nothing collected, and is not a pay-later', async () => {
+    arrange(mkRow({ payment: { advance: 12400, retainer: 0, invoices: [inv(12400)] } }));
+    const r = setup();
+    await toPayment(r);
+    await act(async () => r.result.current.settleOnCredit());
+    await waitFor(() => expect(r.result.current.step).toBe('handover'));
+    expect(m.createOrderInvoice).toHaveBeenCalledWith('so1', { apply_credit: true, scope: 'whole', credit_cap: 12400 });
+    expect(r.result.current).toMatchObject({ later: false, paid: 0 });
+  });
+
+  it('settling on credit draws a payment that landed after the order was created', async () => {
+    arrange(mkRow());
+    const r = setup();
+    await toPayment(r); // no credit on the row read at creation
+    m.getOrderBoard.mockResolvedValue(boardOf(mkRow({ payment: { advance: 0, retainer: 12400, invoices: [] } })) as never);
+    await act(async () => r.result.current.settleOnCredit());
+    await waitFor(() => expect(r.result.current.step).toBe('handover'));
+    expect(m.createOrderInvoice).toHaveBeenCalledWith('so1', { apply_credit: true, scope: 'whole', credit_cap: 12400 });
+  });
+
   it('pay later invoices without credit', async () => {
     arrange(mkRow(), 12400);
     const r = setup();

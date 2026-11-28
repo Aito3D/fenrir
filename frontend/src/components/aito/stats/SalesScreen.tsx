@@ -31,7 +31,7 @@ export function SalesScreen({ data }: { data: AitoStats }) {
         lost: top.declined,
         decided: top.accepted + top.declined,
         min: money(top.min),
-        total: money(declined.total),
+        total: money(top.declined_total),
       });
     } else {
       rest = t('aito.stats.finding.salesLost', { count: declined.count, total: money(declined.total) });
@@ -52,11 +52,8 @@ export function SalesScreen({ data }: { data: AitoStats }) {
               { label: t('aito.stats.sent'), value: sent.count, note: sent.count > 0 ? money(sent.total) : undefined },
               { label: t('aito.stats.accepted'), value: accepted.count, note: accepted.count > 0 ? money(accepted.total) : undefined },
               { label: t('aito.stats.declined'), value: declined.count, note: declined.count > 0 ? money(declined.total) : undefined },
-              {
-                label: t('aito.stats.completed'),
-                value: done,
-                note: accepted.count > 0 ? t('aito.stats.ofAccepted', { pct: Math.round((done / accepted.count) * 100) }) : undefined,
-              },
+              // No « % of accepted »: the cards finished in the period are not the ones accepted in it.
+              { label: t('aito.stats.completed'), value: done },
               {
                 testId: 'aito-stats-quote-age',
                 label: (

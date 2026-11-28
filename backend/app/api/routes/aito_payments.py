@@ -62,7 +62,9 @@ from backend.app.services.aito_payment_links import (
     reconcile_payment_links,
 )
 from backend.app.services.aito_terminal_payments import (
+    BLOCKING_STATUSES,
     TerminalInProgress,
+    current_terminal_payment,
     refresh_terminal_payment,
     start_terminal_payment,
     terminal_view,
@@ -77,6 +79,7 @@ from backend.app.services.heimdall import (
     HeimdallUpstreamError,
     sign,
 )
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoNotConfiguredError, ZohoRateLimited, ZohoUpstreamError, zoho_service
 
 logger = logging.getLogger(__name__)
@@ -184,6 +187,8 @@ async def start_terminal_payment_route(
         raise _refuse(409, "quote_invoiced", "This quote is invoiced: collect the invoice balance instead")
     document = await _document(db, project, body.document_kind, body.document_id)
     await _refuse_open_invoice_link(db, project_id, body.document_kind)
+    if body.document_kind == "quote" and document.balance is not None and body.amount > document.balance:
+        raise _refuse(422, "amount_above_balance", str(AmountAboveBalance(document.balance)))
     try:
         row = await start_terminal_payment(
             db, project, document=document, amount=body.amount, actor_name=_actor(current_user), now=_now()
@@ -233,6 +238,10 @@ async def record_manual_payment_route(
         raise _refuse(409, "quote_invoiced", "This quote is invoiced: collect the invoice balance instead")
     document = await _document(db, project, body.document_kind, body.document_id)
     await _refuse_open_invoice_link(db, project_id, body.document_kind)
+    # A terminal charge still waiting could settle on top of this payment.
+    terminal_row = await current_terminal_payment(db, project_id)
+    if terminal_row is not None and terminal_row.status in BLOCKING_STATUSES:
+        raise _refuse(409, "terminal_in_progress", "A terminal payment is already in progress for this project")
     try:
         await record_manual_payment(
             db,
@@ -242,7 +251,7 @@ async def record_manual_payment_route(
             amount=body.amount,
             reference=body.reference,
             actor_name=_actor(current_user),
-            today=date.today(),
+            today=date.fromisoformat(org_today()),
         )
     except DuplicateManualPayment as e:
         raise _refuse(409, "duplicate", str(e)) from e
@@ -323,7 +332,7 @@ async def create_invoice_payment_link(
             amount=body.amount,
             actor_name=_actor(current_user),
             now=_now(),
-            today=date.today(),
+            today=date.fromisoformat(org_today()),
         )
     except InvoiceLinkExists as e:
         raise _refuse(409, "link_exists", str(e)) from e

@@ -318,7 +318,7 @@ export const editChanges = (row: Pick<OrderBoardRow, 'lines'>, edit: OrderEdit):
     removed(edit, line) ? [{ kind: 'gone', line }]
     : [
       ...(editedQty(edit, line) !== line.quantity ? [{ kind: 'qty' as const, line, from: line.quantity, to: editedQty(edit, line) }] : []),
-      ...(editedRate(edit, line) !== line.rate ? [{ kind: 'price' as const, line, from: line.rate, to: editedRate(edit, line) }] : []),
+      ...(editedRate(edit, line) !== line.rate && Number.isFinite(editedRate(edit, line)) ? [{ kind: 'price' as const, line, from: line.rate, to: editedRate(edit, line) }] : []),
       ...(editedDiscount(edit, line) !== shownDiscount(line.discount) ? [{ kind: 'discount' as const, line, text: editedDiscount(edit, line) }] : []),
     ]),
   ...edit.added.map((a): OrderEditChange => ({ kind: 'add', item: a.item, to: round2(a.quantity) })),
@@ -340,7 +340,7 @@ export const editPayload = (row: Pick<OrderBoardRow, 'lines'>, edit: OrderEdit):
  *  Live lines count at their edited ordered quantity, every other line except a cancelled one at its quantity. */
 export const editTotal = (row: Pick<OrderBoardRow, 'lines' | 'estimable'>, edit: OrderEdit): number | null => {
   // Books rounds a discounted, tax-inclusive line its own way: with one, the total is Books' to compute.
-  if (!row.estimable || liveLines(row).some(l => !removed(edit, l) && editedDiscount(edit, l))) return null;
+  if (!row.estimable || liveLines(row).some(l => !removed(edit, l) && (editedDiscount(edit, l) || !Number.isFinite(editedRate(edit, l))))) return null;
   const lines = row.lines.reduce(
     (n, l) => n + (LIVE.has(l.state) ? (removed(edit, l) ? 0 : editedQty(edit, l) * editedRate(edit, l)) : l.state === 'cancelled' ? 0 : l.quantity * l.rate),
     0,

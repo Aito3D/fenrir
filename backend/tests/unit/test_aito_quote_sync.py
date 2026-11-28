@@ -35,6 +35,7 @@ from backend.app.services.aito_quote_sync import (
 )
 from backend.app.services.aito_search import document_numbers_of
 from backend.app.services.aito_shipping import SERVICE_LABELS
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoUnreachable, ZohoUpstreamError, zoho_service
 from backend.tests.aito_request_fixture import direct_request
 
@@ -2267,7 +2268,7 @@ async def test_an_errored_project_with_no_quote_id_adopts_an_orphan_estimate_on_
                             "estimate_number": "DEV26-9011",
                             "reference_number": f"AITO-{project.id}",
                             "customer_id": "C1",
-                            "date": "2026-09-03",
+                            "date": org_today(),
                             "status": "draft",
                             "total": 5000,
                             "last_modified_time": "2026-09-03T09:00:00-1000",
@@ -3813,7 +3814,7 @@ async def test_create_adopts_an_existing_estimate_with_the_same_reference_instea
                             "estimate_number": "DEV26-9002",
                             "reference_number": f"AITO-{project.id}",
                             "customer_id": "C1",
-                            "date": "2026-07-29",
+                            "date": org_today(),
                             "status": "draft",
                             "total": 5000,
                             "last_modified_time": "2026-07-29T09:00:00-1000",
@@ -3899,6 +3900,7 @@ async def test_adopted_orphan_is_brought_into_sync_in_the_same_pass(db_session):
                             "estimate_id": "E-ORPHAN",
                             "reference_number": f"AITO-{project.id}",
                             "customer_id": "C1",
+                            "date": org_today(),
                             "status": "draft",
                             "total": 5000,
                         }
@@ -4088,6 +4090,42 @@ async def test_create_does_not_adopt_an_estimate_belonging_to_a_different_custom
     assert project.quote_id is None
     assert project.quote_sync_error
     assert not any(entry[0] == "POST" for entry in seen)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "found",
+    [{"status": "sent", "date": org_today()}, {"status": "draft", "date": "2020-01-01"}],
+    ids=["not-a-draft", "older-than-the-card"],
+)
+async def test_create_does_not_adopt_a_foreign_estimate_under_its_reference(db_session, found):
+    """Card ids are per database: another database's card (a dev DB, a
+    restored backup) can own AITO-{id} for the same customer. Only a draft
+    dated on or after the card's creation is this card's orphan."""
+    project = AitoProject(
+        description="Helice",
+        board_column="devis",
+        position=0,
+        client_id="C1",
+        client_name="Client",
+        quote_sync_state="pending",
+    )
+    db_session.add(project)
+    await db_session.flush()
+    db_session.add(AitoTask(project_id=project.id, position=0, title="Helice", scan_cost=5000))
+    await db_session.commit()
+    await _configure_zoho(db_session)
+
+    seen: list = []
+    estimate = {"estimate_id": "E-FOREIGN", "reference_number": f"AITO-{project.id}", "customer_id": "C1", **found}
+    zoho_service.transport = httpx.MockTransport(zoho_handler({("GET", "/estimates"): {"estimates": [estimate]}}, seen))
+    zoho_service.invalidate_token()
+
+    await run_sync_once(db_session)
+    await db_session.refresh(project)
+    assert project.quote_sync_state == "error"
+    assert project.quote_id is None
+    assert not any(entry[0] in ("POST", "PUT") for entry in seen)
 
 
 @pytest.mark.asyncio

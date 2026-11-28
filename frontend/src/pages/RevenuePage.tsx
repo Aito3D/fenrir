@@ -89,15 +89,18 @@ type Zoom = Pick<RevenueControls, 'granularity' | 'range'>;
 
 const VIEW_KEYS: Record<RevenueView, string> = { evolution: 'evolution', clients: 'clients', produits: 'products', saison: 'seasonality', journal: 'journal' };
 
-/** Restored before the first render and the first request: a linked URL wins, localStorage fills the rest. */
+/**
+ * Restored before the first render and the first request. A URL that names a view is that view: it leaves the
+ * defaults out, so filling them from this browser's localStorage would show a link's reader another view.
+ */
 function initialControls(): RevenueControls {
+  const url = controlsFromSearch(window.location.search);
   let stored: ReturnType<typeof restoreStoredControls> = {};
   try {
-    stored = restoreStoredControls((k) => localStorage.getItem(k));
+    if (Object.keys(url).length === 0) stored = restoreStoredControls((k) => localStorage.getItem(k));
   } catch {
     // Storage unavailable (private window): the defaults stand.
   }
-  const url = controlsFromSearch(window.location.search);
   return {
     granularity: url.granularity ?? stored.granularity ?? 'month',
     taxMode: url.taxMode ?? stored.taxMode ?? 'ht',
@@ -301,6 +304,8 @@ export function RevenuePage() {
   const refresh = () => {
     loader.reset();
     setTick((n) => n + 1);
+    // A product list that failed is only asked again when the cache moves: « Réessayer » asks now.
+    if (products.error) products.reload();
   };
 
   // The fixed costs follow the books: opening the page re-reads the running month from Zoho (the server does it at
@@ -390,11 +395,13 @@ export function RevenuePage() {
     setTimeout(() => URL.revokeObjectURL(href), 0);
   };
   // The summary is pasted in French messages whatever the UI language, so its filter note is French too.
+  // From the payload it describes, not the live controls: a filter whose load failed or is still running is not on it.
+  const plural = (n: number, word: string) => (n > 0 ? `${n} ${word}${n > 1 ? 's' : ''}` : null);
   const filterNote = [
-    active.kind ? (active.kind === 'goods' ? 'Biens' : 'Services') : null,
-    active.segment ? SEGMENT_LABEL[active.segment] : null,
-    active.brands.size > 0 ? `${active.brands.size} marque${active.brands.size > 1 ? 's' : ''}` : null,
-    active.basket.length > 0 ? `${active.basket.length} produit${active.basket.length > 1 ? 's' : ''}` : null,
+    data?.kind ? (data.kind === 'goods' ? 'Biens' : 'Services') : null,
+    isCustomerSegment(data?.segment) ? SEGMENT_LABEL[data.segment] : null,
+    plural(data?.brands?.length ?? 0, 'marque'),
+    plural(data?.items?.length ?? 0, 'produit'),
   ].filter(Boolean).join(', ');
   const copySummary = async () => {
     if (!data) return;

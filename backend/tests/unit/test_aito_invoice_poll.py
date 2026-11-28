@@ -205,6 +205,31 @@ async def test_adopts_an_invoice_by_its_aito_reference(db_session, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_void_invoice_does_not_overwrite_the_live_one_but_advances_the_watermark(db_session, monkeypatch):
+    project = await _project(db_session)
+    pid = project.id
+    live = _row(reference_number=f"AITO-{pid}", last_modified_time="2026-09-21T09:18:07-1000")
+    void = _row(
+        id="INV0",
+        number="FA-26-4366",
+        reference_number=f"AITO-{pid}",
+        status="void",
+        balance=7000.0,
+        last_modified_time="2026-09-21T10:00:00-1000",
+    )
+    _fake_books(monkeypatch, [live, void])  # oldest first: the void one is processed first, the live one last
+
+    assert await poll_invoices(db_session) == 1
+
+    db_session.expire_all()
+    row = await db_session.get(AitoProject, pid)
+    assert (row.invoice_status, row.invoice_balance) == ("paid", 0.0)
+    assert document_numbers_of(row) == ["FA-26-4367"]
+    # Seen all the same: the watermark is past the void row, less the overlap.
+    assert (await get_setting(db_session, POLL_SINCE_SETTING)) > "2026-09-21T09:30"
+
+
+@pytest.mark.asyncio
 async def test_adopts_an_invoice_by_its_quote_number_reference(db_session, monkeypatch):
     project = await _project(db_session, quote_number="DEV26-2637")
     pid = project.id

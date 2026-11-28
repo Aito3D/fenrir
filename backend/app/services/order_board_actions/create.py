@@ -6,7 +6,6 @@ import logging
 import math
 import re
 from collections.abc import Awaitable, Callable
-from datetime import date
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +15,7 @@ from backend.app.services import order_board_sync as sync
 from backend.app.services.order_board_actions._common import OrderActionRefused, _best_effort_refresh, _log, _num
 from backend.app.services.order_board_sync import _common as sync_common
 from backend.app.services.order_board_sync._recompute import recompute
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoRateLimited, zoho_service
 
 logger = logging.getLogger(__name__)
@@ -158,7 +158,7 @@ async def _create(
     body_lines = await priced_lines(db, customer_id, lines)
     payload = {
         "customer_id": customer_id,
-        "date": date.today().isoformat(),
+        "date": org_today(),
         "reference_number": "Comptoir",
         "is_inclusive_tax": True,
         "discount_type": "item_level",

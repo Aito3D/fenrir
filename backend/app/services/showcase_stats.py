@@ -191,6 +191,8 @@ async def get_cached() -> Snapshot:
     global _cache
     if _cache is not None and _clock() - _cache.at < CACHE_TTL:
         return _cache
+    if _cache is not None and _lock.locked():
+        return _cache  # stale, but someone is already refreshing it: don't queue behind them
     async with _lock:
         if _cache is not None and _clock() - _cache.at < CACHE_TTL:
             return _cache  # another waiter already refreshed it

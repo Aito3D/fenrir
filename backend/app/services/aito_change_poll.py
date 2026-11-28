@@ -13,12 +13,15 @@ reconcile does, stays in ``aito_quote_sync``; this module does not import it.
 
 Nothing a pass learns is kept until every listing has been read: the
 watermarks are committed and ``_seen`` updated only after the loop, so a pass
-that raises part-way leaves both where they were and the next pass reports
-the same rows again. ``_seen`` is never ahead of the committed watermarks.
+that raises part-way through the listings leaves both where they were and the
+next pass reports the same rows again. A watermark write that fails after
+that does not raise: the changes are returned and remembered in ``_seen``,
+and that window is simply listed again.
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -99,16 +102,24 @@ async def poll_changes(db: AsyncSession) -> Changes:
         windows[name] = window
         advances.append((setting, since, rows, newest))
     for setting, since, rows, newest in advances:
-        await advance_watermark(
-            db,
-            setting,
-            since,
-            rows,
-            newest,
-            None,
-            overlap_seconds=OVERLAP_SECONDS,
-            truncated_overlap_seconds=TRUNCATED_OVERLAP_SECONDS,
-        )
+        try:
+            await advance_watermark(
+                db,
+                setting,
+                since,
+                rows,
+                newest,
+                None,
+                overlap_seconds=OVERLAP_SECONDS,
+                truncated_overlap_seconds=TRUNCATED_OVERLAP_SECONDS,
+            )
+        except Exception:  # noqa: BLE001 — the changes already read must still reach the caller
+            # Raising here would drop ``changes`` while an earlier watermark
+            # is already committed past them. This window is listed again
+            # next pass; ``_seen`` keeps its rows from being reported twice.
+            logger.warning("Aito change poll: watermark %s not advanced", setting, exc_info=True)
+            with contextlib.suppress(Exception):
+                await db.rollback()
     _seen.update(windows)
     return changes
 

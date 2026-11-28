@@ -129,6 +129,7 @@ export function useOrderActions(callbacks?: {
     onSuccess: async (r, v) => {
       await take(r.board);
       dropPreviews(v.id);
+      void queryClient.invalidateQueries({ queryKey: ['order-customer', v.id, 'credit'] }); // its invoice may have drawn it
       callbacks?.handOver?.onSuccess?.(r, v);
     },
     onError: (e, v) => {
@@ -141,6 +142,7 @@ export function useOrderActions(callbacks?: {
     onSuccess: async (r, v) => {
       await take(r.board);
       dropPreviews(v.id);
+      void queryClient.invalidateQueries({ queryKey: ['order-customer', v.id, 'credit'] }); // the invoice may have drawn it
       callbacks?.invoice?.onSuccess?.(r, v);
     },
     onError: (e, v) => {

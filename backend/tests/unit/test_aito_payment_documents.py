@@ -81,3 +81,14 @@ async def test_unknown_kind_is_a_mismatch(db_session, books):
     p = await _project(db_session)
     with pytest.raises(DocumentMismatch):
         await resolve_document(db_session, p, "retainer", "x")
+
+
+@pytest.mark.asyncio
+async def test_quote_deposit_is_capped_at_the_total_less_paid_retainers_and_refused_once_declined(db_session, books):
+    p = await _project(db_session, retainer_paid_total=10000.0)
+    books["estimate"]["total"] = 50000
+    assert (await resolve_document(db_session, p, "quote", "est-1")).balance == 40000
+    for status in ("declined", "void"):
+        books["estimate"]["status"] = status
+        with pytest.raises(DocumentMismatch):
+            await resolve_document(db_session, p, "quote", "est-1")

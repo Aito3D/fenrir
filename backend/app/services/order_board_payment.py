@@ -93,15 +93,20 @@ def board_payments(orders: list[dict], today: date) -> dict[str, dict | None]:
     """Payment per ``salesorder_id``; ``orders`` in board sequence share each customer's advance pool, once each
     order's own retainers are taken out of it."""
     pools: dict[str, tuple[str, float]] = {}
+    exact: set[str] = set()  # customers whose whole retainer money is known: taken out of the pool in one go
     for order in orders:
         customer = order.get("customer_id")
         stamp = order.get("_fetched_at") or ""
         if customer and (customer not in pools or stamp >= pools[customer][0]):
-            pools[customer] = (stamp, _num((order.get("contact") or {}).get("unused_customer_credits")))
+            # Every retainer of the customer, also those of quotes and finished orders that are not on the board.
+            money = order.get("_retainer_money")
+            credits = _num((order.get("contact") or {}).get("unused_customer_credits"))
+            pools[customer] = (stamp, credits - _num(money))
+            (exact.add if money is not None else exact.discard)(customer)
     for order in orders:  # unspent retainer money is in the pool: it belongs to its own order
         customer = order.get("customer_id")
         payment = order_payment(order, today)
-        if customer and payment:
+        if customer and payment and customer not in exact:
             pools[customer] = (pools[customer][0], pools[customer][1] - payment["retainer"])
     result: dict[str, dict | None] = {}
     for order in orders:

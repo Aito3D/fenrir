@@ -720,6 +720,7 @@ async def test_size_bands_cut_decisions_into_equal_count_bands(async_client, db_
     bands = r.json()["size_bands"]
     assert [(b["min"], b["max"]) for b in bands] == [(1000, 2000), (3000, 4000), (5000, 6000), (7000, 8000)]
     assert all(b["accepted"] == 1 and b["declined"] == 1 and b["rate"] == 0.5 for b in bands)
+    assert [b["declined_total"] for b in bands] == [2000, 4000, 6000, 8000]  # the odd-indexed card of each pair
 
 
 @pytest.mark.asyncio
@@ -966,11 +967,20 @@ async def test_arrivals_grid_is_local_weekday_by_hour(async_client, db_session):
 
 @pytest.mark.asyncio
 async def test_islands_sorted_by_count_with_pickup_last(async_client, db_session):
-    rows = [("moorea", 1500), ("moorea", 1500), ("huahine", 2000), (None, None)]
-    for island, price in rows:
+    # Only accepted quotes bill their shipping: the sent and the declined bora-bora cards are left out.
+    rows = [
+        ("moorea", 1500),
+        ("moorea", 1500),
+        ("huahine", 2000),
+        (None, None),
+        ("bora-bora", 9000),
+        ("bora-bora", 9000),
+    ]
+    statuses = ["accepted"] * 4 + ["sent", "declined"]
+    for (island, price), status in zip(rows, statuses, strict=True):
         p = await _create(async_client)
         await _move_event(db_session, p, "project.created", "2026-03-02 10:00:00")
-        await _set(db_session, p, shipping_island=island, shipping_price=price)
+        await _set(db_session, p, shipping_island=island, shipping_price=price, quote_status=status)
     r = await async_client.get(STATS, params={"date_from": "2026-03-01", "date_to": "2026-03-10"})
     assert r.json()["islands"] == [
         {"island": "moorea", "count": 2, "shipping_total": 3000},
@@ -1008,3 +1018,36 @@ async def test_walk_ins_sharing_the_default_contact_are_not_returning_clients(as
 
     clients = (await async_client.get(STATS)).json()["clients"]
     assert (clients["new"], clients["returning"]) == (2, 0)
+
+
+@pytest.mark.asyncio
+async def test_declined_then_accepted_counts_once_as_a_sale_delivered_when_it_really_was(async_client, db_session):
+    """One supported flow: declined (the rules file the card in Done), accepted
+    after all (the rules pull it back out), then made and delivered."""
+    p = await _create(async_client)
+    await _move_event(db_session, p, "project.created", "2026-03-01 10:00:00")
+    await _set(db_session, p, created_at="2026-03-01 10:00:00", quote_total=1000.0, quote_status="accepted")
+    rule = '{"cause": "rule"}'
+    await _event(db_session, p, "stage.changed", "2026-03-03 10:00:00", _stage("waiting", "done"), rule)
+    await _event(db_session, p, "quote.declined", "2026-03-03 10:00:00")
+    await _event(db_session, p, "stage.changed", "2026-03-05 10:00:00", _stage("done", "print"), rule)
+    await _event(db_session, p, "quote.accepted", "2026-03-05 10:00:00")
+    await _event(db_session, p, "stage.changed", "2026-03-10 10:00:00", _stage("print", "finish"), rule)
+    await _event(db_session, p, "stage.changed", "2026-03-21 10:00:00", _stage("finish", "done"))
+    # A revoked acceptance sends the card back to the quote gate: not rework either.
+    q = await _create(async_client)
+    await _move_event(db_session, q, "project.created", "2026-03-01 10:00:00")
+    await _event(db_session, q, "stage.changed", "2026-03-04 10:00:00", _stage("devis", "print"), rule)
+    await _event(db_session, q, "stage.changed", "2026-03-06 10:00:00", _stage("print", "waiting"), rule)
+
+    body = (await async_client.get(STATS, params={"date_from": "2026-03-01", "date_to": "2026-03-31"})).json()
+    c = body["conversion"]
+    assert (c["accepted"], c["declined"]["count"], c["acceptance_rate"]) == ({"count": 1, "total": 1000.0}, 0, 1.0)
+    assert [(b["accepted"], b["declined"]) for b in body["size_bands"]] == [(1, 0)]
+    assert sum(d["declined"] for d in body["daily"]) == 0
+    tp = body["throughput"]
+    assert (tp["done"], tp["lead_days"], tp["make_days"]) == (1, 20.0, 5.0)  # day 21, not the filing on day 3
+    assert body["rework"]["moves"] == 0
+
+    later = (await async_client.get(STATS, params={"date_from": "2026-04-01", "date_to": "2026-04-30"})).json()
+    assert (later["previous"]["accepted"], later["previous"]["declined"]) == (1, 0)

@@ -269,3 +269,14 @@ def test_first_days_in_scope_follow_the_page_filters():
     # A filament buyer since 2025 on print services is new to filament this month.
     rows = retention([l("2026-10-04", "pla", 200, "biz")], first_days_in_scope(first, ITEMS, [], CUSTOMERS, goods))
     assert rows[1]["newHt"] == 200
+
+
+def test_the_walk_in_account_is_no_returning_customer_in_the_acquisition_tiles():
+    customers = {**CUSTOMERS, "walk": RevenueCustomerFacts("walk", "Client de passage", "", "individual")}
+    lines = [l("2026-10-02", "pla", 500_000, "walk"), l("2026-10-03", "pla", 1000, "ind")]
+    r = customer_breakdown(
+        lines, ITEMS, [], customers, LineFilters(), {"walk": "2024-01-05", "ind": "2026-10-03"}, "2026-10-01"
+    )
+    assert next(s for s in r["segments"] if s["segment"] == "passage")["ht"] == 500_000
+    a = r["acquisition"]
+    assert (a["newCount"], a["newHt"], a["returningCount"], a["returningHt"]) == (1, 1000, 0, 0)

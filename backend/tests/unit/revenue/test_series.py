@@ -732,3 +732,15 @@ def test_quarter_buckets():
     assert s.bucket_label("2026-Q4", "quarter") == "T4 2026"
     assert s.shift_bucket_year("2026-Q4", "quarter", -1) == "2025-Q4"
     assert s.is_bucket_key("2026-Q4", "quarter") and not s.is_bucket_key("2026-Q5", "quarter")
+
+
+def test_margin_split_leaves_the_print_cost_unallocated_when_a_credit_note_voids_the_services():
+    items = {**ITEMS, "scan": ScopeItem("scan", "Scan", brand="Aito3D", nature="Scan 3D", account_id=ACC)}
+    prod = ProductionCosts(by_day={"2026-09-10": {"wear": 5000.0}}, first_day="2026-09-01")
+    for credit in (-10_000, -9_900):
+        lines = [line("2026-09-20", "print", 10_000), line("2026-09-21", "scan", credit)]
+        sep = series(lines=lines, items=items, production=prod)[0]
+        split = sep["marginSplit"]["nature"]
+        # Shared by sales, a pool of 100 would give −490 000 and +485 100.
+        assert split == {"Sans nature": 10_000 - 5000, "Scan 3D": credit}
+        assert sum(split.values()) == sep["costedHt"] - sep["cost"]

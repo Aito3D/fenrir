@@ -166,6 +166,16 @@ def test_leftover_credit_still_shared():
     assert pays["so2"]["advance"] == 50
 
 
+def test_a_deposit_held_off_the_board_is_not_advance_for_another_order():
+    # 100 of credit in Books, all of it a deposit on another quote or a finished order: this order has nothing.
+    pays = board_payments([{**so(2, 80, credit=100), "_retainer_money": 100}], TODAY)
+    assert (pays["so2"]["advance"], pays["so2"]["state"]) == (0, "unpaid")
+    # The order's own deposit still counts on it, once: 250 of credit = its 100 deposit + 150 of plain advance.
+    own = {**so(1, 100, credit=250), "_retainers": [ret(100)], "_retainer_money": 100}
+    pays = board_payments([own, {**so(2, 1000, credit=250), "_retainer_money": 100}], TODAY)
+    assert (pays["so1"]["retainer"], pays["so1"]["advance"], pays["so2"]["advance"]) == (100, 0, 150)
+
+
 def test_a_drawn_retainer_counts_through_its_invoice_only():
     # Order 1000, retainer 500, 300 of other credit; package 1 invoiced at 600 with the 500 applied.
     drawn = {**so(1, 1000, invoices=[inv(600, 100)], credit=300), "_retainers": [ret(500, unused=0)]}

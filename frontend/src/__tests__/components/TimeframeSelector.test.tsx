@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../utils';
@@ -28,6 +28,22 @@ describe('TimeframeSelector', () => {
     expect(screen.getByRole('button', { name: /All Time/ })).toBeInTheDocument();
     expect(screen.getByTestId('range')).toHaveTextContent('none');
     expect(JSON.parse(localStorage.getItem('test-timeframe')!).preset).toBe('all-time');
+  });
+
+  describe('at midnight', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('resolves a preset against the new day on the next render', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2024, 2, 15, 23, 59));
+      localStorage.setItem('test-timeframe', JSON.stringify({ preset: 'today' }));
+      const { rerender } = render(<Harness />);
+      expect(screen.getByTestId('range')).toHaveTextContent('2024-03-15');
+
+      vi.setSystemTime(new Date(2024, 2, 16, 0, 1));
+      rerender(<Harness />);
+      expect(screen.getByTestId('range')).toHaveTextContent('2024-03-16');
+    });
   });
 
   it('restores a persisted preset', () => {

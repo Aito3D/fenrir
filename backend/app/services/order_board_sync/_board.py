@@ -17,7 +17,8 @@ from backend.app.services.zoho import ZohoNotConfiguredError, zoho_service
 async def _rows_with_prep(db: AsyncSession, state: dict) -> list[dict]:
     """The stored rows, each with its print stamp and its pickup-SMS stamp (``{"at", "by"}`` or None)."""
     stamps: dict[str, dict[str, dict]] = {"prep": {}, "contact": {}}
-    query = select(OrderBoardDoc).where(OrderBoardDoc.kind.in_(stamps))
+    ids = [r["id"] for r in state.get("rows") or []]  # only the board's own: stamps of finished orders pile up
+    query = select(OrderBoardDoc).where(OrderBoardDoc.kind.in_(stamps), OrderBoardDoc.zoho_id.in_(ids))
     for d in (await db.execute(query)).scalars():
         stamps[d.kind][d.zoho_id] = d.header
     return [

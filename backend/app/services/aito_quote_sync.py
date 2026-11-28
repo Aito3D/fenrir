@@ -39,7 +39,7 @@ import logging
 import math
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import cast
 
 from sqlalchemy import CursorResult, and_, case, or_, select, update
@@ -83,6 +83,7 @@ from backend.app.services.aito_tracking import (
 )
 from backend.app.services.aito_zoho_comments import mirror_comments, should_pull_comments
 from backend.app.services.inbox import broadcast_pending
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import (
     ZohoAmbiguousReferenceError,
     ZohoNotConfiguredError,
@@ -676,6 +677,16 @@ async def _create_quote(db: AsyncSession, project: AitoProject) -> None:
     reference_number = f"AITO-{project.id}"
     estimate = await zoho_service.find_estimate_by_reference(db, reference_number, project.client_id)
     if estimate is not None:
+        # Card ids are per database (a dev DB or a restored backup talks to
+        # the same Books org), so the reference alone does not make it ours:
+        # the orphan this lookup exists for is a draft Books dated on or after
+        # the day the card was made.
+        created_day = org_today(project.created_at.replace(tzinfo=timezone.utc))
+        if estimate.get("status") != "draft" or str(estimate.get("date") or "") < created_day:
+            raise ZohoAmbiguousReferenceError(
+                f"An estimate with reference_number {reference_number!r} exists in Zoho but is not a draft "
+                "made for this card; refusing to adopt it"
+            )
         # Adopt the orphan's IDENTITY only — never treat it as "in sync".
         # This is a list-summary object, not the full estimate (no
         # line_items), and the project may well have been edited since the
@@ -1431,6 +1442,9 @@ async def _follow_customer(db: AsyncSession, project: AitoProject, estimate: dic
     project.client_phone = snapshot["phone"]
     project.client_email = snapshot["email"]
     project.client_is_company = snapshot["is_company"]
+    # The old customer's contact person, as transfer_client clears it.
+    project.client_contact_person_id = None
+    project.client_contact_name = None
     project.client_social_network = None
     project.client_social_handle = None
     # The old client holds the card's public tracking link: rotate it so
@@ -3035,7 +3049,16 @@ async def _drain_reconcile_queue(db: AsyncSession) -> int:
         # it. _reconcile_one reads the row, not this session's memory of it: a
         # card queued here may have been made pending by a request handler
         # since this session last read it.
-        rate_limited = await _reconcile_one(db, project_id, credit_cache, retainer_cache, skip_if_pending=True)
+        try:
+            rate_limited = await _reconcile_one(db, project_id, credit_cache, retainer_cache, skip_if_pending=True)
+        except Exception:  # noqa: BLE001 — the card must not be lost with the pass
+            # To the END, and stop: the cards behind it go first next pass, and
+            # a card that always raises costs one attempt a pass, not a hot loop.
+            logger.exception("Aito change pass: reconciling project %s failed; queued again", project_id)
+            _reconcile_queue.append(project_id)
+            with contextlib.suppress(Exception):
+                await db.rollback()
+            break
         if rate_limited is None:
             continue
         if rate_limited:
