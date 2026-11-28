@@ -109,6 +109,10 @@ describe("insightTiles", () => {
     expect(t[1]).toMatchObject({ value: 2320, hint: "au rythme de l'an dernier" });
     expect(t[2]).toMatchObject({ value: 0.625, kind: "share", hint: "projeté 125 % · objectif HT", hintAmount: 1600, tone: "up" });
   });
+  it("prints no margin on a period that only holds credit notes", () => {
+    // −2 000 over −5 000 would read as a healthy 40 %.
+    expect(insightTiles([bucket({ ht: -5000, costedHt: -5000, cost: -3000 })], "ht", "Mois")).toEqual([]);
+  });
   it("a target with no projection tones on the share reached", () => {
     const t = insightTiles([bucket({ ht: 500, target: 1000 })], "ht", "Mois");
     expect(t[0]).toMatchObject({ label: "Objectif atteint", hint: "objectif HT", tone: "down" });

@@ -77,13 +77,14 @@ wrong date. It does not catch an error on an invoice in Zoho itself.
   waits; its month is never complete, so it is never checked),
   at most one month per batch, through the same pacing, ceiling and budget rules. First every month never checked,
   newest first; then a month with a day re-fetched since its check; then last month again once its check is a day
-  old (late edits to last month's invoices are common). Older months are never re-checked on their own.
+  old (late edits to last month's invoices are common). An older month is checked again once its check is 30 days old (the one checked longest ago first): a closed day older than a week is never fetched again, so only a new check sees a late change in Books.
 - Cost: one or two calls per month once (about 35 for the history), then one or two a day for last month.
 - A Zoho error during a check fails that batch like any other error; it never marks a day failed.
 - In **Évolution**, by month and unfiltered, the detail list shows ✓ (matches, with the check date) or ⚠ (with
   both totals) beside each checked month; the banner counts the months in gap. **Recharger** beside a ⚠ (needs
-  `revenue:sync`), or `POST /api/v1/revenue/checks/{yyyy-MM}/refetch`, deletes that month's days, lines and check:
-  the next batches fetch it again (missing days go first) and check it again. A month not closed yet answers 422.
+  `revenue:sync`), or `POST /api/v1/revenue/checks/{yyyy-MM}/refetch`, reopens that month's days and drops its check:
+  the next batches fetch them again and check the month again. The lines stay on screen meanwhile, and a line
+  fetched again keeps the cost and tax rate it was first stored with. A month not closed yet answers 422.
 - Reads: `GET /api/v1/revenue/checks` (`revenue:read`), newest month first.
 
 A full rebuild drops every check with the days.
@@ -113,7 +114,9 @@ out a back-off does not hold it up), at most
 every 10 minutes (process-local). Each run (a) pages through payments modified since the cursor (the
 `revenue_payments_since` row of `settings`, Books' `+0000` timestamp; first value: the 1st of the month 12 months
 back), at most 10 pages a run, the cursor moving to the last row's `last_modified_time` after each page so a capped
-run resumes there; a payment Zoho touched again has its applications read again; (b) lists invoices in status
+run resumes there; a payment Zoho touched again has its applications read again. Once a day (`revenue_payments_swept_at`)
+the listing starts from the first value again, up to 50 pages, and a stored payment of the 12 months it did not
+return is deleted: a payment deleted in Books is not a change, so the cursor alone never shows it; (b) lists invoices in status
 `unpaid`, `overdue` and `partially_paid` (union by id) with their balance; a stored invoice none of them returned is
 set to balance 0, unless a listing hit its page cap; (c) reads at most 20 documents for customers the cache cannot
 settle: payments missing their applications, then invoices missing their share, newest first. `only3d` and `none`

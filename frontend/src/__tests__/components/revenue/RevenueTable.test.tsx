@@ -193,6 +193,14 @@ describe('RevenueTable', () => {
     expect(screen.queryByRole('columnheader', { name: 'Margin' })).toBeNull();
   });
 
+  it('takes an item margin on the part of its sales whose cost is known', async () => {
+    stubItems([item({ costedHt: 30_000, cost: 26_000 })]);
+    render(renderTable());
+    fireEvent.click(screen.getByRole('button', { name: /oct\. 2026/ }));
+    const row = (await screen.findByText('PLA Basic 1 kg')).closest('[role="row"]') as HTMLElement;
+    expect(within(row).getByText('4.000')).toBeInTheDocument(); // 30 000 costed − 26 000, not 40 000 − 26 000
+  });
+
   it('expands a row into its items, fetched with the page filters', async () => {
     const fetchMock = stubItems([item(), item({ itemId: 'i2', name: 'Printing service', sku: '', kind: 'service', quantity: 1, ht: 10_000, ttc: 11_300, cost: null })]);
     render(renderTable({ filterParams: '&brand=bambu&kind=goods' }));

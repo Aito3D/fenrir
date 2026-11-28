@@ -109,7 +109,7 @@ export function RevenueControls(p: {
   useEffect(() => {
     onKey.current = (e) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      if (e.target instanceof Element && e.target.closest('input, textarea, select, [role="dialog"], [role="menu"], [contenteditable]:not([contenteditable="false"])')) return;
       const g = SHORTCUT[e.key.toLowerCase()];
       if (e.key === 'ArrowLeft' && p.canPrev) p.onShift(-1);
       else if (e.key === 'ArrowRight' && p.canNext) p.onShift(1);

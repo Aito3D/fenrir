@@ -90,7 +90,8 @@ export function paceSeries(monthKey: string, current: CalendarDay[], previous: C
     currentToDate,
     previousToDate,
     change: currentToDate != null && previousToDate != null && previousToDate > 0 ? (currentToDate - previousToDate) / previousToDate : null,
-    previousTotal: prev[n - 1],
+    // Its own length: February of a leap year has a 29th this month may lack, and the other way round.
+    previousTotal: runningTotal(previous, daysInMonth(y - 1, m), mode).at(-1) ?? null,
   };
 }
 
@@ -110,9 +111,10 @@ export function summaryText(
   if (evo != null) out.push(`• vs période précédente${last.partial ? " (à date)" : ""} : ${fmt.pct(evo)}`);
   if (last.yearAgo && pick(last.yearAgo) > 0) out.push(`• sur un an : ${fmt.pct((pick(last) - pick(last.yearAgo)) / pick(last.yearAgo))} (${fmt.money(pick(last.yearAgo))})`);
   if (last.projection) out.push(`• projection fin de période : ${fmt.money(pick(last.projection))}`);
-  if (last.costedHt) {
-    const margin = last.costedHt - (last.cost ?? 0);
-    out.push(`• marge brute HT : ${fmt.money(margin)} (${Math.round((margin / last.costedHt) * 100)} %)`);
+  const costedHt = last.costedHt ?? 0;
+  if (costedHt > 0) {
+    const margin = costedHt - (last.cost ?? 0);
+    out.push(`• marge brute HT : ${fmt.money(margin)} (${Math.round((margin / costedHt) * 100)} %)`);
   }
   if (last.target) out.push(`• objectif HT : ${Math.round((last.ht / last.target) * 100)} % de ${fmt.money(last.target)}`);
   return out.join("\n");

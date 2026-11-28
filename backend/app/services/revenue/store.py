@@ -39,6 +39,7 @@ LINE_CHUNK_SIZE = 500
 ITEMS_SYNCED_KEY = "revenue_items_synced_at"
 PAYMENTS_SINCE_KEY = "revenue_payments_since"
 CASH_SYNCED_KEY = "revenue_cash_synced_at"
+PAYMENTS_SWEPT_KEY = "revenue_payments_swept_at"
 
 
 def snapshot_isolation(dialect: str) -> str:
@@ -122,21 +123,29 @@ async def write_day(
         for k, v in fields.items():
             setattr(row, k, v)
     await db.flush()
-    await db.execute(delete(RevenueDayLine).where(RevenueDayLine.day == day))
-    rows = [
-        {
-            "day": day,
-            "item_id": ln.item_id,
-            "customer_id": ln.customer_id or "",
-            "name": ln.name,
-            "sku": ln.sku,
-            "quantity": ln.quantity,
-            "amount": ln.amount,
-            "unit_cost": ln.unit_cost,
-            "tax_percentage": ln.tax_percentage,
-        }
-        for ln in lines
-    ]
+    t = RevenueDayLine
+    # Frozen means frozen: a line fetched again keeps the cost and tax rate it was first stored with.
+    kept = {
+        (r.item_id, r.customer_id): (r.unit_cost, r.tax_percentage)
+        for r in await db.execute(select(t.item_id, t.customer_id, t.unit_cost, t.tax_percentage).where(t.day == day))
+    }
+    await db.execute(delete(t).where(t.day == day))
+    rows = []
+    for ln in lines:
+        cost, tax = kept.get((ln.item_id, ln.customer_id or ""), (None, None))
+        rows.append(
+            {
+                "day": day,
+                "item_id": ln.item_id,
+                "customer_id": ln.customer_id or "",
+                "name": ln.name,
+                "sku": ln.sku,
+                "quantity": ln.quantity,
+                "amount": ln.amount,
+                "unit_cost": cost if cost is not None else ln.unit_cost,
+                "tax_percentage": tax if tax is not None else ln.tax_percentage,
+            }
+        )
     for i in range(0, len(rows), LINE_CHUNK_SIZE):
         await db.execute(insert(RevenueDayLine), rows[i : i + LINE_CHUNK_SIZE])
     await db.commit()
@@ -216,11 +225,12 @@ async def month_line_sum(db: AsyncSession, month: str) -> float:
 
 
 async def clear_month(db: AsyncSession, month: str) -> int:
-    """Drops a month's days, lines and check so the sync fetches and checks it again; returns the day count.
-    Lines go explicitly: SQLite runs with foreign_keys off, so the cascade never fires."""
+    """Reopens a month's days and drops its check so the sync fetches and checks it again; returns the day count.
+    The lines stay until their day is fetched again: write_day then keeps the cost each was frozen with."""
     first, last = f"{month}-01", f"{month}-31"
-    await db.execute(delete(RevenueDayLine).where(RevenueDayLine.day >= first, RevenueDayLine.day <= last))
-    result = await db.execute(delete(RevenueDay).where(RevenueDay.day >= first, RevenueDay.day <= last))
+    result = await db.execute(
+        update(RevenueDay).where(RevenueDay.day >= first, RevenueDay.day <= last).values(closed=False)
+    )
     await db.execute(delete(RevenueMonthCheck).where(RevenueMonthCheck.month == month))
     await db.commit()
     return cast(CursorResult, result).rowcount
@@ -530,6 +540,17 @@ async def save_payment_applications(
 
 async def delete_payment(db: AsyncSession, payment_id: str) -> None:
     await _delete_one(db, delete(RevenuePayment).where(RevenuePayment.payment_id == payment_id))
+
+
+async def drop_unlisted_payments(db: AsyncSession, listed_since: datetime, from_: str) -> int:
+    """After a full listing: payments dated from `from_` that it did not return are gone from Books. Stamps the sweep.
+    shortcut: the listing starts 12 months back by last change, so a payment entered before that and dated more
+    than a month ahead would be dropped; list by payment date if the shop ever post-dates that far."""
+    t = RevenuePayment
+    result = await db.execute(delete(t).where(t.date >= from_, t.fetched_at < listed_since.isoformat()))
+    await _put_setting(db, PAYMENTS_SWEPT_KEY, listed_since.isoformat())
+    await db.commit()
+    return cast(CursorResult, result).rowcount
 
 
 async def save_unpaid_invoices(db: AsyncSession, rows: list[dict], zero_missing: bool, now: datetime) -> None:

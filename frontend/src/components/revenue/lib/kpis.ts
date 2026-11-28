@@ -90,7 +90,7 @@ export function insightTiles(buckets: RevenueBucket[], mode: TaxMode, granularit
   if (!last) return [];
   const out: KpiTile[] = [];
   const costedHt = last.costedHt ?? 0;
-  if (costedHt !== 0) {
+  if (costedHt > 0) {
     const margin = costedHt - (last.cost ?? 0);
     out.push({
       label: "Marge brute HT",

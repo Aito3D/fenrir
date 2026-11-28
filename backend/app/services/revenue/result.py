@@ -74,7 +74,9 @@ def build_result(
     for b in month_buckets:
         ht, variable, labor, depreciation = _split(b)
         share = (gone + day_share) / total if b["key"] == today[:7] else 1.0
-        fixed, estimated = (v * share for v in fixed_by_month.get(b["key"], (0.0, 0.0)))
+        partial = costs_since is None or b["key"] < costs_since[:7]
+        # Before the costs begin a month has no labour or depreciation: the fixed costs alone would not be a result.
+        fixed, estimated = (0.0 if partial else v * share for v in fixed_by_month.get(b["key"], (0.0, 0.0)))
         real = ht - variable - labor - fixed - depreciation
         rows.append(
             {
@@ -89,7 +91,7 @@ def build_result(
                 # Without the estimate: what the books say today.
                 "resultReal": js_round(real),
                 "coverage": round(b.get("costedHt", 0) / ht, 2) if ht > 0 else None,
-                "partial": costs_since is None or b["key"] < costs_since[:7],
+                "partial": partial,
             }
         )
     current = bool(month_buckets) and month_buckets[-1]["key"] == today[:7]

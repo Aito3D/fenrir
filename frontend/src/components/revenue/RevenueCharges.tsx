@@ -10,6 +10,7 @@ import { RevenueFixedAccounts } from './RevenueFixedAccounts';
 import { RevenueLabor, type LaborProvider } from './RevenueLabor';
 import { RevenueSegmented } from './RevenueSegmented';
 import { segmentPanelId, segmentTabId } from './lib/dashboard';
+import { orgToday } from './lib/dates';
 import { formatFcp, formatPerMinute } from './lib/format';
 import type { DepreciationState, ResultResponse } from './lib/types';
 import { useRevenueResource } from './useRevenueResource';
@@ -102,7 +103,7 @@ export function RevenueCharges({ canManage, version, onChanged, onClose, returnF
               <>
                 <Panel className="!p-5">
                   <p className="text-[13px] text-bambu-gray">
-                    {t('revenue.charges.total')} · {new Date().toLocaleDateString(i18n.language, { month: 'long', year: 'numeric' })}
+                    {t('revenue.charges.total')} · {new Date(`${orgToday().slice(0, 7)}-15T12:00:00Z`).toLocaleDateString(i18n.language, { month: 'long', year: 'numeric', timeZone: 'UTC' })}
                   </p>
                   <p className="mt-1 flex flex-wrap items-baseline gap-x-3 tabular-nums">
                     <span className="text-3xl font-semibold tracking-tight text-white">{formatFcp(total)}</span>

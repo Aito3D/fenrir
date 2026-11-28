@@ -141,6 +141,13 @@ describe('RevenueYoy', () => {
     expect(line).toHaveClass('tabular-nums');
   });
 
+  it('compares at the last whole month while the running month is not over', async () => {
+    // 19 November: 2026 holds 19 days of November, 2025 all of it. Comparing at November would read 1.1M vs 880k.
+    stubFetch([year(2025, Array(12).fill(80_000)), year(2026, Array(11).fill(100_000))]);
+    renderYoy();
+    expect(await screen.findByTestId('yoy-to-date')).toHaveTextContent('2026 to date: 1.000.000 FCP, i.e. +25.0 % vs 2025 over the same period (Jan → Oct)');
+  });
+
   it('uses the TTC totals in TTC', async () => {
     stubFetch(FIVE);
     renderYoy({ taxMode: 'ttc' });

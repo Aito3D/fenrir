@@ -90,6 +90,21 @@ describe('RevenueControls — keyboard shortcuts', () => {
     expect(onShift).not.toHaveBeenCalled();
   });
 
+  it('ignores the shortcuts under a dialog or a menu', () => {
+    const { onGranularity, onShift } = renderControls();
+    for (const role of ['dialog', 'menu']) {
+      const host = document.createElement('div');
+      host.setAttribute('role', role);
+      const button = host.appendChild(document.createElement('button'));
+      document.body.appendChild(host);
+      fireEvent.keyDown(button, { key: 'a' });
+      fireEvent.keyDown(button, { key: 'ArrowLeft' });
+      host.remove();
+    }
+    expect(onGranularity).not.toHaveBeenCalled();
+    expect(onShift).not.toHaveBeenCalled();
+  });
+
   it('removes its listener on unmount', () => {
     const { onGranularity, unmount } = renderControls();
     unmount();

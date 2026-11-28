@@ -249,6 +249,10 @@ def test_re_checks_last_month_once_its_check_is_a_day_old_never_an_older_month()
     assert check_plan(AUG_SEP, {"2026-08": at(29 * D), "2026-09": at(23 * H)}) is None
 
 
+def test_re_checks_the_month_checked_longest_ago_once_that_is_a_month_old():
+    assert check_plan(AUG_SEP, {"2026-08": at(31 * D), "2026-09": at(H)}) == "2026-08"
+
+
 def test_a_skipped_month_is_passed_over_for_the_next_one():
     assert (
         plan_month_check(

@@ -6,6 +6,7 @@ import { Empty, LegendList, Panel } from '../aito/stats/primitives';
 import { CHART_TOOLTIP_STYLE } from '../stats/chartTheme';
 import { Skeleton } from '../Skeleton';
 import { RevenueSegmented } from './RevenueSegmented';
+import { daysInMonth } from './lib/dates';
 import { compactAxis, formatFcp, formatPct } from './lib/format';
 import type { TaxMode, YoyResponse, YoyYear } from './lib/types';
 import { useRevenueResource } from './useRevenueResource';
@@ -69,8 +70,13 @@ export function RevenueYoy({ filterParams, taxMode, version }: { filterParams: s
   const previous = years.find((y) => y.year === current.year - 1);
   const at = lastKnown(cum(current));
   const curToDate = at >= 0 ? cum(current)[at] : null;
-  const prevToDate = previous && at >= 0 ? cum(previous)[at] : null;
-  const change = curToDate !== null && prevToDate ? (curToDate - prevToDate) / prevToDate : null;
+  // The running month stops today while last year's is whole: the comparison stops at the last whole month.
+  const [ty, tm, td] = data.today.split('-').map(Number);
+  const running = ty === current.year && tm - 1 === at && td < daysInMonth(ty, tm);
+  const cmp = running ? at - 1 : at;
+  const curCompared = cmp >= 0 ? cum(current)[cmp] : null;
+  const prevToDate = previous && cmp >= 0 ? cum(previous)[cmp] : null;
+  const change = curCompared !== null && prevToDate ? (curCompared - prevToDate) / prevToDate : null;
 
   return (
     <Panel
@@ -141,9 +147,9 @@ export function RevenueYoy({ filterParams, taxMode, version }: { filterParams: s
         <p data-testid="yoy-to-date" className="mt-2 text-xs tabular-nums text-bambu-gray-light">
           {change !== null && previous ? (
             <>
-              {t('revenue.yoy.toDateVs', { year: current.year, amount: formatFcp(curToDate) })}{' '}
+              {t('revenue.yoy.toDateVs', { year: current.year, amount: formatFcp(curCompared ?? curToDate) })}{' '}
               <span className={change >= 0 ? 'text-bambu-green' : 'text-status-error'}>{formatPct(change)}</span>{' '}
-              {t('revenue.yoy.samePeriod', { previous: previous.year, first: months[0], month: months[at] })}
+              {t('revenue.yoy.samePeriod', { previous: previous.year, first: months[0], month: months[cmp] })}
             </>
           ) : (
             t('revenue.yoy.toDateAlone', { year: current.year, amount: formatFcp(curToDate), previous: current.year - 1 })

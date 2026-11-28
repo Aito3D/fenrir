@@ -7054,6 +7054,8 @@ async def _run_migrations(conn):
     await _safe_execute(conn, "ALTER TABLE revenue_day_lines ADD COLUMN unit_cost FLOAT")
     await _safe_execute(conn, "ALTER TABLE revenue_day_lines ADD COLUMN tax_percentage FLOAT")
     await _safe_execute(conn, "ALTER TABLE revenue_items ADD COLUMN account_id VARCHAR(64)")
+    # Month checks stored while the Zoho total was misread as 0: dropped so the sync checks those months again.
+    await _safe_execute(conn, "DELETE FROM revenue_month_checks WHERE zoho_amount = 0 AND cache_amount <> 0")
 
     # Migration: the stock alert templates name the colour and subtype (#2955).
     # The forecast groups by colour, so two colours of one product would

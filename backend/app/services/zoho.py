@@ -1037,7 +1037,8 @@ class ZohoService:
             "/reports/salesbyitem",
             params={"from_date": from_date, "to_date": to_date, "page": page, "per_page": 200},
         )
-        return body.get("sales_by_item") or [], bool((body.get("page_context") or {}).get("has_more_page"))
+        # Ungrouped, Books names the rows `sales` (`sales_by_item` only holds the groups of a grouped report).
+        return body.get("sales") or [], bool((body.get("page_context") or {}).get("has_more_page"))
 
     async def list_customer_payments_page(self, db: AsyncSession, since: str, page: int) -> tuple[list[dict], bool]:
         """One page of customer payments touched since ``since``, oldest first, raw rows, plus a has-more flag.

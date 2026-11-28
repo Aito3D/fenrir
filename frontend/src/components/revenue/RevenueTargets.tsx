@@ -167,7 +167,11 @@ export function RevenueTargets({ canManage, onChanged, onClose, returnFocus, tod
   const anyInvalid = months.some((m) => invalid(m.key));
   const showActual = actualByMonth !== null;
   const yearTarget = months.reduce((s, m) => s + Number(valueOf(m.key) || 0), 0);
-  const yearActual = months.reduce((s, m) => s + (actualByMonth?.[m.key] ?? 0), 0);
+  // The page only holds its window's months: a year it holds in part has no actual to show.
+  const thisMonth = today.slice(0, 7);
+  const yearActual = months.every((m) => m.key > thisMonth || actualByMonth?.[m.key] != null)
+    ? months.reduce((s, m) => s + (actualByMonth?.[m.key] ?? 0), 0)
+    : undefined;
   const share = (target: number, actual: number | undefined) => (target > 0 && actual != null ? actual / target : null);
   const yearShare = share(yearTarget, yearActual);
 
@@ -273,7 +277,7 @@ export function RevenueTargets({ canManage, onChanged, onClose, returnFocus, tod
               <tr>
                 <td className="px-3 py-1.5">{t('revenue.targets.year')}</td>
                 <td className="px-3 py-1.5 text-right tabular-nums">{yearTarget > 0 ? formatFcp(yearTarget) : '—'}</td>
-                {showActual && <td className="hidden px-3 py-1.5 text-right tabular-nums sm:table-cell">{formatFcp(yearActual)}</td>}
+                {showActual && <td className="hidden px-3 py-1.5 text-right tabular-nums sm:table-cell">{yearActual == null ? '—' : formatFcp(yearActual)}</td>}
                 {showActual && <td className="px-3 py-1.5 text-right tabular-nums">{yearShare == null ? '—' : `${Math.round(yearShare * 100)} %`}</td>}
                 {canManage && <td />}
               </tr>

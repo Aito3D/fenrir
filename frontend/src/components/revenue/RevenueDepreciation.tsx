@@ -6,6 +6,7 @@ import { focusRingCls } from '../formStyles';
 import { Toggle } from '../Toggle';
 import { CHARGES_CARD, CHARGES_LINK, RevenueChargesSection } from './RevenueChargesSection';
 import { failureMessage, readJsonBody } from './lib/dashboard';
+import { orgToday } from './lib/dates';
 import { formatFcp, formatPerMinute } from './lib/format';
 import type { DepreciationAsset, DepreciationState } from './lib/types';
 
@@ -50,7 +51,7 @@ export function RevenueDepreciation({ canManage, onChanged, footer }: {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
-  const today = iso(new Date());
+  const today = orgToday();
 
   const call = useCallback(async (url: string, init?: RequestInit): Promise<DepreciationState> => {
     const res = await fetch(url, { ...init, headers: { ...bearerAuthHeaders(), ...init?.headers } });

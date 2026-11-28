@@ -29,7 +29,11 @@ export function useRevenueResource<T>(
         setState((s) => (r.status === 'data' ? { url, data: r.payload, dataUrl: url, error: null } : { ...s, url, error: null }));
       },
       (e: unknown) => {
-        if (!cancelled) setState((s) => ({ ...s, url, error: e instanceof Error ? e.message : String(e) }));
+        // Figures of another URL (the period before) are not shown under a failed load: only the error is.
+        if (cancelled) return;
+        // The dropped data may be the ETag's: without it a later 304 would have nothing to keep.
+        loader.reset();
+        setState((s) => ({ ...(s.dataUrl === url ? s : { data: null, dataUrl: null }), url, error: e instanceof Error ? e.message : String(e) }));
       },
     );
     return () => {

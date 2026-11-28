@@ -415,17 +415,29 @@ async def test_month_line_sum_covers_every_line_of_the_month_only(engine, db):
     assert await store.month_line_sum(db, "2026-07") == 0
 
 
-async def test_clear_month_drops_its_days_lines_and_check_and_nothing_else(engine, db):
+async def test_clear_month_reopens_its_days_drops_its_check_and_nothing_else(engine, db):
     await write(db, "2026-08-31", [L2])
     await write(db, "2026-09-01", [L1, L2])
     await write(db, "2026-09-30", [])
     await store.save_month_check(db, "2026-09", 1, 2, NOW)
     await store.save_month_check(db, "2026-08", 1, 1, NOW)
     assert await store.clear_month(db, "2026-09") == 2
-    assert [d.day for d in await read_index(engine)] == ["2026-08-31"]
-    assert [ln.day for ln in await read_lines(engine, "2026-08-01", "2026-09-30")] == ["2026-08-31"]
+    assert [(d.day, d.closed) for d in await read_index(engine)] == [
+        ("2026-08-31", True),
+        ("2026-09-01", False),
+        ("2026-09-30", False),
+    ]
+    assert len(await read_lines(engine, "2026-08-01", "2026-09-30")) == 3  # kept until their day is fetched again
     async with store.snapshot(engine) as conn:
         assert [c["month"] for c in await store.read_month_checks(conn)] == ["2026-08"]
+
+
+async def test_a_day_fetched_again_keeps_the_cost_and_tax_its_lines_were_frozen_with(engine, db):
+    await write(db, "2026-09-01", [{**L2, "unit_cost": 2000, "tax_percentage": 13}, L1])
+    await write(db, "2026-09-01", [{**L2, "unit_cost": 2500, "tax_percentage": 16}, {**L1, "unit_cost": 900}])
+    by_item = {ln.item_id: ln for ln in await read_lines(engine, "2026-09-01", "2026-09-01")}
+    assert (by_item["i2"].unit_cost, by_item["i2"].tax_percentage) == (2000, 13)
+    assert by_item["i1"].unit_cost == 900  # nothing was frozen yet: the new cost is taken
 
 
 async def test_a_full_cache_clear_drops_the_month_checks(engine, db):

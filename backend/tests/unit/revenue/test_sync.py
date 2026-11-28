@@ -817,6 +817,12 @@ async def refresh_cash():
         await sync._refresh_cash(db)
 
 
+async def swept_now():
+    """The daily full listing is not due: the next run reads from the cursor."""
+    async with database.async_session() as db:
+        await store.drop_unlisted_payments(db, sync._utcnow(), "9999-12-31")
+
+
 def cash_kinds(zoho):
     return [c[0] for c in zoho.cash_calls]
 
@@ -863,6 +869,7 @@ async def test_payment_cursor_moves_per_page_and_a_capped_run_resumes_there(zoho
     assert len(payments) == sync.CASH_PAGE_CAP + 1  # two rows per page, one repeated at each boundary
     assert since == stamps[sync.CASH_PAGE_CAP]  # the last page's last row
     zoho.cash_calls.clear()
+    await swept_now()
     await refresh_cash()
     assert zoho.cash_calls[0] == ("payments", stamps[sync.CASH_PAGE_CAP], 1)
 
@@ -1017,6 +1024,53 @@ async def test_a_payment_deleted_in_books_is_dropped_and_the_others_still_read(z
     assert [p["paymentId"] for p in payments] == ["kept"]
     assert payments[0]["applications"] == [{"invoiceId": "i1", "amount": 100}]
     assert {c[1] for c in zoho.cash_calls if c[0] == "payment"} == {"gone", "kept"}
+
+
+async def test_a_payment_deleted_in_books_leaves_the_cache_at_the_next_full_listing(zoho, engine):
+    """A deletion is not a change, so the cursor never shows it: the daily full listing does."""
+    listed = [payment("gone", "2026-10-01T08:00:00-1000"), payment("kept", "2026-10-02T08:00:00-1000")]
+
+    async def pages(since, page):
+        return list(listed), False
+
+    zoho.payment_pages = pages
+    await refresh_cash()
+    listed.pop(0)
+    zoho.cash_calls.clear()
+    await refresh_cash()
+    assert zoho.cash_calls[0] == ("payments", "2025-10-01T10:00:00+0000", 1)  # from the start, not the cursor
+    assert [p["paymentId"] for p in (await cash_rows(engine))[0]] == ["kept"]
+    zoho.cash_calls.clear()
+    await refresh_cash()
+    assert zoho.cash_calls[0] == ("payments", "2026-10-02T08:00:00-1000", 1)  # swept today: the cursor again
+
+
+async def test_a_full_listing_cut_short_drops_nothing(zoho, engine, monkeypatch):
+    monkeypatch.setattr(sync, "SWEEP_PAGE_CAP", 1)
+    listed = [payment("p1", "2026-10-01T08:00:00-1000"), payment("p2", "2026-10-02T08:00:00-1000")]
+
+    async def pages(since, page):
+        return list(listed), False
+
+    zoho.payment_pages = pages
+    await refresh_cash()
+
+    async def more_pages(since, page):
+        return [payment("p2", "2026-10-02T08:00:00-1000")], True
+
+    zoho.payment_pages = more_pages
+    await refresh_cash()
+    assert [p["paymentId"] for p in (await cash_rows(engine))[0]] == ["p1", "p2"]
+
+
+async def test_a_month_report_that_cannot_be_read_stores_no_check(with_september, engine):
+    async def range_rows(from_date, to_date, page):
+        return [{"name": "a row without an item id"}], False
+
+    with_september.range_rows = range_rows
+    await sync.run_revenue_sync_batch()
+    assert (await sync.run_revenue_sync_batch())["checked"] is None
+    assert await checks(engine) == []
 
 
 async def test_an_invoice_gone_from_books_is_saved_with_no_share_and_not_asked_again(zoho, engine):

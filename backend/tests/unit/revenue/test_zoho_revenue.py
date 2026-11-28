@@ -77,7 +77,7 @@ async def test_sales_by_item_range_sends_the_range_and_page_without_group_by(asy
 
     def handler(request):
         seen.append(request)
-        return httpx.Response(200, json={"sales_by_item": rows, "page_context": {"has_more_page": False}})
+        return httpx.Response(200, json={"sales": rows, "page_context": {"has_more_page": False}})
 
     zoho_service.transport = _books(handler)
 

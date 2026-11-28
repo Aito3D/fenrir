@@ -1,3 +1,5 @@
+import { daysInMonth, orgToday } from "./dates";
+
 const FCP = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 const AXIS_NUMBER = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const THIN_SPACE = " ";
@@ -11,7 +13,8 @@ export function formatFcp(n: number): string {
 
 /** A monthly charge per minute of the current month, one decimal. */
 export function formatPerMinute(monthly: number, now = new Date()): string {
-  const minutes = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() * 1440;
+  const [y, m] = orgToday(now).split("-").map(Number);
+  const minutes = daysInMonth(y, m) * 1440;
   return `${(monthly / minutes).toFixed(1).replace(".", ",")} FCP/min`;
 }
 

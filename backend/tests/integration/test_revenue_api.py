@@ -643,14 +643,15 @@ async def test_refetch_needs_revenue_sync_and_a_closed_yyyy_mm_month(async_clien
 
 
 @pytest.mark.asyncio
-async def test_refetch_drops_the_months_days_and_check(async_client, revenue_db, tokens):
+async def test_refetch_reopens_the_months_days_and_drops_its_check(async_client, revenue_db, tokens):
     async with async_sessionmaker(revenue_db, expire_on_commit=False)() as db:
         await store.save_month_check(db, "2025-03", 1500, 1000, NOW)
     r = await async_client.post(f"{URL}/checks/2025-03/refetch", headers=tokens["sync"])
     assert r.json() == {"days": 1}
     async with store.snapshot(revenue_db) as conn:
-        assert await store.read_day_index(conn) == []
-        assert await store.read_lines(conn, "2025-03-01", "2025-03-31") == []
+        # Reopened, not deleted: the sync fetches the days again and the lines keep their frozen cost meanwhile.
+        assert [d.closed for d in await store.read_day_index(conn)] == [False]
+        assert await store.read_lines(conn, "2025-03-01", "2025-03-31") != []
         assert await store.read_month_checks(conn) == []
 
 
@@ -1186,7 +1187,9 @@ async def test_result_and_series_follow_the_fixed_accounts(async_client, revenue
     body = (await async_client.get(url, headers={**tokens["labor"], "If-None-Match": etag})).json()
     assert body["fixedMonthly"] == 80000
     assert body["charges"]["fixed"] == 80000 and body["charges"]["fixedEstimated"] == 0
-    assert body["months"][0]["fixed"] == 80000 and 0 < body["months"][-1]["fixed"] <= 80000
+    # A month before the costs begin has no labour or depreciation either: it carries no fixed costs.
+    assert all(m["fixed"] == (0 if m["partial"] else 80000) for m in body["months"][:-1])
+    assert 0 < body["months"][-1]["fixed"] <= 80000
     # Nothing entered this month yet: the usual rent is projected, apart.
     _zoho_books(monkeypatch, amount=0)
     await async_client.post(f"{FIXED}/refresh", headers=tokens["labor"])

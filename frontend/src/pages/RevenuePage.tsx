@@ -85,14 +85,6 @@ export interface RevenueCan {
   margin: boolean;
 }
 
-/** What the page hands every panel. */
-export interface RevenuePanelProps {
-  payload: RevenueResponse;
-  controls: RevenueControls;
-  setControls: (patch: Partial<RevenueControls>) => void;
-  can: RevenueCan;
-}
-
 type Zoom = Pick<RevenueControls, 'granularity' | 'range'>;
 
 const VIEW_KEYS: Record<RevenueView, string> = { evolution: 'evolution', clients: 'clients', produits: 'products', saison: 'seasonality', journal: 'journal' };
@@ -282,8 +274,11 @@ export function RevenuePage() {
   // Every view but « Évolution » shows one period (the window's last), so it steps one; the window itself
   // steps a whole month when a month is picked.
   const periodView = view !== 'evolution';
-  const stepBy = data ? (periodView ? data.granularity : stepGranularity(data.from, data.to, data.granularity, today)) : null;
-  const windowAt = (delta: number) => (data && stepBy ? shiftWindow(data.from, data.to, stepBy, delta, REVENUE_HISTORY_START, today) : null);
+  // Stepped from the window asked for, not the reply on screen: a second press before the reply lands moves on, and
+  // a reply of another granularity (a switch still loading) is never stepped.
+  const base = data && data.granularity === active.granularity ? (active.range.preset === 'custom' ? active.range : data) : null;
+  const stepBy = base && data ? (periodView ? data.granularity : stepGranularity(base.from, base.to, data.granularity, today)) : null;
+  const windowAt = (delta: number) => (base && stepBy ? shiftWindow(base.from, base.to, stepBy, delta, REVENUE_HISTORY_START, today) : null);
   const shift = (delta: number) => {
     const w = windowAt(delta);
     // Stepping out of a drill-down keeps its granularity: the window shown is the one stepped.
@@ -389,7 +384,7 @@ export function RevenuePage() {
     const a = document.createElement('a');
     a.href = href;
     // Named from the payload being exported, not the live controls (which may already hold the next query).
-    a.download = csvFileName(data.granularity, data.from, data.to, data.items?.length ?? 0, (data.brands?.length ?? 0) > 0,
+    a.download = csvFileName(data.granularity, windowFrom, data.to, data.items?.length ?? 0, (data.brands?.length ?? 0) > 0,
       isRevenueKind(data.kind) ? data.kind : null, isCustomerSegment(data.segment) ? data.segment : null);
     a.click();
     setTimeout(() => URL.revokeObjectURL(href), 0);
@@ -432,7 +427,10 @@ export function RevenuePage() {
   const lastBucket = data?.buckets[data.buckets.length - 1];
   const period = lastBucket && { from: lastBucket.start, to: lastBucket.end > today ? today : lastBucket.end };
   // What the control row names: the one period those views show, else the window.
-  const shown = (periodView && period) || { from: data?.from ?? '', to: data?.to ?? '' };
+  // The first column holds its whole bucket, whatever day the range was typed from: the window is named from there.
+  const firstStart = data?.buckets[0]?.start;
+  const windowFrom = firstStart ? (firstStart < REVENUE_HISTORY_START ? REVENUE_HISTORY_START : firstStart) : (data?.from ?? '');
+  const shown = (periodView && period) || { from: windowFrom, to: data?.to ?? '' };
   const filterParams = filterQuery(basketIds, active.brands, active.kind, active.segment);
   const views = REVENUE_VIEWS.filter((v) => v.id !== 'clients' || can.customers).map((v) => ({ id: v.id, label: t(`revenue.views.${VIEW_KEYS[v.id]}`) }));
 

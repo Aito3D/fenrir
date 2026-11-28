@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within, cleanup } from '@testing-library/react';
 import { ToastProvider } from '../../../contexts/ToastContext';
 import { setAuthToken } from '../../../api/client';
 import { RevenueTargets } from '../../../components/revenue/RevenueTargets';
@@ -221,6 +221,21 @@ describe('RevenueTargets', () => {
     const jan = input('January').closest('tr')!;
     expect(within(jan).getByText('1.650.000 FCP')).toBeInTheDocument();
     expect(within(jan).getByText('110 %')).toBeInTheDocument();
+  });
+
+  it('shows the year actual only when the page holds every month of the year so far', async () => {
+    const year = () => screen.getByText('Year').closest('tr')!;
+    setup({ actualByMonth: { '2026-01': 1_650_000 } });
+    await waitFor(() => expect(input('January').value).not.toBe(''));
+    // February to November are not in the page's window: summing January alone would read as a missed year.
+    expect(within(year()).queryByText('1.650.000 FCP')).toBeNull();
+    expect(within(year()).queryByText(/%/)).toBeNull();
+    cleanup();
+    const months = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`2026-${String(i + 1).padStart(2, '0')}`, 350_000]));
+    setup({ actualByMonth: months });
+    await waitFor(() => expect(input('January').value).not.toBe(''));
+    expect(within(year()).getByText('3.850.000 FCP')).toBeInTheDocument();
+    expect(within(year()).getByText('110 %')).toBeInTheDocument();
   });
 
   it('has no Actual HT column off the unfiltered month view', async () => {

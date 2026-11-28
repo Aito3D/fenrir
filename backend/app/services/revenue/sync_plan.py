@@ -48,6 +48,7 @@ def plan_revenue_sync(
 
 
 MONTH_RECHECK_AFTER = timedelta(hours=24)
+OLD_MONTH_RECHECK_AFTER = timedelta(days=30)
 
 
 def month_window(month: str, history_start: str) -> tuple[str, str]:
@@ -66,7 +67,8 @@ def plan_month_check(
     skip: frozenset[str] = frozenset(),
 ) -> str | None:
     """The closed, fully cached month to check against Zoho next: never checked (newest first), then one with a day
-    re-fetched since its check, then last month again once its check is a day old. `checks` maps month to checked_at."""
+    re-fetched since its check, then last month again once its check is a day old, then the month checked longest
+    ago once that is a month old. `checks` maps month to checked_at."""
     by_day = {d.day: d for d in days}
     complete: dict[str, list[DayRow]] = {}
     month = history_start[:7]
@@ -87,6 +89,10 @@ def plan_month_check(
     previous = _month_shift(today[:7], -1)
     if previous in complete and now - datetime.fromisoformat(checks[previous]) > MONTH_RECHECK_AFTER:
         return previous
+    # A closed day older than a week is never fetched again, so only a new check can see a late change in Books.
+    oldest = min(complete, key=lambda m: checks[m], default=None)
+    if oldest and now - datetime.fromisoformat(checks[oldest]) > OLD_MONTH_RECHECK_AFTER:
+        return oldest
     return None
 
 

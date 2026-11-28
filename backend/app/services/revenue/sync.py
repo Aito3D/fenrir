@@ -48,6 +48,8 @@ DAY_RETRY_CAP_5XX_S = 600
 STEP_RETRY_S = 6 * 3600  # a customer lookup, month check or cash detail read Zoho rejects
 FAILED_DAYS_SHOWN = 5
 CASH_PAGE_CAP = 10  # 2 000 payments a run; a capped run resumes from the cursor
+SWEEP_PAGE_CAP = 50  # the daily full listing: 10 000 payments
+PAYMENT_SWEEP_EVERY = timedelta(hours=24)
 UNPAID_STATUSES = ("unpaid", "overdue", "partially_paid")  # Books' statuses overlap: their union is safe
 
 
@@ -167,14 +169,20 @@ async def _check_month(db, month: str) -> None:
     """Zoho's salesbyitem total for the month's cached window against the cache's sum of every line."""
     from_date, to_date = month_window(month, REVENUE_HISTORY_START)
     zoho_amount = 0.0
+    read = seen = 0
     for page in range(1, MONTH_PAGE_CAP + 1):
         rows, more = await _paced(zoho_service.sales_by_item_range, db, from_date, to_date, page)
         # Read like the daily rows, so a row the cache would skip is skipped here too.
-        zoho_amount += sum(m["amount"] for m in merge_day_rows([{"sales": rows}])[0])
+        merged = merge_day_rows([{"sales": rows}])[0]
+        zoho_amount += sum(m["amount"] for m in merged)
+        read, seen = read + len(merged), seen + len(rows)
         if not more:
             break
     else:
         raise _DayTooLarge(f"Zoho sales report for {month} has more than {MONTH_PAGE_CAP} pages")
+    if seen and not read:
+        # A reply whose shape changed is not a month worth 0: no check is stored, the month waits like a refusal.
+        raise ZohoRequestRejected(f"Zoho sales report for {month} could not be read")
     await store.save_month_check(db, month, zoho_amount, await store.month_line_sum(db, month), _utcnow())
 
 
@@ -230,14 +238,22 @@ async def _refresh_cash(db) -> None:
     """Payments since the cursor, the unpaid invoices' balances, then a bounded number of detail reads."""
     today = org_today()
     async with store.snapshot() as conn:
-        since = await store.get_setting(conn, store.PAYMENTS_SINCE_KEY) or cash.cursor_start(today)
+        stored = await store.get_setting(conn, store.PAYMENTS_SINCE_KEY)
+        swept = await store.get_setting(conn, store.PAYMENTS_SWEPT_KEY)
+    started = _utcnow()
+    # A payment deleted in Books is not a change, so the cursor never shows it: once a day the whole window is
+    # listed again and what Books no longer returns is dropped.
+    sweep = stored is not None and (swept is None or started - datetime.fromisoformat(swept) > PAYMENT_SWEEP_EVERY)
+    since = stored if stored and not sweep else cash.cursor_start(today)
     page = 1
-    for _ in range(CASH_PAGE_CAP):
+    complete = False
+    for _ in range(SWEEP_PAGE_CAP if sweep else CASH_PAGE_CAP):
         rows, more = await _paced(zoho_service.list_customer_payments_page, db, since, page)
         rows = [r for r in rows if r.get("payment_id")]
         cursor = rows[-1].get("last_modified_time") if rows else None
         await store.save_payments(db, [_payment_row(r) for r in rows], cursor, _utcnow())
         if not more:
+            complete = True
             break
         # Keyset paging: a payment edited mid-run moves to the end of the list and would shift offsets. When a
         # whole page shares one timestamp the cursor cannot advance, so that `since` goes on by page offset.
@@ -245,6 +261,8 @@ async def _refresh_cash(db) -> None:
             since, page = cursor, 1
         else:
             page += 1
+    if sweep and complete:
+        await store.drop_unlisted_payments(db, started, f"{cash.last_months(today)[0]}-01")
     unpaid: dict[str, dict] = {}
     truncated = False
     for status in UNPAID_STATUSES:

@@ -76,7 +76,7 @@ function ItemRows({ bucket, filterParams, version, cols, margin }: { bucket: Rev
           <span role="cell" />
           <span role="cell" />
           {margin && <span role="cell" />}
-          {margin && <span role="cell" className={CELL}>{r.cost == null ? '—' : formatAmount(r.ht - r.cost)}</span>}
+          {margin && <span role="cell" className={CELL}>{r.cost == null ? '—' : formatAmount((r.costedHt ?? r.ht) - r.cost)}</span>}
           {margin && <span role="cell" />}
           <span role="cell" />
           <span role="cell" className={CELL}>{r.quantity}</span>

@@ -52,3 +52,11 @@ describe("compactAxis", () => {
     expect(compactAxis(-0.4)).toBe(`${MINUS}0`);
   });
 });
+
+describe("formatPerMinute", () => {
+  it("divides by the minutes of the org's month, not the browser's", async () => {
+    const { formatPerMinute } = await import("@/components/revenue/lib/format");
+    // 1 March 08:00 UTC is still 28 February in Tahiti: 28 days, not 31.
+    expect(formatPerMinute(40_320, new Date("2026-03-01T08:00:00Z"))).toBe("1,0 FCP/min");
+  });
+});

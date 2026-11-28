@@ -47,6 +47,13 @@ describe("paceSeries", () => {
     expect(p.previousTotal).toBeNull();
   });
 
+  it("totals last year's month over its own length across a leap year", () => {
+    const feb2024 = Array.from({ length: 29 }, (_, i) => d(`2024-02-${String(i + 1).padStart(2, "0")}`, 10));
+    expect(paceSeries("2025-02", [d("2025-02-01", 5)], feb2024, "ht", null).previousTotal).toBe(290);
+    const feb2027 = feb2024.slice(0, 28).map((x) => ({ ...x, day: x.day.replace("2024", "2027") }));
+    expect(paceSeries("2028-02", [d("2028-02-01", 5)], feb2027, "ht", null).previousTotal).toBe(280);
+  });
+
   it("drops the target in TTC and reads TTC figures", () => {
     const p = paceSeries("2026-02", [d("2026-02-01", 10)], [], "ttc", 500);
     expect(p.days).toBe(28);

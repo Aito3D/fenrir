@@ -76,6 +76,12 @@ describe('useRevenueResource', () => {
     expect(result.current).toMatchObject({ data: { u: 'a' }, dataUrl: '/a' });
     rerender({ url: '/b', v: 2 });
     await waitFor(() => expect(result.current.error).toBe('down'));
-    expect(result.current).toMatchObject({ data: { u: 'a' }, dataUrl: '/a', loading: false });
+    // Another url's figures are not kept under a failed load: a panel would show the period before as this one.
+    expect(result.current).toMatchObject({ data: null, dataUrl: null, loading: false });
+    // Back on the first url the data is fetched in full: the ETag went with the data it stood for.
+    answers['/a'] = [json({ u: 'a2' }, '"a2"')];
+    rerender({ url: '/a', v: 2 });
+    await waitFor(() => expect(result.current.data).toEqual({ u: 'a2' }));
+    expect(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.headers).not.toHaveProperty('If-None-Match');
   });
 });

@@ -332,17 +332,6 @@ export interface ReviewResponse {
   decided: DecidedRow[];
 }
 
-export interface SyncResponse {
-  sync: RevenueSyncStatus;
-}
-
-/** The POST /sync result: the batch figures plus the fresh status. */
-export interface SyncBatchResponse extends SyncResponse {
-  fetched: number;
-  pending: number;
-  days: string[];
-  customers: number;
-}
 
 export interface YoyResponse {
   years: YoyYear[];
