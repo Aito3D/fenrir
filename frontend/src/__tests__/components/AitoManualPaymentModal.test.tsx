@@ -63,6 +63,18 @@ describe('ManualPaymentModal', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
+  it('refuses an amount typed with a thousands separator instead of reading it as a decimal', async () => {
+    const spy = vi.spyOn(api, 'recordAitoManualPayment');
+    render(<ManualPaymentModal project={makeProject()} document={quote} onClose={() => {}} />);
+    const amount = screen.getByLabelText('Amount');
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '12.000'); // twelve thousand, not 12
+    await userEvent.click(screen.getByRole('button', { name: 'Record' }));
+    expect(screen.getByText('Enter a whole amount above zero')).toBeInTheDocument();
+    expect(spy).not.toHaveBeenCalled();
+    expect(amount).toHaveValue('12.000');
+  });
+
   it('translates a refusal by its code and keeps the server message for a code it has no string for', async () => {
     const spy = vi.spyOn(api, 'recordAitoManualPayment').mockRejectedValue(new ApiError('Amount exceeds the invoice balance of 23000', 422, 'amount_above_balance'));
     render(<ManualPaymentModal project={makeProject()} document={invoice} onClose={() => {}} />);

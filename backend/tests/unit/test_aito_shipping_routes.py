@@ -440,3 +440,15 @@ async def test_lta_patch_succeeds_when_books_fails(async_client, resolved_catalo
     response = await async_client.patch(f"/api/v1/aito/{project_id}", json={"shipping_lta": "123"})
     assert response.status_code == 200
     assert response.json()["shipping_lta"] == "123"
+
+
+async def test_a_shipment_cannot_change_on_an_invoiced_card(async_client, resolved_catalogue, db_session):
+    """The locked estimate would drop the change silently; the recipient's name is still correctable."""
+    project_id = await _invoiced(async_client, db_session)
+
+    removed = await async_client.patch(f"/api/v1/aito/{project_id}", json={"shipping_island": None})
+    repriced = await async_client.patch(f"/api/v1/aito/{project_id}", json={"shipping_price": 1.0})
+    renamed = await async_client.patch(f"/api/v1/aito/{project_id}", json={"shipping_first_name": "Moana"})
+
+    assert (removed.status_code, repriced.status_code) == (409, 409)
+    assert renamed.status_code == 200 and renamed.json()["shipping_island"] == SHIPPING["shipping_island"]

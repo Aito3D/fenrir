@@ -977,3 +977,34 @@ async def test_islands_sorted_by_count_with_pickup_last(async_client, db_session
         {"island": "huahine", "count": 1, "shipping_total": 2000},
         {"island": None, "count": 1, "shipping_total": 0},
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_declined_quote_is_not_a_delivery(async_client, db_session):
+    """Declining files the card in Done; it was never delivered and has no lead time."""
+    a = await _create(async_client)
+    b = await _create(async_client)
+    for pid in (a, b):
+        await _move_event(db_session, pid, "project.created", "2026-03-02 10:00:00")
+        await _event(db_session, pid, "stage.changed", "2026-03-06 10:00:00", changes=_stage("waiting", "done"))
+        await _set(db_session, pid, created_at="2026-03-02 10:00:00", board_column="done")
+    await _set(db_session, b, quote_status="declined")
+
+    r = await async_client.get(STATS, params={"date_from": "2026-03-01", "date_to": "2026-03-10"})
+    tp = r.json()["throughput"]
+    assert (tp["done"], tp["lead_days"]) == (1, 4.0)
+
+
+@pytest.mark.asyncio
+async def test_walk_ins_sharing_the_default_contact_are_not_returning_clients(async_client, db_session):
+    from backend.app.api.routes.settings import set_setting
+
+    await set_setting(db_session, "zoho_default_contact_id", "walkin")
+    await db_session.commit()
+    first = await _create(async_client, client_id="walkin")
+    second = await _create(async_client, client_id="walkin")
+    await _set(db_session, first, created_at="2026-03-02 10:00:00")
+    await _set(db_session, second, created_at="2026-03-03 10:00:00")
+
+    clients = (await async_client.get(STATS)).json()["clients"]
+    assert (clients["new"], clients["returning"]) == (2, 0)

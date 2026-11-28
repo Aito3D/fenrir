@@ -841,7 +841,8 @@ async def _apply_rules(db: AsyncSession, project: AitoProject, summary: TaskSumm
     source_rows = await _active_in_column(db, source, exclude_id=project.id)
     project.board_column = column
     _stamp_done_at(project, column)
-    project.position = len(destination_rows)
+    # Not the count: trashing leaves gaps, and a card numbered by count would land before the last one.
+    project.position = max((row.position for row in destination_rows), default=-1) + 1
     for index, row in enumerate(source_rows):
         row.position = index
 
@@ -4524,6 +4525,15 @@ async def update_project(
     # without resending the other three — the merged row is what has to be
     # consistent, not the payload.
     shipping = _validated_shipping(fields, rates, current=project)
+    if (
+        shipping is not None
+        and project.quote_invoiced
+        # What makes the quote's shipping line. The recipient's name and phone can still be corrected.
+        and any(shipping[k] != getattr(project, k) for k in ("shipping_island", "shipping_service", "shipping_price"))
+    ):
+        # The estimate is locked: the worker would drop the change without a word and the card would show a
+        # shipment the invoice does not bill.
+        raise HTTPException(status_code=409, detail="This project has been invoiced — its shipment cannot change")
     if shipping is not None:
         was_shipping = project.shipping_island is not None
         for key, value in shipping.items():
@@ -5192,7 +5202,9 @@ async def set_project_priority(
             changes=[{"field": "priority", "from": previous, "to": payload.priority}],
         )
         _mark_pending_if_ours(project)
-        await db.commit()
+        # Bumps the requeue marker and wakes the worker: a bare commit left Books on the old surcharge until the
+        # next full tick, and a push already in flight settled the card as synced with it.
+        await _commit_and_wake(db, project.quote_sync_state == "pending", project.id)
         await _broadcast_changed("priority", project.id, _actor(current_user))
         await db.refresh(project)
 
@@ -5799,7 +5811,7 @@ async def restore_project(
     await _reject_duplicate_quote(db, project.quote_id, exclude_id=project.id)
     # Compute the append position before flipping status: autoflush would otherwise
     # include this row in its own column's active count.
-    position = len(await _active_in_column(db, project.board_column))
+    position = max((row.position for row in await _active_in_column(db, project.board_column)), default=-1) + 1
     project.status = "active"
     project.position = position
     _mark_pending_if_ours(project)

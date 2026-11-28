@@ -90,6 +90,9 @@ ABANDONED_RESERVATION_SECONDS = 600
 _TICK_SECONDS = 300
 _MAX_BACKOFF_TICKS = 6
 _DEAD_STATUSES = frozenset({"failed", "cancelled", "expired"})
+# `processing`: the client's card was accepted and OSB has not settled the money yet (up to a day). Still polled,
+# still blocks a second collection, and can be neither cancelled nor replaced.
+OPEN_STATUSES = frozenset({"pending", "processing"})
 _CLOSED_QUOTE_STATUSES = frozenset({"declined", "expired"})
 # time.monotonic() until which the whole reconciler stands down after a 429.
 _throttled_until: float | None = None
@@ -252,7 +255,7 @@ def needs_action(row: AitoPaymentLink | None, wanted: Wanted | None, today: date
         return wanted is not None
     if row.heimdall_id is None:
         return True  # a reservation is always completed
-    if row.status == "paid":
+    if row.status in ("paid", "processing"):
         return False
     if row.status in _DEAD_STATUSES:
         return wanted is not None
@@ -406,11 +409,11 @@ async def _became_paid(db: AsyncSession, row: AitoPaymentLink, *, now: datetime)
             },
         )
         if kind == "quote":
-            from backend.app.services.aito_quote_status import accept_quote
+            from backend.app.services.aito_quote_status import accept_or_notify
 
             project = await db.get(AitoProject, project_id)
             if project is not None and project.status == "active":
-                await accept_quote(
+                await accept_or_notify(
                     db, project, source="payment_link", detail={"amount": amount, "reference": reference}
                 )
         await db.commit()
@@ -549,6 +552,10 @@ async def _cancel(
                 # return with pending writes for someone else to trip over.
                 await db.commit()
             return True  # money wins over the cancel we were attempting
+        if row.status == "processing":
+            # The card was accepted: recording a cancel here would let the caller collect the same money again.
+            await db.commit()
+            raise
     if record_event:
         assert project is not None  # an order row (no project) always passes record_event=False
         await record(
@@ -740,7 +747,7 @@ async def reconcile_project(
             await db.commit()
             await _create(db, project, wanted, now=now, kind="payment_link.replaced", extra_detail={"reason": reason})
             return False
-        if row.status == "paid":
+        if row.status in ("paid", "processing"):
             return False
         if row.status in _DEAD_STATUSES:
             if wanted is not None:
@@ -1143,7 +1150,7 @@ async def _run_pass(
             pending = (
                 select(AitoPaymentLink.id)
                 .where(
-                    AitoPaymentLink.status == "pending",
+                    AitoPaymentLink.status.in_(OPEN_STATUSES),
                     AitoPaymentLink.superseded_at.is_(None),
                     AitoPaymentLink.heimdall_id.is_not(None),
                 )
@@ -1304,7 +1311,7 @@ async def create_invoice_link(
         existing = await current_link(db, project_id, kind="invoice")
         if existing is not None and existing.heimdall_id is None and existing.status == "pending":
             return existing  # replay the reservation under its own key
-        if existing is not None and existing.status == "pending":
+        if existing is not None and existing.status in OPEN_STATUSES:
             raise InvoiceLinkExists("A payment link is already open for this invoice")
         fresh = AitoPaymentLink(
             project_id=project_id,
@@ -1331,7 +1338,7 @@ async def create_invoice_link(
             # already knows — never a 500 on the Create-link button.
             await db.rollback()
             winner = await current_link(db, project_id, kind="invoice")
-            if winner is not None and winner.status == "pending":
+            if winner is not None and winner.status in OPEN_STATUSES:
                 raise InvoiceLinkExists("A payment link is already open for this invoice") from exc
             raise
     try:
@@ -1388,7 +1395,7 @@ async def create_order_invoice_link(
         existing = await current_link(db, scope, kind=None)
         if existing is not None and existing.heimdall_id is None and existing.status == "pending":
             return existing  # replay the reservation under its own key
-        if existing is not None and existing.status == "pending":
+        if existing is not None and existing.status in OPEN_STATUSES:
             raise InvoiceLinkExists("A payment link is already open for this order")
         fresh = AitoPaymentLink(
             **scope_columns(scope),
@@ -1410,7 +1417,7 @@ async def create_order_invoice_link(
         except IntegrityError as exc:
             await db.rollback()
             winner = await current_link(db, scope, kind=None)
-            if winner is not None and winner.status == "pending":
+            if winner is not None and winner.status in OPEN_STATUSES:
                 raise InvoiceLinkExists("A payment link is already open for this order") from exc
             raise
     try:

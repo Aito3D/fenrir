@@ -93,6 +93,8 @@ async def _reconcile_listings(db: AsyncSession, settings: OrderBoardSettings) ->
     marked = set(
         (await db.execute(select(OrderBoardDoc.zoho_id).where(OrderBoardDoc.kind == "alert_new"))).scalars().all()
     )
+    # An order with a customer tracking link keeps its stored copy: the public page is built from it.
+    tracked = set((await db.execute(select(OrderBoardDoc.zoho_id).where(OrderBoardDoc.kind == "track"))).scalars())
     listed: set[tuple[str, str]] = set()
     for kind, id_field, fields, headers in listings:
         for header in headers:
@@ -108,7 +110,8 @@ async def _reconcile_listings(db: AsyncSession, settings: OrderBoardSettings) ->
                 continue
             if not candidate:
                 doc.header = header
-                if not (kind == "salesorder" and _is_finished(header)) or _drop_archived_detail(doc):
+                kept = kind == "salesorder" and key[1] in tracked and header.get("status") not in ("draft", "void")
+                if not kept and (not (kind == "salesorder" and _is_finished(header)) or _drop_archived_detail(doc)):
                     doc.detail = None
                 doc.pending = False
             elif doc.detail is None or any(doc.header.get(f) != header.get(f) for f in fields):

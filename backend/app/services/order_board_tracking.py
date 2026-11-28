@@ -183,6 +183,10 @@ async def compute(db: AsyncSession, token: str, now: datetime) -> tuple[str, dic
     row = await sync.find_board_row(db, salesorder_id)
     if row is None:  # off the board: only a finished order still has a page
         finished = next(iter(await sync._finished_docs(db, salesorder_id)), None)
+        if finished is None:  # still open but too old for the board: the pass keeps a tracked order's copy
+            finished = await sync.find_stored(db, salesorder_id)
+            if finished is not None and finished.header.get("status") in ("draft", "void"):
+                finished = None
         if finished is None or not finished.detail:
             return None
         row = order_row(finished.detail, {}, now.date())

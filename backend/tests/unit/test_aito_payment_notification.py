@@ -162,3 +162,28 @@ async def test_payment_notification_reaches_provider_through_real_fan_out(db_ses
         source="payment_link",
     )
     assert len(got) == 1 and got[0][0] == "hook"
+
+
+@pytest.mark.asyncio
+async def test_money_on_an_already_accepted_quote_is_still_announced(db_session, monkeypatch):
+    from backend.app.services.aito_quote_status import accept_or_notify
+
+    p = AitoProject(
+        description="x",
+        board_column="devis",
+        position=0,
+        status="active",
+        quote_status="accepted",
+        quote_number="DEV-1",
+    )
+    db_session.add(p)
+    await db_session.commit()
+    await db_session.refresh(p)
+    called = []
+
+    async def spy(db, **kw):
+        called.append(kw)
+
+    monkeypatch.setattr(notification_service, "on_aito_payment_received", spy)
+    await accept_or_notify(db_session, p, source="terminal", detail={"amount": 5000, "reference": "DEV-1"})
+    assert [(c["amount"], c["source"]) for c in called] == [(5000, "terminal")]

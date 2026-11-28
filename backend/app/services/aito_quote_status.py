@@ -173,22 +173,36 @@ async def accept_quote(
         source=source,
         detail=detail,
     )
-    notify = None
-    if source != "user":
-        notify = {
-            "project_id": project.id,
-            "client_name": project.client_name,
-            "reference": (detail or {}).get("reference") or project.quote_number,
-            "amount": (detail or {}).get("amount") or 0,
-            "currency": "XPF",
-            "source": source,
-        }
+    notify = _payment_notice(project, source, detail) if source != "user" else None
     await push_quote_status(db, project, "accepted")
     if notify is not None:
-        try:
-            from backend.app.services.notification_service import notification_service
-
-            await notification_service.on_aito_payment_received(db, **notify)
-        except Exception:  # noqa: BLE001 — a notification must never undo an acceptance
-            logger.warning("payment notification failed for project %s", notify["project_id"], exc_info=True)
+        await _send_payment_notice(db, notify)
     return True
+
+
+def _payment_notice(project: AitoProject, source: str, detail: dict | None) -> dict:
+    return {
+        "project_id": project.id,
+        "client_name": project.client_name,
+        "reference": (detail or {}).get("reference") or project.quote_number,
+        "amount": (detail or {}).get("amount") or 0,
+        "currency": "XPF",
+        "source": source,
+    }
+
+
+async def _send_payment_notice(db: AsyncSession, notify: dict) -> None:
+    try:
+        from backend.app.services.notification_service import notification_service
+
+        await notification_service.on_aito_payment_received(db, **notify)
+    except Exception:  # noqa: BLE001 — a notification must never undo an acceptance or a recorded payment
+        logger.warning("payment notification failed for project %s", notify["project_id"], exc_info=True)
+
+
+async def accept_or_notify(db: AsyncSession, project: AitoProject, *, source: str, detail: dict) -> None:
+    """`accept_quote` for money that just arrived: when the quote was already accepted (a verbal OK, then the
+    deposit) nothing is accepted, and the payment is still announced."""
+    notify = _payment_notice(project, source, detail)  # read before accept_quote, whose failed push expires the row
+    if not await accept_quote(db, project, source=source, detail=detail):
+        await _send_payment_notice(db, notify)

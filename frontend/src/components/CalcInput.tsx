@@ -21,6 +21,9 @@ interface CalcInputProps extends NativeInputProps {
   /** Keyboard shown before the user asks for the full one: 'numeric' for
    *  whole-number fields. */
   inputMode?: 'decimal' | 'numeric';
+  /** A whole-number money field: a number typed with a `.` or `,` goes to the owner as typed, for it to refuse,
+   *  instead of as its decimal reading ("12.000" meant twelve thousand, not 12). */
+  wholeOnly?: boolean;
   /** Classes for the positioning wrapper — e.g. `flex-1 min-w-0` inside a flex row. */
   wrapperClassName?: string;
 }
@@ -45,6 +48,7 @@ export function CalcInput({
   onValueChange,
   normalize = (n) => n,
   inputMode = 'decimal',
+  wholeOnly = false,
   wrapperClassName = '',
   className = '',
   style,
@@ -141,7 +145,7 @@ export function CalcInput({
             return;
           }
           const parsed = evaluateExpression(raw);
-          if (parsed?.literal) onValueChange(String(parsed.value));
+          if (parsed?.literal) onValueChange(wholeOnly && /[.,]/.test(raw) ? raw : String(parsed.value));
         }}
         onBlur={(e) => {
           if (!togglingKeyboard.current) flushSync(commit);

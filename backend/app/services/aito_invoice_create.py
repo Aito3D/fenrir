@@ -252,6 +252,12 @@ async def plan_invoice(db: AsyncSession, project: AitoProject) -> InvoicePlan:
     """
     estimate = await zoho_service.get_estimate(db, project.quote_id or "")
     retainers = await customer_credits(db, estimate)
+    if str(estimate.get("customer_id") or "") == (await zoho_service.get_default_contact(db))[0]:
+        # The walk-in contact is shared by strangers: only this quote's own deposits are spent, never a
+        # deposit another walk-in paid on theirs.
+        from backend.app.services.aito_invoice_sweep import linked_credits  # imports this module
+
+        retainers = linked_credits(estimate, retainers, project.quote_number)
     return InvoicePlan(
         estimate=estimate,
         estimate_id=str(estimate.get("estimate_id") or project.quote_id or ""),
@@ -297,6 +303,11 @@ def build_invoice_payload(plan: InvoicePlan) -> dict:
     }
     for key in ("currency_id", "is_inclusive_tax", "discount_type", "is_discount_before_tax"):
         if plan.estimate.get(key) not in (None, ""):
+            payload[key] = plan.estimate[key]
+    # The rest of what decides the total, when the quote was given one in Books. Omitted when zero, like a line's
+    # discount: Books echoes 0 on every estimate.
+    for key in ("discount", "adjustment", "adjustment_description", "shipping_charge"):
+        if plan.estimate.get(key) and plan.estimate[key] not in ("0", "0.00", "0.00%"):
             payload[key] = plan.estimate[key]
     return payload
 

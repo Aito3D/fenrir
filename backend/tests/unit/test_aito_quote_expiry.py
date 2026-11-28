@@ -263,3 +263,50 @@ async def test_trigger_b_acceptance_survives_a_failed_books_push(db_session, mon
     # The push failed, so Books has NOT confirmed — but that is not a sync
     # error, and the card must not be painted as one.
     assert p.quote_sync_state != "error"
+
+
+@pytest.mark.asyncio
+async def test_sweep_does_not_re_accept_a_quote_the_operator_unaccepted(db_session, monkeypatch):
+    """The deposit is still paid after an unaccept: accepting on it again every tick would undo the operator."""
+    from backend.app.services.aito_quote_status import apply_quote_decision
+
+    await _configure_zoho(db_session)
+    p = AitoProject(
+        description="x",
+        board_column="devis",
+        position=0,
+        status="active",
+        client_id="z1",
+        quote_id="EST1",
+        quote_number="DEV-1",
+        quote_total=10000.0,
+        quote_status="sent",
+        quote_sync_state="idle",
+    )
+    db_session.add(p)
+    await db_session.commit()
+    await db_session.refresh(p)
+    await apply_quote_decision(db_session, p, "accepted", actor_class="user", actor_name="paul", source="user")
+    await apply_quote_decision(db_session, p, "sent", actor_class="user", actor_name="paul", source="user")
+    await db_session.commit()
+
+    async def fake_get_estimate(db, estimate_id):
+        return {
+            "estimate_id": "EST1",
+            "status": "sent",
+            "total": 10000,
+            "is_inclusive_tax": True,
+            "retainerinvoices": [{"status": "paid", "total": 10000}],
+            "last_modified_time": "x",
+        }
+
+    async def ok(db, estimate_id, target, current=None):
+        return None
+
+    monkeypatch.setattr(zoho_service, "get_estimate", fake_get_estimate)
+    monkeypatch.setattr(zoho_service, "advance_estimate_status", ok)
+    monkeypatch.setattr(zoho_service, "books_app_url", ok)
+    await aito_quote_sync.sync_project(db_session, p)
+    await db_session.refresh(p)
+    assert p.retainer_paid_total == 10000.0
+    assert p.quote_status == "sent"

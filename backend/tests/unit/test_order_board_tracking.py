@@ -470,3 +470,13 @@ def test_the_order_page_is_served_with_the_tracking_pages_noindex_header():
     from backend.app.main import _is_tracking_page
 
     assert _is_tracking_page("t/o/K7F3XQ") and _is_tracking_page("T/O/k7f3xq")
+
+
+@pytest.mark.asyncio
+async def test_an_open_order_too_old_for_the_board_keeps_its_page(async_client, db_session, zoho):  # noqa: F811
+    """The customer was texted the link; the order falling off the board by age must not turn it into a 404."""
+    await _synced(db_session, zoho, order(1, age=10))
+    code = await tracking.ensure_token(db_session, "so1")
+    await _synced(db_session, zoho, order(1, age=400))  # past the board's 365 days, still waiting
+
+    assert (await _open(async_client, code)).status_code == 200

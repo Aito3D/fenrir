@@ -232,6 +232,8 @@ export function ShippingCard({
   };
 
   if (project.shipping_island === null && !editing) {
+    // An invoiced quote is locked: the server refuses a shipment the invoice would not bill.
+    if (project.quote_invoiced) return null;
     return (
       <button
         type="button"
@@ -275,7 +277,7 @@ export function ShippingCard({
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
-            <HoldButton
+            {!project.quote_invoiced && <HoldButton
               onHold={remove}
               durationMs={500}
               disabled={shippingMutation.isPending}
@@ -286,7 +288,7 @@ export function ShippingCard({
               className="inline-flex items-center justify-center rounded-md p-1 text-bambu-gray hover:bg-red-400/10 hover:text-red-400 data-[holding=true]:text-red-400"
             >
               <Trash2 className="h-3.5 w-3.5" />
-            </HoldButton>
+            </HoldButton>}
           </div>
         )}
       </div>

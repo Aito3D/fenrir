@@ -1068,12 +1068,12 @@ class ZohoService:
 
     # --- Order Board: read-only listings of sales orders, purchase orders and stock ---
 
-    async def _list_all(self, db: AsyncSession, path: str, key: str) -> list[dict]:
+    async def _list_all(self, db: AsyncSession, path: str, key: str, params: dict | None = None) -> list[dict]:
         """Every row of a Books listing, 200 per page."""
         rows: list[dict] = []
         # shortcut: stops at 50 pages (10,000 documents), raise it if the org outgrows that
         for page in range(1, 51):
-            body = await self._request(db, "GET", path, params={"page": page, "per_page": 200})
+            body = await self._request(db, "GET", path, params={**(params or {}), "page": page, "per_page": 200})
             rows += body.get(key) or []
             if not (body.get("page_context") or {}).get("has_more_page"):
                 break
@@ -1806,13 +1806,11 @@ class ZohoService:
         ``list_project_invoices``: Books reads an empty filter as no filter
         and answers with the org's entire payment list.
 
-        First page only. Books pages at 200 rows and a single customer with
-        more payments than that is not a case this shop has.
+        Every page: the shared walk-in contact does pass Books' 200 rows.
         """
         if not customer_id:
             return []
-        payload = await self._request(db, "GET", "/customerpayments", params={"customer_id": customer_id})
-        return list(payload.get("customerpayments") or [])
+        return await self._list_all(db, "/customerpayments", "customerpayments", {"customer_id": customer_id})
 
     async def list_customer_retainers(self, db: AsyncSession, customer_id: str) -> list[dict]:
         """The customer's retainer invoices, summarised (id, number, status,
@@ -1822,8 +1820,7 @@ class ZohoService:
         """
         if not customer_id:
             return []
-        payload = await self._request(db, "GET", "/retainerinvoices", params={"customer_id": customer_id})
-        return list(payload.get("retainerinvoices") or [])
+        return await self._list_all(db, "/retainerinvoices", "retainerinvoices", {"customer_id": customer_id})
 
     async def set_retainer_reference(self, db: AsyncSession, retainer_invoice_id: str, reference_number: str) -> dict:
         """Write a retainer invoice's ``reference_number`` — how the panel ties

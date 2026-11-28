@@ -44,7 +44,7 @@ class AitoPaymentLink(Base):
     # ISO calendar day the link ends (Heimdall closes it at 23:59:59.999 UTC).
     expires_on: Mapped[str] = mapped_column(String(10), nullable=False)
     url: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    # Heimdall's unified status: pending | paid | failed | cancelled | expired.
+    # Heimdall's unified status: pending | processing (card accepted, not settled) | paid | failed | cancelled | expired.
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending")
     paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

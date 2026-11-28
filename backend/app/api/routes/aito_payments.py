@@ -53,6 +53,7 @@ from backend.app.services.aito_manual_payments import (
 )
 from backend.app.services.aito_payment_documents import DocumentMismatch, resolve_document
 from backend.app.services.aito_payment_links import (
+    OPEN_STATUSES,
     InvoiceLinkExists,
     QuoteLinkManaged,
     cancel_invoice_link,
@@ -151,6 +152,16 @@ def _heimdall_refusal(e: HeimdallUpstreamError, *, invalid_code: str = "amount_a
     return _refuse(502, "upstream", str(e))
 
 
+async def _refuse_open_invoice_link(db: AsyncSession, project_id: int, document_kind: str) -> None:
+    """409 `link_exists` while the invoice has a live link: the client holds its URL and could pay the same money
+    twice. Quote links are left to the reconciler, which shrinks them as deposits land."""
+    if document_kind != "invoice":
+        return
+    link = await current_link(db, project_id, kind="invoice")
+    if link is not None and link.heimdall_id is not None and link.status in OPEN_STATUSES:
+        raise _refuse(409, "link_exists", "A payment link is already open for this invoice")
+
+
 @router.post(
     "/{project_id}/terminal-payment",
     response_model=AitoTerminalPaymentView,
@@ -172,6 +183,7 @@ async def start_terminal_payment_route(
         # The deposit is moot once the job is billed: collect on the invoice.
         raise _refuse(409, "quote_invoiced", "This quote is invoiced: collect the invoice balance instead")
     document = await _document(db, project, body.document_kind, body.document_id)
+    await _refuse_open_invoice_link(db, project_id, body.document_kind)
     try:
         row = await start_terminal_payment(
             db, project, document=document, amount=body.amount, actor_name=_actor(current_user), now=_now()
@@ -220,6 +232,7 @@ async def record_manual_payment_route(
         # The deposit is moot once the job is billed: collect on the invoice.
         raise _refuse(409, "quote_invoiced", "This quote is invoiced: collect the invoice balance instead")
     document = await _document(db, project, body.document_kind, body.document_id)
+    await _refuse_open_invoice_link(db, project_id, body.document_kind)
     try:
         await record_manual_payment(
             db,
@@ -299,9 +312,7 @@ async def create_invoice_payment_link(
     # editing the amount, so it is checked before the balance cap (spec
     # §6.2). create_invoice_link's own InvoiceLinkExists guard stays as the
     # backstop for the other cases (an in-flight reservation, a replay).
-    existing = await current_link(db, project_id, kind="invoice")
-    if existing is not None and existing.heimdall_id is not None and existing.status == "pending":
-        raise _refuse(409, "link_exists", "A payment link is already open for this invoice")
+    await _refuse_open_invoice_link(db, project_id, "invoice")
     if document.balance is not None and body.amount > document.balance:
         raise _refuse(422, "amount_above_balance", f"Amount exceeds the invoice balance of {document.balance}")
     try:

@@ -2103,3 +2103,21 @@ async def test_poll_open_serves_nothing_by_default(db_session):
     heimdall_service._transport = httpx.MockTransport(handler)
     assert await svc.poll_open_terminal_payments(db_session, now=NOW + timedelta(minutes=5)) == 1
     assert seen == ["h-1"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_booking_retried_at_heimdall_is_adopted_on_a_forced_refresh(db_session, monkeypatch):
+    p = await _project(db_session)
+    row = await _open_quote_charge(
+        db_session, p.id, status="paid", settled_at=NOW, booking_status="failed", booking_error="Books said no"
+    )
+
+    async def fake_get(db, heimdall_id):
+        return _paid_view(booking_status="booked", zoho_payment_id="zp-9")
+
+    monkeypatch.setattr(heimdall_service, "get_payment", fake_get)
+    await svc.refresh_terminal_payment(db_session, row, now=NOW + timedelta(minutes=5))
+    assert row.booking_status == "failed"  # the sweep's unforced read leaves it alone
+
+    await svc.refresh_terminal_payment(db_session, row, now=NOW + timedelta(minutes=5), force=True)
+    assert row.booking_status == "booked" and row.zoho_payment_id == "zp-9"

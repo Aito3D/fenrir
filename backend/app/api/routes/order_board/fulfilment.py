@@ -29,7 +29,7 @@ from backend.app.services import (
     order_board_actions,
     order_board_sync,
 )
-from backend.app.services.zoho import zoho_service
+from backend.app.services.zoho import ZohoAmbiguous, ZohoUnreachable, zoho_service
 
 
 class ParcelLine(BaseModel):
@@ -433,6 +433,7 @@ async def send_invoice_email(
         ),
         db=db,
         salesorder_id=salesorder_id,
+        keep_armed=(ZohoUnreachable, ZohoAmbiguous),  # a gateway page does not say Books did not send it
     )
     _logged(user, salesorder_id, "invoice_email")
     return {"board": await order_board_sync.read_board(db)}

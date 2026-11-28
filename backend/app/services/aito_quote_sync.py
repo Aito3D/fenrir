@@ -1129,6 +1129,7 @@ async def _reconcile_status(db: AsyncSession, project: AitoProject, estimate: di
     await db.refresh(project)
     status = estimate.get("status") if estimate.get("status") is not None else ""
     if project.status == "deleted":
+        requeue_marker = _requeue_marker_for(project.id)  # a Restore during the decline below bumps it
         if status != "declined":
             project.quote_status_before_trash = status
             # Persisted BEFORE the decline call, not after: set_estimate_status
@@ -1164,9 +1165,11 @@ async def _reconcile_status(db: AsyncSession, project: AitoProject, estimate: di
             # Direct assignment, not adopt_quote_status: a decline never stamps.
             project.quote_status = "declined"
             _clear_block(project)
-        project.quote_sync_state = "idle"
-        project.quote_sync_error = None
-        project.quote_sync_failures = 0
+        if _requeue_marker_for(project.id) == requeue_marker:
+            project.quote_sync_state = "idle"
+            project.quote_sync_error = None
+            project.quote_sync_failures = 0
+        # else: restored meanwhile and left pending, so the next pass takes the quote out of 'declined' again
         return True
     restore_target = _RESTORE_TARGET.get(project.quote_status_before_trash or "")
     if status == "declined" and restore_target is not None:
@@ -1630,6 +1633,8 @@ class _SyncAttempt:
     previous_sync_error: str | None
     sync_failures_before: int
     push_path: bool
+    # `_requeue_marker_for` at the start: an edit committed since then must not be settled 'idle' over.
+    requeue_marker: int = 0
 
 
 async def sync_project(
@@ -1695,6 +1700,7 @@ async def sync_project(
         previous_sync_error=previous_sync_error,
         sync_failures_before=sync_failures_before,
         push_path=push_path,
+        requeue_marker=_requeue_marker_for(project_id),
     )
     try:
         # Swept, not pending: reconcile status and nothing else. Emphatically
@@ -1921,7 +1927,12 @@ async def _sync_reconcile(
     # same async-unsafe lazy reload that helper's own docstring warns
     # against. Neither column changes between that snapshot and here on
     # any path that reaches this line, so it is still accurate.
-    if attempt.already_in_error and attempt.sync_failures_before >= SYNC_FAILURE_LIMIT:
+    if (
+        attempt.already_in_error
+        and attempt.sync_failures_before >= SYNC_FAILURE_LIMIT
+        # An edit that landed during the reads above left the card pending: settling it would lose the edit.
+        and _requeue_marker_for(attempt.project_id) == attempt.requeue_marker
+    ):
         # A card that still owes Books its customer (a transfer whose
         # push escalated) goes back to pending so the push is retried;
         # settling it idle would let the next sweep follow Books back
@@ -2165,7 +2176,12 @@ async def _apply_deposit_trigger(
         project.customer_credit_total = credit
     if retainer_throttle is not None:
         raise retainer_throttle
-    if needed is not None and paid >= needed and project.quote_status != "accepted":
+    if (
+        needed is not None
+        and paid >= needed
+        and project.quote_status != "accepted"
+        and not await _unaccepted_by_hand(db, project.id)
+    ):
         accepted = await accept_quote(
             db, project, source="retainer", detail={"amount": paid, "reference": project.quote_number}
         )
@@ -3080,6 +3096,18 @@ def expiry_for(quote_date: str | None) -> str:
 
     start = date.fromisoformat(quote_date) if quote_date else date.today()
     return (start + QUOTE_VALIDITY).isoformat()
+
+
+async def _unaccepted_by_hand(db: AsyncSession, project_id: int) -> bool:
+    """The card's last accept/unaccept is an operator's unaccept: the deposit is still paid, and re-accepting on it
+    every tick would undo the unaccept within a minute. Money arriving later (link, terminal) still accepts."""
+    last = await db.execute(
+        select(AitoEvent.kind)
+        .where(AitoEvent.project_id == project_id, AitoEvent.kind.in_(("quote.accepted", "quote.unaccepted")))
+        .order_by(AitoEvent.id.desc())
+        .limit(1)
+    )
+    return last.scalar_one_or_none() == "quote.unaccepted"
 
 
 def _paid_retainer_total(estimate: dict) -> float:

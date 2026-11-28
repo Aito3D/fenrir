@@ -1138,3 +1138,54 @@ def test_a_header_row_is_copied_as_a_header_and_keeps_its_place():
 
     assert lines[0] == {"line_item_category": "header", "description": "Bague entretoise", "item_order": 1}
     assert lines[1] == {"item_id": "it-imp", "name": "Impression3D", "rate": 1500, "quantity": 1, "item_order": 2}
+
+
+@pytest.mark.asyncio
+async def test_a_walk_in_invoice_never_spends_another_walk_ins_deposit(async_client, db_session, books):
+    """Every walk-in shares one Books contact: a deposit that is not this quote's belongs to a stranger."""
+    from backend.app.api.routes.settings import set_setting
+
+    await set_setting(db_session, "zoho_default_contact_id", "z1")
+    await db_session.commit()
+    books["payments"] = [
+        {  # older, so it would be spent first
+            "payment_id": "pay-0",
+            "payment_number": "4570",
+            "amount": 500.0,
+            "unused_amount": 500.0,
+            "retainerinvoice_id": "",
+            "date": "2026-09-01",
+        },
+        dict(PAYMENTS[0]),
+    ]
+    project_id = await _project(db_session)
+
+    preview = (await async_client.get(f"/api/v1/aito/{project_id}/invoice-preview")).json()
+    await async_client.post(f"/api/v1/aito/{project_id}/invoice")
+
+    assert [r["number"] for r in preview["retainers"]] == ["RET-00269"]
+    credits = [c["json"]["invoice_payments"] for c in books["calls"] if c["path"] == "/invoices/inv-1/credits"]
+    assert credits == [[{"payment_id": "pay-1", "amount_applied": 1000.0}]]
+
+
+@pytest.mark.asyncio
+async def test_the_invoice_keeps_the_quotes_adjustment_discount_and_shipping(async_client, db_session, books):
+    books["estimate"] = {
+        **ESTIMATE,
+        "discount_type": "entity_level",
+        "discount": "5.00%",
+        "adjustment": -100.0,
+        "adjustment_description": "Geste commercial",
+        "shipping_charge": 0,
+    }
+    project_id = await _project(db_session)
+
+    await async_client.post(f"/api/v1/aito/{project_id}/invoice")
+
+    (sent,) = [c["json"] for c in books["calls"] if c["path"] == "/invoices" and c["method"] == "POST"]
+    assert (sent["discount"], sent["adjustment"], sent["adjustment_description"]) == (
+        "5.00%",
+        -100.0,
+        "Geste commercial",
+    )
+    assert "shipping_charge" not in sent

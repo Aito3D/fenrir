@@ -3047,3 +3047,49 @@ async def test_a_reprice_heimdall_does_not_apply_keeps_the_old_deposit_flag(db_s
     state = await payment_state(db_session, p)
     assert state is not None
     assert state.deposit is False
+
+
+# --- processing: the card was accepted, the money is not settled yet ----------
+
+
+@pytest.mark.asyncio
+async def test_an_authorised_link_keeps_being_polled_until_paid(db_session, fake):
+    p = await _project(db_session)
+    pid = p.id
+    await reconcile_project(db_session, p, pct=0, today=TODAY, now=NOW)
+    fake.set_status("L1", "processing")
+    await reconcile_payment_links(db_session, now=NOW, today=TODAY)
+    (r,) = await _rows(db_session, pid)
+    assert r.status == "processing"
+
+    fake.set_status("L1", "paid")
+    later = NOW + timedelta(minutes=5)
+    await reconcile_payment_links(db_session, now=later, today=TODAY)
+
+    db_session.expire_all()
+    (r,) = await _rows(db_session, pid)
+    assert r.status == "paid" and r.paid_at == later
+    assert "payment_link.paid" in await _kinds(db_session, pid)
+
+
+@pytest.mark.asyncio
+async def test_an_authorised_link_is_neither_cancelled_nor_replaced(db_session, fake):
+    p = await _project(db_session)
+    pid = p.id
+    await reconcile_project(db_session, p, pct=0, today=TODAY, now=NOW)
+    fake.set_status("L1", "processing")  # authorised at OSB, we still read `pending`
+    (row,) = await _rows(db_session, pid)
+
+    with pytest.raises(HeimdallConflict):
+        await svc._cancel(db_session, p, row, now=NOW, reason="operator")
+
+    db_session.expire_all()
+    (r,) = await _rows(db_session, pid)
+    assert r.status == "processing"
+    assert "payment_link.cancelled" not in await _kinds(db_session, pid)
+    # The quote was renumbered meanwhile: the paid-for link is left alone, no second one is minted.
+    p = await db_session.get(AitoProject, pid)
+    p.quote_number = "DEV-2026-9999"
+    await db_session.commit()
+    await reconcile_project(db_session, p, pct=0, today=TODAY, now=NOW)
+    assert len(await _rows(db_session, pid)) == 1

@@ -985,7 +985,9 @@ async def test_a_concurrent_watch_is_recovered_not_a_500(async_client, tokens, d
 
 
 @pytest.mark.asyncio
-async def test_an_invoice_email_with_an_ambiguous_answer_can_be_retried(async_client, tokens, db_session, invoice_mail):
+async def test_an_invoice_email_with_an_ambiguous_answer_cannot_be_resent(
+    async_client, tokens, db_session, invoice_mail
+):
     from backend.app.services.zoho import ZohoAmbiguous
 
     await _store_invoiced_order(db_session)
@@ -994,8 +996,8 @@ async def test_an_invoice_email_with_an_ambiguous_answer_can_be_retried(async_cl
     r = await async_client.post(url, headers=h, json=mail)
     assert r.status_code == 502
     invoice_mail["error"] = None
-    r = await async_client.post(url, headers=h, json=mail)  # unchanged: the guard is released here
-    assert r.status_code == 200 and len(invoice_mail["sent"]) == 1
+    r = await async_client.post(url, headers=h, json=mail)  # Books may have sent it: the guard stays armed
+    assert r.status_code == 409 and invoice_mail["sent"] == []
 
 
 @pytest.mark.asyncio

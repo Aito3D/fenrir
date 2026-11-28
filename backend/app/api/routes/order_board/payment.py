@@ -32,6 +32,7 @@ from backend.app.services.aito_manual_payments import (
 )
 from backend.app.services.aito_payment_documents import DocumentMismatch, resolve_order_document
 from backend.app.services.aito_payment_links import (
+    OPEN_STATUSES,
     InvoiceLinkExists,
     cancel_order_link,
     create_order_invoice_link,
@@ -240,11 +241,18 @@ async def create_order_payment_link(
 
 
 def _open_link(link: AitoPaymentLink | None) -> bool:
-    return link is not None and link.heimdall_id is not None and link.status == "pending"
+    return link is not None and link.heimdall_id is not None and link.status in OPEN_STATUSES
+
+
+def _refuse_authorised(link: AitoPaymentLink | None) -> None:
+    """409 `link_paid` for a link whose card was accepted and is being settled: it cannot be cancelled or paid around."""
+    if link is not None and link.status == "processing":
+        raise _refuse(409, "link_paid", "The payment link has just been paid")
 
 
 async def _cancel_link(db: AsyncSession, link: AitoPaymentLink, user: User | None) -> None:
     """The operator's cancel of the order's open link; 409 `link_paid` when it turned out paid instead."""
+    _refuse_authorised(link)
     try:
         paid = await cancel_order_link(
             db, link, actor_class="user", actor_name=_by(user), reason="operator", now=utc_now_naive()
@@ -294,6 +302,7 @@ async def start_order_terminal_payment_route(
         document = await _payment_document(db, salesorder_id, body.amount)
         link = await current_link(db, ("order", salesorder_id), kind=None)
         if _open_link(link):
+            _refuse_authorised(link)
             if not body.cancel_link:
                 raise _refuse(409, "link_open", "A payment link is open for this order")
             assert link is not None
@@ -349,7 +358,9 @@ async def record_order_manual_payment_route(
         raise _refuse(422, "reference_required", "A cheque needs its number as reference")
     async with _order_payment_lock(salesorder_id, wait=True):  # held through the Books write
         document = await _payment_document(db, salesorder_id, body.amount)
-        if _open_link(await current_link(db, ("order", salesorder_id), kind=None)):
+        link = await current_link(db, ("order", salesorder_id), kind=None)
+        if _open_link(link):
+            _refuse_authorised(link)
             raise _refuse(409, "link_open", "A payment link is open for this order: cancel it first")
         # A terminal charge still waiting could settle on top of this payment.
         terminal_row = await current_terminal_payment(db, ("order", salesorder_id))

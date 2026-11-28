@@ -175,7 +175,11 @@ function Collect({ orderId, currency, left, boardLeft }: { orderId: string; curr
           document={open.document}
           hint={open.hint}
           initialPayment={open.terminal}
-          onClose={() => setOpen(null)}
+          // Left while the customer finds their card: the charge is still running, and the block must say so.
+          onClose={() => {
+            setOpen(null);
+            void charge.refetch();
+          }}
           pollKey={['order-terminal-payment', orderId]}
           onStart={(amount) => api.startOrderTerminalPayment(orderId, amount)}
           // An open payment link could take the same money twice: the server refuses until it is cancelled.

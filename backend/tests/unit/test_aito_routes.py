@@ -3609,3 +3609,26 @@ async def test_board_and_trash_carry_search_text_and_document_numbers(async_clie
     trash = {p["id"]: p for p in (await async_client.get("/api/v1/aito/trash")).json()}
     assert trash[project_id]["search_text"] == "Fixation casque\nPETG bleu"
     assert trash[project_id]["document_numbers"] == ["INV-000123"]
+
+
+@pytest.mark.asyncio
+async def test_restore_appends_after_the_gaps_trashing_left(async_client):
+    await _create(async_client, description="a")
+    b = (await _create(async_client, description="b")).json()
+    c = (await _create(async_client, description="c")).json()  # devis: c(0), b(1), a(2)
+    await async_client.delete(f"/api/v1/aito/{b['id']}")
+    await async_client.delete(f"/api/v1/aito/{c['id']}")  # a keeps position 2, alone
+    restored = (await async_client.post(f"/api/v1/aito/{c['id']}/restore")).json()
+    assert restored["position"] == 3  # a count would have said 1, ahead of a
+
+
+@pytest.mark.asyncio
+async def test_a_priority_change_bumps_the_requeue_marker(async_client):
+    """Without the bump a push already in flight settles the card as synced on the old surcharge."""
+    from backend.app.services.aito_quote_sync import _requeue_marker_for
+
+    a = (await _create(async_client)).json()
+    before = _requeue_marker_for(a["id"])
+    r = await async_client.patch(f"/api/v1/aito/{a['id']}/priority", json={"priority": "urgent"})
+    assert r.status_code == 200 and r.json()["quote_sync_state"] == "pending"
+    assert _requeue_marker_for(a["id"]) == before + 1

@@ -238,3 +238,45 @@ async def test_retainer_creation_timeout_end_to_end_then_retry_is_409(async_clie
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "duplicate"
     assert posts == ["/retainerinvoices"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link_status", ["pending", "processing"])
+async def test_a_counter_payment_on_an_invoice_is_refused_while_its_link_is_live(
+    async_client, db_session, monkeypatch, link_status
+):
+    """The client holds the link's URL: paying at the counter too would take the same money twice."""
+    from backend.app.models.aito_payment_link import AitoPaymentLink
+
+    async def never(db, project, **kw):
+        raise AssertionError("must not record")
+
+    monkeypatch.setattr("backend.app.api.routes.aito_payments.record_manual_payment", never)
+    p = await _create(async_client)
+    db_session.add(
+        AitoPaymentLink(
+            project_id=p["id"],
+            idempotency_key="k-live",
+            heimdall_id="h-live",
+            reference="FA-26-0001",
+            document_kind="invoice",
+            amount=23000,
+            expires_on="2026-12-31",
+            status=link_status,
+        )
+    )
+    await db_session.commit()
+
+    body = {"document_kind": "invoice", "document_id": "inv-1", "mode": "cash", "amount": 23000}
+    r = await async_client.post(f"/api/v1/aito/{p['id']}/manual-payment", json=body)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "link_exists"
+    # The quote's deposit is not the invoice link's business.
+    monkeypatch.setattr("backend.app.api.routes.aito_payments.record_manual_payment", _recorded)
+    r = await async_client.post(
+        f"/api/v1/aito/{p['id']}/manual-payment", json={**body, "document_kind": "quote", "document_id": "est-1"}
+    )
+    assert r.status_code == 200, r.text
+
+
+async def _recorded(db, project, **kw):
+    return svc.ManualPaymentResult(zoho_payment_id="pay-1", retainer_number=None, mode_name="cash")

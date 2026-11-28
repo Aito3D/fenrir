@@ -20,6 +20,7 @@ export function AmountField({ id, value, onChange, currency, label }: {
         <CalcInput
           id={id}
           inputMode="numeric"
+          wholeOnly
           value={value}
           onValueChange={onChange}
           normalize={Math.round}

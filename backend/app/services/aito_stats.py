@@ -43,6 +43,7 @@ from backend.app.schemas.aito import (
     AitoStatsTracking,
 )
 from backend.app.services.aito_board_rules import COLUMN_ORDER, SERVICES, net_cost
+from backend.app.services.zoho import zoho_service
 from backend.app.utils.dates import local_day_bounds
 
 logger = logging.getLogger(__name__)
@@ -462,14 +463,15 @@ async def _services(
 
 
 def _clients(
-    projects: dict[int, Row], born: dict[int, datetime], start: datetime | None, end: datetime | None
+    projects: dict[int, Row], born: dict[int, datetime], start: datetime | None, end: datetime | None, walk_in: str
 ) -> AitoStatsClients:
     """A card is a returning client's when the same client_id has an active
-    card created earlier. No client_id (a walk-in) always reads as new."""
+    card created earlier. A walk-in (the shared default contact `walk_in`, or no client_id) always reads as new."""
     earliest: dict[str, datetime] = {}
     for p in projects.values():
         if (
             p.client_id
+            and p.client_id != walk_in
             and p.created_at is not None
             and (p.client_id not in earliest or p.created_at < earliest[p.client_id])
         ):
@@ -673,6 +675,11 @@ async def compute_aito_stats(
         known = sent.get(pid)
         sent[pid] = stamped if known is None or stamped < known else known
     scan = await _scan_stages(db, projects, born, end)
+    # A declined quote is filed in Done by the board rules: closed, not delivered.
+    for pid, project in projects.items():
+        if project.quote_status == "declined":
+            scan.done.pop(pid, None)
+            scan.ready.pop(pid, None)
     done = scan.done
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -764,7 +771,7 @@ async def compute_aito_stats(
         stage_time=_stage_time(scan, projects, done, start, end),
         rework=_rework(scan, start, end),
         services=await _services(db, accepted, start, end),
-        clients=_clients(projects, born, start, end),
+        clients=_clients(projects, born, start, end, (await zoho_service.get_default_contact(db))[0]),
         arrivals=_arrivals(born, start, end, tz_offset_minutes),
         islands=_islands(projects, born, start, end),
         date_from=date_from,

@@ -462,11 +462,13 @@ async def _settle_effects(db: AsyncSession, row: AitoTerminalPayment) -> None:
         )
         row.effects_pending_at = None
         if status == "paid" and document_kind == "quote":
-            from backend.app.services.aito_quote_status import accept_quote
+            from backend.app.services.aito_quote_status import accept_or_notify
 
             project = await db.get(AitoProject, project_id)
             if project is not None and project.status == "active":
-                await accept_quote(db, project, source="terminal", detail={"amount": amount, "reference": reference})
+                await accept_or_notify(
+                    db, project, source="terminal", detail={"amount": amount, "reference": reference}
+                )
         await db.commit()
         await broadcast_pending(db)
     except Exception:
@@ -641,8 +643,11 @@ async def _refresh_terminal_payment(db: AsyncSession, row: AitoTerminalPayment, 
     # never committed (`start_terminal_payment`'s 200-replay commits the
     # adoption before `apply_terminal_state`, which then failed): polled
     # again so the settle, its event and the quote acceptance happen.
+    # A failed booking is only re-read when asked to (`force`: Heimdall's webhook for a retry made in its Supervision
+    # screen); the sweep leaves it alone, nothing moves there without a human.
     open_row = row.status in OPEN_STATUSES or (
-        row.status == "paid" and (row.booking_status == "pending" or row.settled_at is None)
+        row.status == "paid"
+        and (row.booking_status == "pending" or row.settled_at is None or (force and row.booking_status == "failed"))
     )
     if not open_row:
         return False

@@ -7766,3 +7766,34 @@ async def test_the_sweeps_commit_drains_the_inbox_rows_its_mirror_wrote(db_sessi
     rows = list((await db_session.execute(select(Notification))).scalars())
     assert [(r.user_id, r.kind) for r in rows] == [(alice_id, "aito.quote_accepted")]
     assert pushes == [alice_id]
+
+
+@pytest.mark.asyncio
+async def test_a_restore_committed_during_the_decline_call_is_not_settled_idle(db_session, monkeypatch):
+    """The restore left the card pending and bumped the marker: writing 'idle' over it would leave an active card
+    on a declined quote with nothing to push it back."""
+    project = await _project_with_quote(db_session, scan_cost=1)
+    await _configure_zoho(db_session)
+    project.status = "deleted"
+    project.quote_sync_state = "pending"
+    await db_session.commit()
+    zoho_service.transport = httpx.MockTransport(
+        zoho_handler(
+            {
+                ("GET", "/estimates/E1"): {
+                    "estimate": {"estimate_id": "E1", "status": "sent", "invoiced_amount": 0, "line_items": []}
+                },
+            },
+            [],
+        )
+    )
+    zoho_service.invalidate_token()
+
+    async def decline_while_a_restore_lands(db, estimate_id, target, current=None):
+        _bump_requeue_marker(project.id)  # what restore_project does right after its commit
+
+    monkeypatch.setattr(zoho_service, "advance_estimate_status", decline_while_a_restore_lands)
+
+    await run_sync_once(db_session)
+    await db_session.refresh(project)
+    assert project.quote_sync_state == "pending"

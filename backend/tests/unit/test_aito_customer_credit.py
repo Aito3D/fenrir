@@ -122,12 +122,17 @@ async def test_list_customer_payments_filters_by_customer(monkeypatch):
 
     async def request(db, method, path, *, params=None, json=None):
         calls.append((method, path, params))
-        return {"customerpayments": list(PAYMENTS)}
+        # Two pages: the walk-in contact passes Books' 200 rows, and a deposit on page two is still money.
+        first = params["page"] == 1
+        return {"customerpayments": PAYMENTS[:1] if first else PAYMENTS[1:], "page_context": {"has_more_page": first}}
 
     monkeypatch.setattr(zoho_service, "_request", request)
 
     assert await zoho_service.list_customer_payments(None, "C1") == PAYMENTS
-    assert calls == [("GET", "/customerpayments", {"customer_id": "C1"})]
+    assert calls == [
+        ("GET", "/customerpayments", {"customer_id": "C1", "page": 1, "per_page": 200}),
+        ("GET", "/customerpayments", {"customer_id": "C1", "page": 2, "per_page": 200}),
+    ]
 
 
 @pytest.mark.asyncio
