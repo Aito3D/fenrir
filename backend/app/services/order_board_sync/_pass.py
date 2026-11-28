@@ -7,13 +7,16 @@ from datetime import date, datetime, timezone
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.models.aito_payment_link import AitoPaymentLink
 from backend.app.models.order_board_doc import OrderBoardDoc
 from backend.app.services import order_board_events
 from backend.app.services.aito_poll_watermark import format_books_time
 from backend.app.services.inbox import broadcast_pending
+from backend.app.services.order_board import order_row
 from backend.app.services.order_board_payment import quote_number_missing
 from backend.app.services.order_board_quotes import is_converted, quote_state
 from backend.app.services.order_board_sync import _common
+from backend.app.services.order_board_sync._board import find_board_row
 from backend.app.services.order_board_sync._catalog import refresh_catalog_if_stale
 from backend.app.services.order_board_sync._common import (
     CALL_CEILING,
@@ -31,6 +34,7 @@ from backend.app.services.order_board_sync._common import (
     announce_board_change,
     load_settings,
     open_rate_limit_window,
+    refused_recently,
     zoho_busy,
 )
 from backend.app.services.order_board_sync._events import _observe, _record_fetch_events
@@ -109,6 +113,8 @@ async def _reconcile_listings(db: AsyncSession, settings: OrderBoardSettings) ->
                     db.add(OrderBoardDoc(kind="alert_new", zoho_id=key[1], header={}))
                 continue
             if not candidate:
+                if _written_at.get(key[1], -1.0) >= began:
+                    continue  # written here since the listing began (a confirmed order): this row predates it
                 doc.header = header
                 kept = kind == "salesorder" and key[1] in tracked and header.get("status") not in ("draft", "void")
                 if not kept and (not (kind == "salesorder" and _is_finished(header)) or _drop_archived_detail(doc)):
@@ -118,15 +124,21 @@ async def _reconcile_listings(db: AsyncSession, settings: OrderBoardSettings) ->
                 doc.pending = True
             doc.header = header
     # Deleted in Zoho; an order written here since the listing began (a quote's new order) is not in it yet.
+    # An empty sales-order listing is a Books hiccup, not a shop without orders: nothing is deleted on it.
+    orders_listed = any(kind == "salesorder" for kind, _ in listed)
     gone = {
-        key for key in set(stored) - listed if not (key[0] == "salesorder" and _written_at.get(key[1], -1.0) >= began)
+        key
+        for key in set(stored) - listed
+        if key[0] != "salesorder" or (orders_listed and _written_at.get(key[1], -1.0) < began)
     }
     for key in gone:
         await db.delete(stored.pop(key))
     gone_orders = [zoho_id for kind, zoho_id in gone if kind == "salesorder"]
-    if gone_orders:  # never fetched, never news
+    if gone_orders:  # never fetched, never news; its print and SMS stamps go with it
         await db.execute(
-            delete(OrderBoardDoc).where(OrderBoardDoc.kind == "alert_new", OrderBoardDoc.zoho_id.in_(gone_orders))
+            delete(OrderBoardDoc).where(
+                OrderBoardDoc.kind.in_(("alert_new", "prep", "contact")), OrderBoardDoc.zoho_id.in_(gone_orders)
+            )
         )
     await db.commit()
     return stored
@@ -140,6 +152,7 @@ async def _mark_payment_changes(
     state = await _state(db)
     since = (state.detail or {}).get("payments_since")
     paid = await zoho_service.list_customer_payments_modified_since(db, since) if since else None
+    state = await _state(db)  # read again: a user's action may have stored a newer board during the Books call
     everyone = paid is None or paid.truncated
     customers = set() if paid is None or everyone else {p.get("customer_id") for p in paid}
     for doc in stored.values():
@@ -157,7 +170,7 @@ async def _fetch_pending_details(db: AsyncSession, stored: dict[tuple[str, str],
     # Oldest sales orders first: they are served first, so they matter most. Then purchase orders, then quotes
     # newest first (the ones still in play).
     pending = sorted(
-        (d for d in stored.values() if d.pending),
+        (d for d in stored.values() if d.pending and not refused_recently(d.zoho_id)),
         key=lambda d: (d.kind != "salesorder", d.header.get("date") or "", d.zoho_id),
     ) + sorted(
         (
@@ -169,19 +182,24 @@ async def _fetch_pending_details(db: AsyncSession, stored: dict[tuple[str, str],
     fetched_count = 0
     payments: dict[str, list[dict]] = {}  # each customer's payments, read once this pass
     for doc in pending[:MAX_DETAILS_PER_PASS]:
-        if zoho_service.calls_in_last_minute() >= CALL_CEILING:
+        if _common.pass_calls() >= CALL_CEILING:
             logger.info("Order board: Zoho call ceiling reached, the remaining details wait for the next pass")
             break
         fetched_count += 1
         began = time.monotonic()
         try:
             fetched = await getattr(zoho_service, f"get_{doc.kind}")(db, doc.zoho_id)
-        except (ZohoRequestRejected, ZohoNotFound):
+        except (ZohoRequestRejected, ZohoNotFound) as e:
             if doc.kind != "estimate":
-                raise
+                # One document Books refuses must not stop the board for every other order: it stays pending and
+                # is asked again after REFUSED_RETRY_SECONDS (a deleted one leaves with the next listing).
+                logger.warning("Order board: %s %s not read (%s), skipped", doc.kind, doc.zoho_id, type(e).__name__)
+                _common._refused_at[doc.zoho_id] = time.monotonic()
+                continue
             await db.delete(doc)  # gone or refused in Books: the next listing says whether it comes back
             await db.commit()
             continue
+        _common._refused_at.pop(doc.zoho_id, None)
         await db.refresh(doc)  # the copy loaded at the pass start may predate a write: diff against what is stored now
         written_here = doc.kind in ("salesorder", "estimate")
         if _written_at.get(doc.zoho_id, -1.0) >= began and written_here:
@@ -196,6 +214,9 @@ async def _fetch_pending_details(db: AsyncSession, stored: dict[tuple[str, str],
         else:
             previous = doc.detail
             retainers = await _retainers(db, fetched, previous, payments) if doc.kind == "salesorder" else {}
+            if _written_at.get(doc.zoho_id, -1.0) >= began and written_here:
+                await db.refresh(doc)  # a write landed during the retainer calls: its copy is newer, and pending
+                continue
             doc.detail = {**fetched, **_kept_quote_number(fetched, previous), "_fetched_at": _now(), **retainers}
             doc.pending = False
             if doc.kind == "salesorder":
@@ -227,12 +248,14 @@ async def _fetch_pending_details(db: AsyncSession, stored: dict[tuple[str, str],
             await _ensure_finished_detail(db, doc)
         except ZohoBusy:
             break
+        except (ZohoRequestRejected, ZohoNotFound) as e:
+            logger.warning("Order board: finished order %s not read (%s), skipped", doc.zoho_id, type(e).__name__)
 
     # The quote's number is not on the order: read it once, kept with the order from then on.
     for doc in stored.values():
         if doc.kind != "salesorder" or not doc.detail or not quote_number_missing(doc.detail):
             continue
-        if zoho_service.calls_in_last_minute() >= CALL_CEILING:
+        if _common.pass_calls() >= CALL_CEILING:
             break
         await _store_quote_number(db, doc)
 
@@ -284,6 +307,36 @@ async def _reload_stock(
     await broadcast_pending(db)
     if changed or quotes:
         await announce_board_change(finished=bool(changed), quotes=quotes)
+    await _cancel_overtaken_links(db, stored, today)
+
+
+async def _cancel_overtaken_links(db: AsyncSession, stored: dict[tuple[str, str], OrderBoardDoc], today: date) -> None:
+    """An open payment link asking more than its order still owes (paid another way, edited or voided in Books)
+    would take the money twice: cancelled here, best effort. An order whose state is unknown keeps its link."""
+    from backend.app.services.aito_terminal_payments import _cancel_open_order_link
+
+    links = (
+        await db.execute(
+            select(AitoPaymentLink.salesorder_id, AitoPaymentLink.amount).where(
+                AitoPaymentLink.salesorder_id.is_not(None),
+                AitoPaymentLink.status == "pending",
+                AitoPaymentLink.heimdall_id.is_not(None),
+            )
+        )
+    ).all()
+    for salesorder_id, amount in links:
+        doc = stored.get(("salesorder", salesorder_id or ""))
+        if not salesorder_id or doc is None or doc.pending:
+            continue  # not listed (another kind of doubt), or its copy is being re-read: decide next pass
+        row = await find_board_row(db, salesorder_id)
+        if row is None and doc.header.get("status") != "void":
+            if not doc.detail or doc.detail.get("_stale"):
+                continue
+            row = order_row(doc.detail, {}, today)
+        payment = (row or {}).get("payment")
+        if row is not None and (not payment or payment["left"] >= amount):
+            continue
+        await _cancel_open_order_link(db, salesorder_id, reason="paid_elsewhere")
 
 
 async def _quote_marks(db: AsyncSession) -> set[tuple]:
@@ -299,7 +352,10 @@ async def _quote_marks(db: AsyncSession) -> set[tuple]:
 async def _sync(db: AsyncSession) -> None:
     started = datetime.now(timezone.utc)
     settings = await load_settings(db)
+    calls_before = zoho_service.calls_in_last_minute()
     stored = await _reconcile_listings(db, settings)
+    listed = zoho_service.calls_in_last_minute() - calls_before
+    _common._listing_calls = max(0, min(_common.LISTING_ALLOWANCE, listed))
     await _mark_payment_changes(db, stored, settings, started)
     before = await _quote_marks(db)
     try:
@@ -369,7 +425,9 @@ async def run_pass(db: AsyncSession) -> bool:
         try:
             await _void_pending_drafts(db)
             await _sync(db)
+            _common._listing_calls = 0
         except (ZohoUpstreamError, ZohoNotConfiguredError) as e:
+            _common._listing_calls = 0
             await db.rollback()
             if isinstance(e, ZohoRateLimited):
                 open_rate_limit_window(e)
@@ -378,6 +436,7 @@ async def run_pass(db: AsyncSession) -> bool:
             state.detail = {**(state.detail or {}), "last_error": str(e)[:300], "last_error_at": _now()}
             await db.commit()
         except Exception as e:
+            _common._listing_calls = 0
             # Not str(e): a SQLAlchemy error carries SQL text and bound parameters (customer data).
             logger.exception("Order board sync pass failed")
             try:

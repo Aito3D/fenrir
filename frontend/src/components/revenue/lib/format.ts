@@ -33,7 +33,8 @@ export function formatPct(v: number | null): string {
 export function compactAxis(v: number): string {
   const a = Math.abs(v);
   const sign = v < 0 ? "−" : "";
-  if (a >= 1_000_000) return `${sign}${AXIS_NUMBER.format(a / 1_000_000)}${THIN_SPACE}M`;
+  // 999 700 rounds to 1000 k: it is a million.
+  if (Math.round(a / 1_000) >= 1_000) return `${sign}${AXIS_NUMBER.format(a / 1_000_000)}${THIN_SPACE}M`;
   if (a >= 1_000) return `${sign}${Math.round(a / 1_000)}${THIN_SPACE}k`;
   return `${sign}${Math.round(a)}`;
 }

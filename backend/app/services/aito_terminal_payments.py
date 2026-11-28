@@ -105,6 +105,17 @@ async def current_terminal_payment(db: AsyncSession, scope: Scope) -> AitoTermin
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
+async def unbooked_terminal_total(db: AsyncSession, scope: Scope) -> int:
+    """Card money taken on every charge of the scope that Books has not recorded yet (a split payment has several)."""
+    stmt = select(AitoTerminalPayment).where(
+        scope_where(AitoTerminalPayment, scope),
+        AitoTerminalPayment.status == "paid",
+        AitoTerminalPayment.booking_status == "pending",
+    )
+    rows = (await db.execute(stmt)).scalars()
+    return sum(int(r.amount_confirmed if r.amount_confirmed is not None else r.amount) for r in rows)
+
+
 async def current_terminal_payments(db: AsyncSession, project_ids: list[int]) -> dict[int, AitoTerminalPayment]:
     if not project_ids:
         return {}
@@ -391,9 +402,14 @@ async def apply_terminal_state(db: AsyncSession, row: AitoTerminalPayment, view:
     re-drives the effects (`_redrive_settle_effects`) instead of them being
     lost behind `settled_at`."""
     was_settled = row.settled_at is not None
+    was_booked = row.booking_status == "booked"
     _adopt(row, view, now)
     if was_settled or row.status not in SETTLED_STATUSES:
         await db.commit()
+        if was_settled and not was_booked and row.booking_status == "booked" and row.salesorder_id is not None:
+            # Books has the payment only now: the re-read at settle time was too early to show it on the order.
+            await refresh_order_after_payment(db, row.salesorder_id)
+            await db.refresh(row)
         return
     # THE SETTLE IS CLAIMED, not check-then-acted. `refresh_terminal_payment`
     # is reached both from the operator's 3 s poll and from
@@ -513,7 +529,7 @@ async def _settle_order_effects(db: AsyncSession, row: AitoTerminalPayment) -> N
         await db.refresh(row)
 
 
-async def _cancel_open_order_link(db: AsyncSession, salesorder_id: str) -> None:
+async def _cancel_open_order_link(db: AsyncSession, salesorder_id: str, *, reason: str = "paid_at_terminal") -> None:
     """Best effort, after a paid order charge committed: the order's still-open
     payment link (SMSed earlier, say) must not take the same money twice. A
     failure is logged; the settle stands."""
@@ -523,12 +539,10 @@ async def _cancel_open_order_link(db: AsyncSession, salesorder_id: str) -> None:
         link = await current_link(db, ("order", salesorder_id), kind=None)
         if link is None or link.heimdall_id is None or link.status != "pending":
             return
-        if await cancel_order_link(
-            db, link, actor_class="system", actor_name=None, reason="paid_at_terminal", now=_now()
-        ):
-            logger.warning("order %s: the open payment link was paid too, beside the terminal charge", salesorder_id)
+        if await cancel_order_link(db, link, actor_class="system", actor_name=None, reason=reason, now=_now()):
+            logger.warning("order %s: the open payment link was paid too (%s)", salesorder_id, reason)
     except Exception:
-        logger.exception("order %s: cancelling the open payment link after a terminal charge failed", salesorder_id)
+        logger.exception("order %s: cancelling the open payment link failed (%s)", salesorder_id, reason)
         await db.rollback()
 
 

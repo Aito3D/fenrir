@@ -10,7 +10,8 @@ const print = vi.fn();
 const dialogProps = vi.hoisted(() => ({ current: null as null | {
   document: { id: string; due: number | null };
   onStart: (amount: number) => Promise<unknown>;
-  onSeen: (p: unknown) => void;
+  onSeen: (p: unknown) => boolean | void;
+  onClose: () => void;
   recover: (e: unknown) => null | { message: string; label: string; start: (amount: number) => Promise<unknown> };
   fetchPayment: () => Promise<unknown>;
 } }));
@@ -18,12 +19,12 @@ vi.mock('../../../components/aito/usePrintBlob', () => ({ usePrintBlob: () => ({
 
 // The real dialog polls every 3 s: a stand-in that reports what the test tells it to.
 vi.mock('../../../components/aito/payment/TerminalPaymentModal', () => ({
-  TerminalPaymentDialog: (props: { onSeen: (p: unknown) => void; onClose: () => void } & NonNullable<typeof dialogProps.current>) => {
+  TerminalPaymentDialog: (props: NonNullable<typeof dialogProps.current>) => {
     dialogProps.current = props;
     const { onSeen, onClose } = props;
     return (
     <div data-testid="terminal-dialog">
-      <button type="button" onClick={() => onSeen({ id: 1, status: 'paid', booking_status: 'booked', amount: 12400, amount_confirmed: 12400 })}>seen-paid</button>
+      <button type="button" onClick={() => { if (onSeen({ id: 1, status: 'paid', booking_status: 'booked', amount: 12400, amount_confirmed: 12400 })) onClose(); }}>seen-paid</button>
       <button type="button" onClick={onClose}>close-dialog</button>
     </div>
     );
@@ -242,13 +243,18 @@ describe('CounterPayFlow', () => {
       flow(pay);
       await user.click(screen.getByRole('button', { name: 'Card (terminal)' }));
       await screen.findByRole('button', { name: 'seen-paid' });
-      // The captured prop outlives the unmounted dialog: calling it again is what a late poll does.
-      const onSeen = dialogProps.current!.onSeen;
+      // Every poll of the paid charge asks the dialog to close; the sale settles once it has.
+      const { onSeen, onClose } = dialogProps.current!;
       const paid = { id: 1, status: 'paid', booking_status: 'booked', amount: 12400, amount_confirmed: 12400 };
       act(() => {
+        expect(onSeen(paid)).toBe(true);
         onSeen(paid);
         onSeen(paid);
-        onSeen(paid);
+      });
+      expect(pay.settle).not.toHaveBeenCalled();
+      act(() => {
+        onClose();
+        onClose();
       });
       expect(pay.settle).toHaveBeenCalledTimes(1);
       expect(pay.settle).toHaveBeenCalledWith(12400);

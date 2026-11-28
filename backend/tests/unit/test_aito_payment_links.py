@@ -5,7 +5,7 @@ reservations, polling, budget, failure isolation, throttle."""
 from datetime import date, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -2773,6 +2773,40 @@ async def test_a_db_error_ageing_out_one_reservation_does_not_stop_the_sweep(db_
     by_id = {r.id: r for r in (await db_session.execute(select(AitoPaymentLink))).scalars()}
     assert by_id[first_id].status == "pending" and by_id[first_id].sync_error is None
     assert by_id[second_id].status == "failed" and by_id[second_id].sync_error == "reservation abandoned"
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_leaves_a_reservation_minted_since_it_was_listed(db_session, monkeypatch):
+    """A `create_invoice_link` replay minted the link between the sweep's listing and its write-off."""
+    p = await _project(db_session, quote_sync_state="unmanaged")
+    row = _abandoned_invoice_reservation(p.id, "aito:abandoned:1", NOW)
+    db_session.add(row)
+    await db_session.commit()
+    rid, pid = row.id, p.id  # the sweep's rollback expires both objects
+    real_get = db_session.get
+
+    async def get_after_the_replay_minted(model, ident):
+        # As another session's commit would: straight to the table, behind this session's loaded row.
+        await db_session.execute(
+            update(AitoPaymentLink)
+            .where(AitoPaymentLink.id == ident)
+            .values(heimdall_id="L-replayed")
+            .execution_options(synchronize_session=False)
+        )
+        return await real_get(model, ident)
+
+    monkeypatch.setattr(db_session, "get", get_after_the_replay_minted)
+    aged = await svc._age_out_abandoned_invoice_reservations(db_session, now=NOW + timedelta(minutes=11))
+    monkeypatch.undo()
+
+    assert aged == 0
+    kept = (
+        await db_session.execute(
+            select(AitoPaymentLink.status, AitoPaymentLink.sync_error).where(AitoPaymentLink.id == rid)
+        )
+    ).one()
+    assert tuple(kept) == ("pending", None)
+    assert (await db_session.execute(select(AitoEvent).where(AitoEvent.project_id == pid))).scalars().all() == []
 
 
 @pytest.mark.asyncio

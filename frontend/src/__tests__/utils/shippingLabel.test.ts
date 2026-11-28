@@ -97,6 +97,16 @@ describe('buildShippingLabelHtml', () => {
     expect(html).toContain('FA-26-0001');
   });
 
+  it('prints a shop pick-up label without an island or the air-freight line', () => {
+    const pickup = buildShippingLabelHtml({ ...label, island: '', serviceName: '' }, 'https://app.example/assets/aito3d.png');
+    expect(pickup).toContain('Retrait en boutique');
+    expect(pickup).toContain('Teva &lt;Tehei&gt;');
+    expect(pickup).toContain('FA-26-0001');
+    expect(pickup).not.toContain('Île de destination');
+    expect(pickup).not.toContain('Fret aérien');
+    expect(html).not.toContain('Retrait en boutique');
+  });
+
   it('prints the Aito3D sender block and logo', () => {
     expect(html).toContain('https://app.example/assets/aito3d.png');
     for (const line of [AITO3D_SENDER.name, ...AITO3D_SENDER.addressLines, AITO3D_SENDER.phone, AITO3D_SENDER.email]) {

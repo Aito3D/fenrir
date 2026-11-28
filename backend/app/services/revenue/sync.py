@@ -155,6 +155,16 @@ async def _paced(fn, *args):
     return await fn(*args)
 
 
+async def paced_call(fn, *args):
+    """One Zoho call for a request handler, through the batch's lane and pacing, so a burst from a button never
+    passes the ceiling the Order Board counts on. A low daily budget raises RevenueRebuildRefused."""
+    async with _lane:
+        try:
+            return await _paced(fn, *args)
+        except _BudgetLow:
+            raise RevenueRebuildRefused("Zoho's daily API budget is too low; try again after it resets") from None
+
+
 async def _fetch_day(db, day: str) -> list[dict]:
     groups: list[dict] = []
     for page in range(1, DAY_PAGE_CAP + 1):
@@ -432,8 +442,8 @@ async def _execute_batch(full: bool, recent: bool = False) -> dict:
                         }
                     except ZohoNotFound:
                         facts = None
-                    except ZohoRequestRejected as exc:
-                        # One contact Zoho refuses must not stop the steps after it on every batch.
+                    except (ZohoRequestRejected, ZohoAmbiguous) as exc:
+                        # One contact Zoho refuses or fails on must not stop the steps after it on every batch.
                         _step_retry[f"c:{customer_id}"] = time.monotonic() + STEP_RETRY_S
                         _record_error(exc)
                         looked_up += 1

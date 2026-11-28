@@ -22,15 +22,20 @@ export function EnergyWidget({
   dateTo,
   currency,
   totalPrints,
+  createdById,
 }: {
   dateFrom?: string;
   dateTo?: string;
   currency: string;
   totalPrints: number;
+  /** The page's user filter. Plug energy is not per user, so kWh per print is hidden with it. */
+  createdById?: number;
 }) {
   const { t } = useTranslation();
 
-  const { data, isLoading } = useQuery({
+  // Without a range the server answers with the last 30 days, not all time.
+  const hasDateRange = !!(dateFrom || dateTo);
+  const { data, isLoading, isError } = useQuery({
     queryKey: ['energyHistory', dateFrom, dateTo],
     queryFn: () => api.getEnergyHistory({ dateFrom, dateTo, bucket: 'day' }),
   });
@@ -52,6 +57,10 @@ export function EnergyWidget({
     );
   }
 
+  // A failed request is not "no plugs".
+  if (isError) {
+    return <p className="text-bambu-gray text-center py-4">{t('common.errorLoading')}</p>;
+  }
   if (!data || data.plugs.length === 0) {
     return <p className="text-bambu-gray text-center py-4">{t('stats.energyNoPlugs')}</p>;
   }
@@ -67,13 +76,15 @@ export function EnergyWidget({
       label: t('stats.energyAvgPerDay'),
       value: daysWithData > 0 ? `${(data.total_kwh / daysWithData).toFixed(2)} kWh` : '—',
     },
-    ...(totalPrints > 0
+    // kWh and print count must cover the same window and the same users to be divided.
+    ...(totalPrints > 0 && hasDateRange && createdById === undefined
       ? [{ label: t('stats.energyAvgPerPrint'), value: `${(data.total_kwh / totalPrints).toFixed(2)} kWh` }]
       : []),
   ];
 
   return (
     <div className="space-y-4">
+      {!hasDateRange && <p className="text-xs text-bambu-gray">{t('stats.last30Days')}</p>}
       <div className="flex flex-wrap gap-x-8 gap-y-2">
         {stats.map((s) => (
           <div key={s.label}>

@@ -57,6 +57,19 @@ describe('MaintenanceReliabilityWidget', () => {
     expect(screen.getByText(/2 prints · 1 failed since/)).toBeInTheDocument();
   });
 
+  it('counts an aborted run as a failure, as the backend does', async () => {
+    const aborted = { id: 4, printer_id: 1, status: 'aborted', started_at: '2024-06-12T10:00:00Z', created_at: '2024-06-12T10:00:00Z' };
+    render(<MaintenanceReliabilityWidget archives={[...archives, aborted as ArchiveSlim]} />);
+    expect(await screen.findByText(/3 prints · 2 failed since/)).toBeInTheDocument();
+  });
+
+  it('says so when the overview fails, instead of the empty state', async () => {
+    server.use(http.get('/api/v1/maintenance/overview', () => HttpResponse.json({}, { status: 500 })));
+    render(<MaintenanceReliabilityWidget archives={[]} />);
+    expect(await screen.findByText('Error loading data')).toBeInTheDocument();
+    expect(screen.queryByText('No printers with maintenance tracking')).not.toBeInTheDocument();
+  });
+
   it('shows the empty state when no printers track maintenance', async () => {
     server.use(http.get('/api/v1/maintenance/overview', () => HttpResponse.json([])));
     render(<MaintenanceReliabilityWidget archives={[]} />);

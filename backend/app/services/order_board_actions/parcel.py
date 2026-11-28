@@ -1,7 +1,6 @@
 """Box what a picklist holds: the parcel (package) in Books."""
 
 import logging
-from datetime import date
 
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +22,7 @@ from backend.app.services.order_board_actions._common import (
     confirm_stored_copy,
     writing,
 )
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoUpstreamError, zoho_service
 
 logger = logging.getLogger(__name__)
@@ -62,7 +62,7 @@ def _parcel_allowed(row: dict, doc_detail: dict, on_list: dict, done: bool) -> d
 
 def _picklist_update_body(picklist: dict, on_list: dict, wanted: dict[str, float]) -> dict:
     return {
-        "date": picklist.get("date") or date.today().isoformat(),
+        "date": picklist.get("date") or org_today(),
         "location_id": picklist.get("location_id"),
         "group_by": picklist.get("group_by"),
         # Books removes the rows left out: the picklist becomes exactly what was picked
@@ -129,7 +129,7 @@ async def create_parcel(
                 zoho_service.create_package(
                     db,
                     salesorder_id,
-                    date=date.today().isoformat(),
+                    date=org_today(),
                     line_items=[
                         {"so_line_item_id": line_id, "quantity": q, "picklist_item_id": on_list[line_id][2]}
                         for line_id, q in wanted.items()

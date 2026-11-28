@@ -162,7 +162,7 @@ export function ManualPaymentModal({ project, onRecord, document, hint, onClose,
               {hint ?? t(document.kind === 'quote' ? 'aito.payment.manualHintQuote' : 'aito.payment.manualHintInvoice')}
             </p>
 
-            {error && <p className="text-status-error text-sm" role="alert">{error}</p>}
+            {error && <p className="animate-rise text-status-error text-sm" role="alert">{error}</p>}
           </div>
 
           <div className="flex gap-3 mt-6">

@@ -81,7 +81,8 @@ export function bucketSplit(b: RevenueBucket, dim: StackDimension, mode: TaxMode
 export function marginBuckets(buckets: RevenueBucket[], fallback: string): RevenueBucket[] {
   let cum = 0;
   return buckets.map((b) => {
-    const m = b.costedHt ? b.costedHt - (b.cost ?? 0) : 0;
+    // A day without sales still carries its charges: its margin is minus them, not 0.
+    const m = b.costedHt == null ? 0 : b.costedHt - (b.cost ?? 0);
     cum += m;
     const one = { [fallback]: m };
     const sp = b.marginSplit;

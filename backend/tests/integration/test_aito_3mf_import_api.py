@@ -173,3 +173,12 @@ async def test_dispatch_cancel_marks_any_job_failed_and_never_touches_finished_o
     slice_dispatch.cancel(done.id)
     slice_dispatch.cancel(123456789)
     assert done.status == "completed"
+
+
+async def test_an_oversized_upload_is_refused_from_its_content_length(async_client: AsyncClient, monkeypatch):
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "library_max_upload_bytes", 1024)
+    r = await async_client.post(URL, files=_upload(b"x" * 16 * 1024))
+    # The pre-body gate's message, not the handler's "The .3mf is too large".
+    assert (r.status_code, r.json()["detail"]) == (413, "Upload exceeds the maximum size of 1024 bytes")

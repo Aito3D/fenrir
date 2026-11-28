@@ -141,8 +141,10 @@ describe('useOptimisticBoardMutation', () => {
     expect(invalidate).not.toHaveBeenCalled();
 
     act(() => releaseB(null));
-    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+    // One settle: the board list, and the period stats that read the same cards.
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(2));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['aito-projects'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['aitoStats'] });
   });
 
   it('runs the caller onSuccess with the server data', async () => {

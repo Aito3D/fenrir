@@ -5,6 +5,7 @@ import { AlertTriangle } from 'lucide-react';
 import { api } from '../../api/client';
 import { computeSkuForecasts, groupSpoolsBySku } from '../../utils/filamentForecast';
 import { formatWeight } from '../../utils/weight';
+import { useUiSettings } from '../../hooks/useUiSettings';
 
 /** Compact view of the Inventory forecast: the SKUs closest to running out.
  *  Uses the exact same computation as the Inventory page's Forecast tab
@@ -26,7 +27,8 @@ export function FilamentForecastWidget() {
     queryFn: () => (spoolmanMode ? api.getSpoolmanInventorySpools(true) : api.getSpools(true)),
     enabled: spoolmanSettings !== undefined,
   });
-  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.getSettings });
+  // Not api.getSettings: that needs settings:read, and a 403 left the lead time at 0.
+  const { data: settings } = useUiSettings();
   const { data: skuSettingsList = [] } = useQuery({
     queryKey: ['sku-settings'],
     queryFn: api.getSkuSettings,

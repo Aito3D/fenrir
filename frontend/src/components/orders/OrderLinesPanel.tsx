@@ -263,9 +263,9 @@ export function OrderLinesPanel({
             <tr>
               <th className="py-1.5 font-medium">{t('orders.col.product')}</th>
               <th className="text-right font-medium">{t(edit ? 'orders.edit.ordered' : parcel ? 'orders.parcelEdit.inParcel' : (checkLabel ?? 'orders.col.qty'))}</th>
-              <th className="pl-4 text-right font-medium">{t('orders.col.available')}</th>
-              <th className="pl-4 text-right font-medium">{t('orders.col.short')}</th>
-              <th className="pl-4 font-medium">{edit ? '' : t('orders.col.state')}</th>
+              <th className="pl-4 text-right font-medium">{t(edit ? 'orders.edit.price' : 'orders.col.available')}</th>
+              <th className="pl-4 text-right font-medium">{t(edit ? 'orders.newOrder.discount' : 'orders.col.short')}</th>
+              <th className={`pl-4 font-medium ${edit ? 'pr-10 text-right' : ''}`}>{t(edit ? 'orders.edit.total' : 'orders.col.state')}</th>
             </tr>
           </thead>
           {panelGroups(row).map(group => {

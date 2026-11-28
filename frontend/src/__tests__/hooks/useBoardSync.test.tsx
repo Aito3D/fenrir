@@ -20,6 +20,7 @@ describe('useBoardSync', () => {
 
     act(() => result.current.settle(client));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['aito-projects'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['aitoStats'] }); // the period statistics follow the board
   });
 
   it('bumps the generation on every settle, not just the last', () => {
@@ -48,7 +49,7 @@ describe('useBoardSync', () => {
     act(() => result.current.settle(client));
     invalidate.mockClear();
     act(() => result.current.resyncIfIdle(client));
-    expect(invalidate).toHaveBeenCalledOnce();
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ['aito-projects'] }], [{ queryKey: ['aitoStats'] }]]);
   });
 
   it('shares the count across separate hook instances', () => {
@@ -59,7 +60,7 @@ describe('useBoardSync', () => {
 
     act(() => a.result.current.begin());
     act(() => b.result.current.settle(client));
-    expect(invalidate).toHaveBeenCalledOnce();
+    expect(invalidate).toHaveBeenCalledTimes(2); // the board list and the period statistics
   });
 
   // `dragMoves`/`isDragIdle` is the OTHER half of the counter split whose

@@ -63,11 +63,38 @@ class TestSumSnapshotDeltas:
         assert warming is True
 
     @pytest.mark.asyncio
-    async def test_counter_reset_is_clamped_to_zero(self, db_session, smart_plug_factory):
+    async def test_counter_reset_in_the_range_keeps_the_energy_around_it(self, db_session, smart_plug_factory):
+        """A reset mid-range zeroed the plug's whole range, while the energy
+        widget, which steps through the snapshots, showed what it used."""
+        from backend.app.services.energy_price import new_snapshot
+
+        plug = await smart_plug_factory(name="A")
+        t0 = datetime(2026, 4, 1, 0, 0)
+        # Baseline, a reset (plug replaced, firmware reset, ...), then a climb to 40.
+        for days, kwh in ((0, 1000.0), (2, 5.0), (3, 40.0)):
+            db_session.add(
+                await new_snapshot(
+                    db_session, plug_id=plug.id, recorded_at=t0 + timedelta(days=days), lifetime_kwh=kwh, price=0.3
+                )
+            )
+            await db_session.flush()
+        await db_session.commit()
+
+        total, warming = await _sum_snapshot_deltas(
+            db_session,
+            dt_from=t0 + timedelta(days=1),
+            dt_to=t0 + timedelta(days=4),
+        )
+
+        assert total == pytest.approx(35.0)  # 0 across the reset, then 5 -> 40
+        assert warming is False
+
+    @pytest.mark.asyncio
+    async def test_counter_reset_before_running_totals_is_clamped_to_zero(self, db_session, smart_plug_factory):
+        """Rows without a running total have only the raw counter to compare."""
         plug = await smart_plug_factory(name="A")
         t0 = datetime(2026, 4, 1, 0, 0, tzinfo=timezone.utc)
         db_session.add(_snap(plug.id, t0, 1000.0))  # baseline
-        # Counter reset — endpoint is lower than baseline (plug replaced, firmware reset, ...)
         db_session.add(_snap(plug.id, t0 + timedelta(days=2), 5.0))
         await db_session.commit()
 
@@ -238,6 +265,30 @@ class TestSumLivePlugTotalsRest:
         total = await _sum_live_plug_totals(db_session)
 
         assert total == pytest.approx(0.4)
+
+
+@pytest.mark.asyncio
+async def test_a_plug_that_does_not_answer_counts_its_last_snapshot_uncached(
+    db_session, smart_plug_factory, monkeypatch
+):
+    """It counted as 0, which dropped its lifetime counter from the all-time
+    total, and that total was then served for a minute."""
+    from backend.app.api.routes import archives
+    from backend.app.services import tasmota
+
+    plug = await smart_plug_factory(name="A")
+    db_session.add(_snap(plug.id, datetime(2026, 4, 1), 41.0))
+    db_session.add(_snap(plug.id, datetime(2026, 4, 2), 42.0))
+    await db_session.commit()
+    answers = iter([None, {"total": 43.0}])
+
+    async def fake_get_energy(_plug):
+        return next(answers)
+
+    monkeypatch.setattr(tasmota.tasmota_service, "get_energy", fake_get_energy)
+
+    assert await archives._sum_live_plug_totals(db_session) == pytest.approx(42.0)
+    assert await archives._sum_live_plug_totals(db_session) == pytest.approx(43.0)
 
 
 @pytest.mark.asyncio

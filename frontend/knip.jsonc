@@ -6,6 +6,8 @@
   "ignore": [
     // Tools run by hand (node scripts/...), not part of the app.
     "scripts/**",
+    // Gitignored local mock-ups, present on a dev machine only.
+    "demo*/**",
     // Types the sibling vendor .js; TypeScript reads it for that import.
     "src/lib/vendor/toolpathRenderer.d.ts"
   ],

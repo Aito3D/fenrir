@@ -121,13 +121,13 @@ describe('RevenueControls — keyboard shortcuts', () => {
 });
 
 describe('RevenueControls — range popover', () => {
-  it('picks a whole month from the month grid, to today for this one, and shows its days', () => {
+  it('picks a whole month from the month grid, to its real end even while it runs, and shows its days', () => {
     const { onRange, onGranularity } = renderControls();
     fireEvent.click(screen.getByRole('button', { name: /Last 12 months/ }));
     // December 2026 has not started.
     expect(screen.getByRole('button', { name: 'December 2026' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'November 2026' }));
-    expect(onRange).toHaveBeenCalledWith({ preset: 'custom', from: '2026-11-01', to: '2026-11-19' });
+    expect(onRange).toHaveBeenCalledWith({ preset: 'custom', from: '2026-11-01', to: '2026-11-30' });
     expect(onGranularity).toHaveBeenCalledWith('day');
     fireEvent.click(screen.getByRole('button', { name: /Last 12 months/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Previous year' }));

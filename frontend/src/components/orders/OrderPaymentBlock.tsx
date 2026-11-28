@@ -81,6 +81,7 @@ function Collect({ orderId, currency, left, boardLeft }: { orderId: string; curr
     void queryClient.invalidateQueries({ queryKey: ['order-board', 'finished'], exact: true });
     void queryClient.invalidateQueries({ queryKey: ['order-board-finished-order', orderId] });
     void queryClient.invalidateQueries({ queryKey: ['order-events', orderId] });
+    void queryClient.invalidateQueries({ queryKey: ['order-customer', orderId, 'credit'] });
   };
   const openTerminal = async (doc: PaymentDocument) => {
     setOpening(true);

@@ -170,6 +170,27 @@ async def test_request_injects_org_and_retries_401_once(async_client, db_session
 
 
 @pytest.mark.asyncio
+async def test_a_401_does_not_discard_a_token_another_caller_already_refreshed(async_client, db_session):
+    await _configure(async_client)
+    calls = {"token": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/oauth/v2/token" in str(request.url):
+            calls["token"] += 1
+            return httpx.Response(200, json={"access_token": f"at-{calls['token']}", "expires_in": 3600})
+        if request.headers["Authorization"] == "Zoho-oauthtoken at-1":
+            # A concurrent caller's refresh lands while this request is in flight.
+            zoho_service._access_token = "fresh"
+            return httpx.Response(401, json={"code": 57, "message": "expired"})
+        assert request.headers["Authorization"] == "Zoho-oauthtoken fresh"
+        return httpx.Response(200, json={"contact": {"contact_id": "z1"}})
+
+    zoho_service.transport = _transport(handler)
+    await zoho_service._request(db_session, "GET", "/contacts/z1")
+    assert calls["token"] == 1
+
+
+@pytest.mark.asyncio
 async def test_request_400_raises_rejected_with_zoho_message(async_client, db_session):
     await _configure(async_client)
 

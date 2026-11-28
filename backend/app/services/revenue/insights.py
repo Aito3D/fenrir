@@ -106,7 +106,10 @@ def customer_breakdown(
         "customers": everyone[:TOP_CUSTOMERS],
         "customerCount": len(everyone),
         "unsplitHt": js_round(unsplit),
-        "acquisition": acquisition_of(everyone, first_days, from_) if first_days is not None else None,
+        # The walk-in account is not a customer: the retention chart files it under "anon" too.
+        "acquisition": acquisition_of((r for r in everyone if r["segment"] != "passage"), first_days, from_)
+        if first_days is not None
+        else None,
     }
 
 

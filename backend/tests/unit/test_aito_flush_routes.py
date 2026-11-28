@@ -7,6 +7,8 @@ from fastapi import HTTPException
 
 from backend.app.api.routes import aito as aito_routes
 from backend.app.models.aito_project import AitoProject
+from backend.app.services.zoho import zoho_service
+from backend.tests.unit.test_aito_permissions import aito_tokens  # noqa: F401
 
 # (method, path, body, strict). Strict routes lead to something that cannot be
 # undone — an invoice raised, a quote emailed — so they also refuse when the
@@ -144,3 +146,28 @@ async def test_a_pending_card_with_no_quote_yet_still_gets_the_no_quote_404(
 
     assert response.status_code == 404, response.text
     assert response.json()["detail"] == "This project has no Zoho quote"
+
+
+@pytest.mark.asyncio
+async def test_a_read_only_caller_gets_the_pdf_without_pushing_the_card(
+    async_client,
+    db_session,
+    monkeypatch,
+    aito_tokens,  # noqa: F811
+):
+    """aito:read alone must not push a colleague's half-made edit: the PDF is served as last pushed."""
+    project = await _pending_card(db_session, quote_id="E1", quote_number="DEV26-1")
+    seen: list[int] = []
+    monkeypatch.setattr(aito_routes, "ensure_pushed", _refusing(seen))
+
+    async def pdf(db, estimate_id):
+        return b"%PDF"
+
+    monkeypatch.setattr(zoho_service, "get_estimate_pdf", pdf)
+
+    response = await async_client.get(
+        f"/api/v1/aito/{project.id}/quote.pdf", headers={"Authorization": f"Bearer {aito_tokens['read_only']}"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert seen == []

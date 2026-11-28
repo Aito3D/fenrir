@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from backend.app.services import zoho_filaments
+from backend.app.services.zoho import zoho_service
 
 
 @pytest.mark.asyncio
@@ -63,3 +64,14 @@ async def test_an_unrelated_settings_change_keeps_the_cache(async_client):
         assert zoho_filaments._cache == []
     finally:
         zoho_filaments.reset_cache()
+
+
+@pytest.mark.asyncio
+async def test_changing_credentials_drops_the_cached_access_token(async_client):
+    zoho_service._access_token = "old-org-token"
+    try:
+        r = await async_client.put("/api/v1/settings/", json={"zoho_refresh_token": "1000.new.refresh"})
+        assert r.status_code == 200
+        assert zoho_service._access_token is None
+    finally:
+        zoho_service.invalidate_token()

@@ -48,6 +48,23 @@ describe('date filters carry the browser zone', () => {
     expect(seen[0].searchParams.get('tz')).toBe('Asia/Tokyo');
   });
 
+  it('sends it for the statistics export and the energy history too', async () => {
+    const exported = capture('/api/v1/archives/stats/export', {});
+    await api.exportStats({ format: 'csv', dateFrom: '2026-07-01', dateTo: '2026-07-31' });
+    expect(exported[0].searchParams.get('tz')).toBe('Asia/Tokyo');
+
+    const energy = capture('/api/v1/smart-plugs/energy/history', {});
+    await api.getEnergyHistory({ dateFrom: '2026-07-01', dateTo: '2026-07-31', bucket: 'day' });
+    expect(energy[0].searchParams.get('tz')).toBe('Asia/Tokyo');
+  });
+
+  it('asks the slim list for the most rows the route gives', async () => {
+    const seen = capture('/api/v1/archives/slim', []);
+    await api.getArchivesSlim();
+
+    expect(seen[0].searchParams.get('limit')).toBe('50000');
+  });
+
   it('leaves it out without dates', async () => {
     const seen = capture('/api/v1/archives/slim', []);
     await api.getArchivesSlim();

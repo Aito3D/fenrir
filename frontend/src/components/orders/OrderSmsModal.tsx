@@ -29,6 +29,7 @@ export function OrderSmsModal({ row, phone, onClose }: { row: OrderPanelRow; pho
     staleTime: 0,
     gcTime: 0,
     retry: false,
+    refetchOnWindowFocus: false, // a refetch would replace the text being edited
   });
   // Seed the textarea from the draft until the user edits it (derived in render, no flash).
   if (draft.data && !edited && message !== draft.data.message) setMessage(draft.data.message);
@@ -103,16 +104,16 @@ export function OrderSmsModal({ row, phone, onClose }: { row: OrderPanelRow; pho
             {phone}
           </p>
 
-          {draft.isFetching && (
+          {draft.isPending && (
             <div className="flex items-center gap-2 py-6 text-sm text-bambu-gray">
               <Loader2 className="h-4 w-4 animate-spin" />
               {t('aito.smsGenerating')}
             </div>
           )}
-          {draft.isError && !draft.isFetching && (
+          {draft.isError && !draft.isPending && (
             <p className="py-6 text-sm text-status-error">{t('aito.smsGenerateFailed')}</p>
           )}
-          {!draft.isFetching && !draft.isError && (
+          {!draft.isPending && !draft.isError && (
             <div className="animate-rise">
               <label className={labelCls} htmlFor="order-sms-message">
                 {t('aito.smsMessageLabel')}
@@ -157,7 +158,7 @@ export function OrderSmsModal({ row, phone, onClose }: { row: OrderPanelRow; pho
               variant="primary"
               size="sm"
               onClick={() => send.mutate()}
-              disabled={draft.isFetching || send.isPending || !message.trim()}
+              disabled={draft.isPending || send.isPending || !message.trim()}
             >
               {send.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               {t('aito.smsSend')}

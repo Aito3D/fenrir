@@ -435,7 +435,9 @@ async def _refresh_cached_invoice(
     await db.refresh(project, attribute_names=["document_numbers"])
     invoices = await zoho_service.list_project_invoices(db, quote_id, client_id)
     if invoices:
-        newest = invoices[0]
+        # A void invoice only when the card has no other: it is usually the
+        # one the live invoice replaced.
+        newest = next((i for i in invoices if i.get("status") != "void"), invoices[0])
         credit: float | None = None
         if float(newest.get("balance") or 0) > 0:
             # Still owed: spend the quote's own unused deposits on

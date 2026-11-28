@@ -393,7 +393,9 @@ describe('StatsPage', () => {
       ));
       const { container } = render(<StatsPage />);
       const day = print.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-      expect(await screen.findByTitle(`${day} 10am: 1 print`)).toBeInTheDocument();
+      // The hour follows the time format setting (here: the system's), no longer a fixed '10am'.
+      const hour = print.toLocaleTimeString(undefined, { hour: 'numeric' });
+      expect(await screen.findByTitle(`${day} ${hour}: 1 print`)).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Custom Range' }));
       fireEvent.change(container.querySelectorAll('input[type="date"]')[1], { target: { value: '2024-01-08' } });
@@ -795,6 +797,92 @@ describe('StatsPage', () => {
       expect(
         await screen.findByText('Spoolman could not be reached: 4 usage records of its spools kept their old price')
       ).toBeInTheDocument();
+    });
+  });
+
+  describe('audit 2026-11-28', () => {
+    function countRequests(path: string, body: unknown): URL[] {
+      const seen: URL[] = [];
+      server.use(http.get(path, ({ request }) => {
+        seen.push(new URL(request.url));
+        return HttpResponse.json(body);
+      }));
+      return seen;
+    }
+
+    it('an aborted run ends the success streak, like a failed one (B2)', async () => {
+      server.use(http.get('/api/v1/archives/slim', () => HttpResponse.json([
+        ...mockArchives,
+        { ...mockArchives[3], id: 5, status: 'aborted', created_at: '2024-01-05T08:00:00Z', completed_at: '2024-01-05T09:00:00Z' },
+      ])));
+      render(<StatsPage />);
+
+      expect(await screen.findByText('Heaviest Print')).toBeInTheDocument();
+      expect(screen.queryByText('Success Streak')).not.toBeInTheDocument();
+    });
+
+    it('asks Failure Analysis for all time, not 30 days, when no range is set (B4)', async () => {
+      const seen = countRequests('/api/v1/archives/analysis/failures', mockFailureAnalysis);
+      render(<StatsPage />);
+
+      await waitFor(() => expect(seen.length).toBeGreaterThan(0));
+      expect(seen[0].searchParams.get('days')).toBe('3650');
+    });
+
+    it('shows an error, not zeros, when the stats request fails (B15)', async () => {
+      server.use(http.get('/api/v1/archives/stats', () => HttpResponse.json({}, { status: 500 })));
+      render(<StatsPage />);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Error loading data');
+      expect(screen.queryByText('Quick Stats')).not.toBeInTheDocument();
+      // The controls stay, so another timeframe can be tried.
+      expect(screen.getByText('Export Stats')).toBeInTheDocument();
+    });
+
+    it('says the print list failed, and keeps the widgets it does not feed (B15)', async () => {
+      server.use(http.get('/api/v1/archives/slim', () => HttpResponse.json({}, { status: 403 })));
+      render(<StatsPage />);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Error loading data');
+      expect(screen.getByText('Quick Stats')).toBeInTheDocument();
+    });
+
+    it('reloads the previous-period stats too after a cost recalculation (B16)', async () => {
+      localStorage.setItem('bambusy-stats-timeframe', JSON.stringify({ preset: 'last-7' }));
+      const statsCalls = countRequests('/api/v1/archives/stats', mockStats);
+      const slimCalls = countRequests('/api/v1/archives/slim', mockArchives);
+      server.use(http.post('/api/v1/archives/recalculate-costs', () =>
+        HttpResponse.json({ message: '', updated: 2, preserved: 0, usage_repriced: 0, spoolman_unreachable: 0 })));
+      render(<StatsPage />);
+      const button = await screen.findByText('Recalculate Costs');
+      await waitFor(() => expect(statsCalls).toHaveLength(2));
+
+      fireEvent.click(button);
+
+      // Current and previous window, each a second time.
+      await waitFor(() => expect(statsCalls).toHaveLength(4));
+      expect(slimCalls).toHaveLength(2);
+    });
+
+    it('compares nothing on Today: a running day against a whole one (B18)', async () => {
+      localStorage.setItem('bambusy-stats-timeframe', JSON.stringify({ preset: 'today' }));
+      const statsCalls = countRequests('/api/v1/archives/stats', mockStats);
+      render(<StatsPage />);
+
+      expect(await screen.findByText('Quick Stats')).toBeInTheDocument();
+      expect(statsCalls).toHaveLength(1);
+    });
+
+    it('labels hours in the 24h form when the time format setting says so (B18)', async () => {
+      localStorage.setItem(
+        'bambusy-stats-timeframe',
+        JSON.stringify({ preset: 'custom', dateFrom: '2024-01-01', dateTo: '2024-01-03' }),
+      );
+      server.use(http.get('/api/v1/settings/', () => HttpResponse.json({ ...mockSettings, time_format: '24h' })));
+      render(<StatsPage />);
+
+      await waitFor(() => expect(screen.getAllByTitle(/ 14: \d+ prints?$/)).toHaveLength(3));
+      expect(screen.queryByTitle(/2 PM/i)).not.toBeInTheDocument();
     });
   });
 

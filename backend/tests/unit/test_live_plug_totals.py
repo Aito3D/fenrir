@@ -21,6 +21,7 @@ pytestmark = pytest.mark.asyncio
 def _db(plugs):
     db = MagicMock()
     db.execute = AsyncMock(return_value=MagicMock(scalars=lambda: MagicMock(all=lambda: plugs)))
+    db.scalar = AsyncMock(return_value=None)  # no snapshot to fall back to
     return db
 
 

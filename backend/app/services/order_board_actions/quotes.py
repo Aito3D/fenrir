@@ -20,6 +20,7 @@ from backend.app.services.order_board_actions.create import (
 )
 from backend.app.services.order_board_quotes import editable_here, is_converted, quote_state
 from backend.app.services.order_board_sync._quotes import _aito_quote_ids
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoNotFound, zoho_service
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,7 @@ async def create_quote(
     async def make() -> str:
         payload = {
             "customer_id": customer_id,
-            "date": date.today().isoformat(),
+            "date": org_today(),
             "is_inclusive_tax": True,
             "discount_type": "item_level",
             "is_discount_before_tax": True,
@@ -61,12 +62,23 @@ async def create_quote(
 
 
 async def edit_quote(
-    db: AsyncSession, estimate_id: str, customer_id: str, lines: list[dict], *, by: str | None
+    db: AsyncSession,
+    estimate_id: str,
+    customer_id: str,
+    lines: list[dict],
+    *,
+    by: str | None,
+    version: str | None = None,
 ) -> None:
     """Replace the quote's lines. A line naming a ``line_id`` keeps Books' own name, price and tax with the new quantity
-    and discount; a line without one is priced from its item. An expired quote is re-dated for its own validity."""
+    and discount; a line without one is priced from its item. An expired quote is re-dated for its own validity.
+    ``version`` is the quote's ``last_modified_time`` the operator saw: a quote saved in Books since is refused, as the
+    whole line list is sent back and would drop what was added there."""
     with writing(estimate_id):
         detail = await _fresh(db, estimate_id)
+        if version is not None and (detail.get("last_modified_time") or "") != version:
+            await _settle(db, estimate_id, None, by)  # the list shows Books' lines now, for the next try
+            raise OrderActionRefused("version")
         if not editable_here(detail):
             raise OrderActionRefused("quote_not_editable")
         raws = {raw.get("line_item_id"): raw for raw in detail.get("line_items") or []}
@@ -112,7 +124,12 @@ async def edit_quote(
             )
             logger.info("Order board write: quote=%s step=lines", estimate_id)
             if redate is not None:
-                await zoho_service.update_estimate_fields(db, estimate_id, redate)
+                try:
+                    await zoho_service.update_estimate_fields(db, estimate_id, redate)
+                except Exception:
+                    # The lines are saved in Books: the stored copy and the history must say so before the error.
+                    await _settle(db, estimate_id, "quote.edited", by)
+                    raise
                 logger.info("Order board write: quote=%s step=redate", estimate_id)
         await _settle(db, estimate_id, "quote.edited", by)
 

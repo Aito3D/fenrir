@@ -278,5 +278,35 @@ async def test_a_counter_payment_on_an_invoice_is_refused_while_its_link_is_live
     assert r.status_code == 200, r.text
 
 
+@pytest.mark.asyncio
+async def test_a_counter_payment_is_refused_while_a_terminal_charge_is_in_progress(
+    async_client, db_session, monkeypatch
+):
+    """The terminal could still settle on top of the payment typed by hand."""
+    from backend.app.models.aito_terminal_payment import AitoTerminalPayment
+
+    async def never(db, project, **kw):
+        raise AssertionError("must not record")
+
+    monkeypatch.setattr("backend.app.api.routes.aito_payments.record_manual_payment", never)
+    p = await _create(async_client)
+    db_session.add(
+        AitoTerminalPayment(
+            project_id=p["id"],
+            idempotency_key="t-live",
+            heimdall_id="h-live",
+            document_kind="invoice",
+            document_id="inv-1",
+            document_number="FA-26-0001",
+            amount=23000,
+            status="processing",
+        )
+    )
+    await db_session.commit()
+    body = {"document_kind": "invoice", "document_id": "inv-1", "mode": "cash", "amount": 23000}
+    r = await async_client.post(f"/api/v1/aito/{p['id']}/manual-payment", json=body)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "terminal_in_progress"
+
+
 async def _recorded(db, project, **kw):
     return svc.ManualPaymentResult(zoho_payment_id="pay-1", retainer_number=None, mode_name="cash")

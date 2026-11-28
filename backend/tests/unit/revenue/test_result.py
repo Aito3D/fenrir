@@ -194,3 +194,14 @@ def test_break_even_counts_estimate_and_one_offs():
         months, day_buckets, {"2026-11": (30_000, 30_000)}, "2026-11-11", 30_000, "2024-01-01", 0.0, 30_000
     )
     assert full["breakEven"]["amount"] == 200_000
+
+
+def test_the_projected_pace_counts_the_part_of_today_already_gone():
+    # The 2nd at noon: 100 000 yesterday and 100 000 so far today is 200 000 in a day and a half, not in one day.
+    month = [mb("2026-11", 200_000, items=80_000)]
+    early = build_result(month, days([100_000, 100_000]), 1_200_000, "2026-11-02")
+    noon = result.build_result(
+        month, days([100_000, 100_000]), every(month, 1_200_000), "2026-11-02", 0, "2024-01-01", day_share=0.5
+    )
+    assert early["breakEven"]["day"] == "2026-11-10"
+    assert noon["breakEven"]["day"] == "2026-11-15"

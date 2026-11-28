@@ -162,6 +162,23 @@ async def test_a_missing_heimdall_config_is_a_502_not_configured(async_client, d
 
 
 @pytest.mark.asyncio
+async def test_a_quote_deposit_above_what_the_quote_still_owes_never_reaches_the_terminal(async_client, monkeypatch):
+    async def resolve(db, project, kind, document_id):
+        return PaymentDocument(kind="quote", id="est-1", number="DEV26-0001", customer_id="c1", balance=40000)
+
+    monkeypatch.setattr("backend.app.api.routes.aito_payments.resolve_document", resolve)
+    p = await _create(async_client)
+
+    def no_call(request):
+        raise AssertionError("must not charge")
+
+    heimdall_service._transport = httpx.MockTransport(no_call)
+    body = {"document_kind": "quote", "document_id": "est-1", "amount": 40001}
+    r = await async_client.post(f"/api/v1/aito/{p['id']}/terminal-payment", json=body)
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "amount_above_balance"
+
+
+@pytest.mark.asyncio
 async def test_in_progress_guard_and_unknown_project(async_client):
     p = await _create(async_client)
     heimdall_service._transport = httpx.MockTransport(lambda r: httpx.Response(202, json=_payment()))

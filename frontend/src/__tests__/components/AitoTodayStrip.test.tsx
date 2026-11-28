@@ -127,7 +127,8 @@ describe('TodayStrip', () => {
     expect(strip).toHaveTextContent('1 client to tell');
     expect(strip).toHaveTextContent(/54\s?600.*to collect/);
     expect(strip).toHaveTextContent('1 delivery due this week');
-    expect(strip).toHaveTextContent('6 projects in production');
+    // Same count as the board header: the 2 cards in Waiting are not anybody's workload.
+    expect(strip).toHaveTextContent('4 projects in production');
   });
 
   it('collapses to one line on a clear day, and the strip keeps its cells', () => {

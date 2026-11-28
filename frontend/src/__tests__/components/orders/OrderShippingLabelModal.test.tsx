@@ -83,6 +83,17 @@ describe('OrderShippingLabelModal', () => {
     expect(printBtn()).toBeDisabled();
   });
 
+  it('prints a shop pick-up label with no island', async () => {
+    const user = userEvent.setup();
+    open(row({ payment: payment('FAC-9') }));
+    await screen.findByRole('option', { name: 'Sea freight' });
+    await user.selectOptions(screen.getByLabelText('Shipping service'), 'Shop pick-up');
+    expect(screen.getByLabelText('Destination island')).toBeDisabled();
+    await user.click(printBtn());
+    await waitFor(() => expect(build).toHaveBeenCalledTimes(1));
+    expect(build.mock.calls[0][0]).toEqual({ recipientName: 'Lycée de Taravao', recipientPhone: '', island: '', serviceName: '', reference: 'FAC-9' });
+  });
+
   it('keeps Print disabled when the recipient is blank', async () => {
     const user = userEvent.setup();
     open(row());

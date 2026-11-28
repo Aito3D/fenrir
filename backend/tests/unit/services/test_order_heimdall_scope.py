@@ -325,6 +325,29 @@ async def test_aito_lookup_ignores_order_rows(db_session):
 
 
 @pytest.mark.asyncio
+async def test_a_stranded_order_link_for_another_amount_is_not_replayed(db_session, monkeypatch):
+    """The money guard checked the new request: the link minted must carry its amount, not the stranded one's."""
+    sent: list[tuple[str, int]] = []
+    answers: list = [HeimdallUnreachable("down"), _view(status="pending")]
+
+    async def fake_create(db, *, idempotency_key, reference, amount, expires_in_days):
+        sent.append((idempotency_key, amount))
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(heimdall_service, "create_link", fake_create)
+    with pytest.raises(HeimdallUnreachable):
+        await links.create_order_invoice_link(db_session, SO, document=INVOICE, amount=50000, actor_name=None, now=NOW)
+    row = await links.create_order_invoice_link(
+        db_session, SO, document=INVOICE, amount=20000, actor_name=None, now=NOW
+    )
+    assert sent == [(f"order:{SO}:1", 50000), (f"order:{SO}:2", 20000)]
+    assert row.idempotency_key == f"order:{SO}:2" and row.status == "pending"
+
+
+@pytest.mark.asyncio
 async def test_order_invoice_link_reserves_replays_and_refuses_a_second(db_session, monkeypatch):
     keys: list[str] = []
     answers: list = [HeimdallUnreachable("down"), _view(status="pending")]
@@ -342,7 +365,7 @@ async def test_order_invoice_link_reserves_replays_and_refuses_a_second(db_sessi
             db_session, SO, document=INVOICE, amount=23000, actor_name="paul", now=NOW
         )
     row = await links.create_order_invoice_link(
-        db_session, SO, document=INVOICE, amount=999, actor_name="paul", now=NOW
+        db_session, SO, document=INVOICE, amount=23000, actor_name="paul", now=NOW
     )
     assert keys == [f"order:{SO}:1", f"order:{SO}:1"]
     assert row.project_id == 0 and row.salesorder_id == SO and row.amount == 23000 and row.status == "pending"

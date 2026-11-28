@@ -10,11 +10,14 @@ import { AitoDialogShell } from '../aito/AitoDialogShell';
 import { usePrintBlob } from '../aito/usePrintBlob';
 
 const MODAL_OUT_MS = 170;
+// Not a catalogue key: the customer collects the box at the shop, so the label names them and no island.
+const PICKUP = '__pickup__';
 const FIELD = 'w-full rounded-md border border-bambu-dark-tertiary bg-bambu-dark px-2 py-1.5 text-sm text-white focus:border-bambu-green focus:outline-none';
 
 /** The Aito parcel label for an order. Books has no island or air-freight service for an order, so the operator
  *  picks them here; the recipient is prefilled from the order's contact and the reference is its newest invoice
- *  (else the order number). */
+ *  (else the order number). "Shop pick-up" prints the same label without an island, to tell the boxes on the
+ *  shelf apart. */
 export function OrderShippingLabelModal({ row, onClose }: { row: OrderPanelRow; onClose: () => void }) {
   const { t } = useTranslation();
   const { closing, requestClose, dialogRef } = useDismissableDialog(onClose, { animationMs: MODAL_OUT_MS });
@@ -25,18 +28,20 @@ export function OrderShippingLabelModal({ row, onClose }: { row: OrderPanelRow; 
   const [islandKey, setIslandKey] = useState('');
   const service = services.find(s => s.key === serviceKey);
   const island = service?.islands.find(i => i.key === islandKey);
+  const pickup = serviceKey === PICKUP;
+  const ready = pickup || (!!service && !!island);
   const invoices = row.payment?.invoices ?? [];
   const reference = invoices.length ? invoices[invoices.length - 1].number : row.number;
   const { print, busy } = usePrintBlob({ failureMessage: t('aito.shippingLabelPrintFailed'), downloadFilename: `etiquette-${reference}.html` });
 
   const printLabel = () => {
-    if (!service || !island) return;
+    if (!ready) return;
     void print(async () => {
       // Same lazy chunk as the Aito button: react-dom/server and the QR code belong to this click.
       const { buildShippingLabelHtml } = await import('../../utils/shippingLabel');
       const { formatPhoneDisplay } = await import('../../utils/clientDraft');
       const html = buildShippingLabelHtml(
-        { recipientName: name.trim(), recipientPhone: phone.trim() ? formatPhoneDisplay(phone.trim()) : '', island: island.label, serviceName: service.name, reference },
+        { recipientName: name.trim(), recipientPhone: phone.trim() ? formatPhoneDisplay(phone.trim()) : '', island: island?.label ?? '', serviceName: service?.name ?? '', reference },
         new URL(aito3dLogo, window.location.href).href,
       );
       return new Blob([html], { type: 'text/html' });
@@ -68,6 +73,7 @@ export function OrderShippingLabelModal({ row, onClose }: { row: OrderPanelRow; 
           <span className="text-bambu-gray">{t('aito.shippingService')}</span>
           <select value={serviceKey} onChange={e => { setServiceKey(e.target.value); setIslandKey(''); }} className={FIELD}>
             <option value="" />
+            <option value={PICKUP}>{t('orders.handover.pickup')}</option>
             {services.map(s => <option key={s.key} value={s.key}>{s.name}</option>)}
           </select>
         </label>
@@ -79,7 +85,7 @@ export function OrderShippingLabelModal({ row, onClose }: { row: OrderPanelRow; 
           </select>
         </label>
       </div>
-      <AitoDialogFooter pending={busy} onCancel={requestClose} confirmLabel={t('aito.printShippingLabel')} confirmDisabled={!service || !island || !name.trim()} onConfirm={printLabel} />
+      <AitoDialogFooter pending={busy} onCancel={requestClose} confirmLabel={t('aito.printShippingLabel')} confirmDisabled={!ready || !name.trim()} onConfirm={printLabel} />
     </AitoDialogShell>
   );
 }

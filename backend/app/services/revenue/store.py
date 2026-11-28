@@ -30,7 +30,13 @@ from backend.app.models.revenue import (
 )
 from backend.app.models.settings import Settings
 from backend.app.services.revenue.customers import RevenueCustomerFacts
-from backend.app.services.revenue.scope import RevenueDecision, ScopeItem, service_nature, unit_cost_of
+from backend.app.services.revenue.scope import (
+    RevenueDecision,
+    ScopeItem,
+    classify_revenue_item,
+    service_nature,
+    unit_cost_of,
+)
 from backend.app.services.revenue.series import RevenueLine
 from backend.app.services.revenue.sync_plan import DayRow
 
@@ -187,8 +193,9 @@ async def item_totals(conn: AsyncConnection) -> list[dict]:
 
 
 async def clear_revenue_cache(db: AsyncSession) -> None:
-    """Days, lines and their month checks only: decisions, targets, notes and customers are the operator's and survive a rebuild."""
-    await db.execute(delete(RevenueDayLine))
+    """Days and their month checks only: decisions, targets, notes and customers are the operator's and survive a
+    rebuild. The lines stay until their day is fetched again, so write_day keeps the cost and tax rate each was
+    frozen with: a rebuild must not reprice two years of sales at today's costs."""
     await db.execute(delete(RevenueDay))
     await db.execute(delete(RevenueMonthCheck))
     await db.commit()
@@ -392,13 +399,34 @@ async def read_scope_items(conn: AsyncConnection) -> dict[str, ScopeItem]:
     }
 
 
+def _in_scope_ids(rows) -> set[str]:
+    """Item ids the scope rules include, from (item_id, nature, brand, name, account_id) rows; decisions apart."""
+    return {
+        item_id
+        for item_id, nature, brand, name, account_id in rows
+        if classify_revenue_item(
+            ScopeItem(
+                item_id=item_id,
+                name=name or "",
+                brand=_blank_to_none(brand),
+                nature=service_nature(name or "", account_id, _blank_to_none(nature)),
+            ),
+            None,
+        ).included
+    }
+
+
 async def replace_items(db: AsyncSession, items: list[dict], now: datetime) -> None:
     """Swaps the whole item table for a fresh Zoho listing and stamps the refresh; items are dicts of RevenueItem columns."""
     stamp = now.isoformat()
-    # Only these columns reach classify_revenue_item (name and account_id via service_nature); a change invalidates shares.
+    # A share only depends on which items are in scope: an unknown item counts as out, so a new or renamed item
+    # that stays out (the sailing business shares the org) changes no share.
     cols = (RevenueItem.item_id, RevenueItem.nature, RevenueItem.brand, RevenueItem.name, RevenueItem.account_id)
-    old = set((await db.execute(select(*cols))).all())
-    if old != {(i["item_id"], i.get("nature"), i.get("brand"), i.get("name", ""), i.get("account_id")) for i in items}:
+    old = _in_scope_ids((await db.execute(select(*cols))).all())
+    new = _in_scope_ids(
+        (i["item_id"], i.get("nature"), i.get("brand"), i.get("name", ""), i.get("account_id")) for i in items
+    )
+    if old != new:
         await _forget_invoice_shares(db)
     await db.execute(delete(RevenueItem))
     if items:

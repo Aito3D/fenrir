@@ -165,13 +165,16 @@ export function RevenueTable({ buckets, granularity, taxMode, canMargin, filterP
                 {margin && <span role="cell" className={`${CELL} text-bambu-gray-light`}>{charges == null ? '—' : formatAmount(charges)}</span>}
                 {margin && (
                   <span role="cell" className={`${CELL} text-bambu-gray-light`} title={coveragePct ? t('revenue.table.coverage', { pct: coveragePct }) : undefined}>
-                    {b.costedHt != null && b.costedHt > 0 ? (
+                    {b.costedHt != null && (b.costedHt > 0 || (b.cost ?? 0) > 0) ? (
                       <>
                         {formatAmount(b.costedHt - (b.cost ?? 0))}
-                        <span className="block whitespace-nowrap text-[10px] text-bambu-gray">
-                          {rate(b.costedHt - (b.cost ?? 0), b.costedHt)}
-                          {coveragePct && ` · ${t('revenue.table.coverageShort', { pct: coveragePct })}`}
-                        </span>
+                        {/* No sales, only charges: a loss with no rate to give. */}
+                        {b.costedHt > 0 && (
+                          <span className="block whitespace-nowrap text-[10px] text-bambu-gray">
+                            {rate(b.costedHt - (b.cost ?? 0), b.costedHt)}
+                            {coveragePct && ` · ${t('revenue.table.coverageShort', { pct: coveragePct })}`}
+                          </span>
+                        )}
                       </>
                     ) : (
                       '—'

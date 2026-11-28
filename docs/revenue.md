@@ -28,7 +28,9 @@ under **À classer** until someone decides.
 - **Saisonnalité**: year-over-year curves, a calendar heatmap of daily sales and the average per weekday.
 
 Filters: goods / services, customer segment, brands, a product basket (search by name or SKU) and the period. The
-controls are kept in `localStorage` and mirrored in the URL. The ⋯ menu holds the monthly targets editor, the items
+controls are kept in `localStorage` and mirrored in the URL. A URL that carries any control is the whole view (it
+leaves the defaults out), so a link opens the same for everyone; `localStorage` only restores a bare `/revenue`. A
+month picked from the grid keeps its real end while it runs, so it is still that month the day after. The ⋯ menu holds the monthly targets editor, the items
 to classify, copy summary, CSV export and the full rebuild.
 
 A **service** is an item whose Zoho sales account is 70610000 « O'SEA Prestation de service Aito 3D »
@@ -79,7 +81,9 @@ wrong date. It does not catch an error on an invoice in Zoho itself.
   newest first; then a month with a day re-fetched since its check; then last month again once its check is a day
   old (late edits to last month's invoices are common). An older month is checked again once its check is 30 days old (the one checked longest ago first): a closed day older than a week is never fetched again, so only a new check sees a late change in Books.
 - Cost: one or two calls per month once (about 35 for the history), then one or two a day for last month.
-- A Zoho error during a check fails that batch like any other error; it never marks a day failed.
+- A check that Zoho refuses (400), fails on (5xx) or cannot be read (too many pages, a reply without its rows) waits
+  6 hours on its own and the batch carries on; a 429 or a network error fails the batch like any other. It never
+  marks a day failed.
 - In **Évolution**, by month and unfiltered, the detail list shows ✓ (matches, with the check date) or ⚠ (with
   both totals) beside each checked month; the banner counts the months in gap. **Recharger** beside a ⚠ (needs
   `revenue:sync`), or `POST /api/v1/revenue/checks/{yyyy-MM}/refetch`, reopens that month's days and drops its check:
@@ -87,7 +91,7 @@ wrong date. It does not catch an error on an invoice in Zoho itself.
   fetched again keeps the cost and tax rate it was first stored with. A month not closed yet answers 422.
 - Reads: `GET /api/v1/revenue/checks` (`revenue:read`), newest month first.
 
-A full rebuild drops every check with the days.
+A full rebuild drops every check with the day index (the lines stay until their day is fetched again).
 
 ## Cash
 
@@ -129,7 +133,7 @@ batch nor shows in the sync banner. A low daily budget stops it quietly like the
 tables.
 
 Caveats: a cash advance (retainer) paid by a mixed customer sits unapplied and counts in `collectedUnknown`; for a
-3D-only customer it counts in full when paid. A payment deleted in Zoho stays until a document read finds it gone. An
+3D-only customer it counts in full when paid. A payment deleted in Zoho stays until the daily sweep (at most a day). An
 invoice share is computed with the scope rules of the moment it is read. A customer is classed on the cached lines
 only: one whose 3D purchases predate the cache, or a new customer, is read document by document.
 
@@ -192,7 +196,8 @@ minute of the current month, then one table each.
   - `one_off` (equipment): what the books hold for that month, never projected.
   A warning marks the accounts the page already counts elsewhere (`60` purchases, `64` staff, `68` depreciation
   charges); the share stays free. Reading takes `view_margin`, saving and refreshing `view_margin` +
-  `manage_targets`. « Actualiser depuis Zoho » re-reads every month since mid-2025 and the account list; opening the
+  `manage_targets`. « Actualiser depuis Zoho » re-reads every month since mid-2025 and the account list, through the sync's pacing
+  (so it can take a minute when Fenrir is busy with Zoho; 503 when Zoho's daily budget is low); opening the
   page re-reads the running month, the three before it (late entries) and any month since the last read, and reloads
   only when an amount moved; a failed re-read says so and keeps the cache. Each bucket also carries `fixedGoods`, the
   goods' part of its fixed costs, which the journal keeps out of what the service lines share. A failed read keeps the cache; an account gone from Zoho keeps its share and stays listed.
@@ -207,12 +212,13 @@ minute of the current month, then one table each.
   selection.
 - **Per month** (last 12): `result = HT − variable − labour − fixed − fixedEstimated − depreciation`, and
   `resultReal` is the same without the estimate (equal on a closed month); the panel shows both for the running
-  month as soon as something is estimated. Each row carries its own month's fixed costs. `variable` is the bucket's item costs plus the
+  month as soon as something is estimated. Each row carries its own month's fixed costs; a `partial` month (before the costs begin) carries none. `variable` is the bucket's item costs plus the
   print log's filament, energy and wear; `labour` is the labour list. The current month counts fixed costs up to
   this minute.
 - **Per day.** A month's fixed costs are spread evenly over its days and grow by the minute during today. Labour
   weighs on worked days only; today it grows over the 08:00–17:00 window (org time). Both sit in every bucket's
-  `costParts` (`fixed`, `fixedEstimated`, `labor`, and `depreciation` likewise) and so in the margin of the charts and the table, from the print log's first day.
+  `costParts` (`fixed`, `fixedEstimated`, `labor`, and `depreciation` likewise) and so in the margin of the charts and the table, from `COSTS_START` (2026-07-01, `production.py`). A day
+  without sales still carries its charges: its margin is minus them, in the chart, the table and the CSV.
   No chart draws the cost parts: the estimate shows as its own « ≈ » line of the margin breakdown.
 - **Goods / services filter.** Without a filter a bucket carries both parts of the fixed costs. `kind=services` keeps
   their services part with every other production cost; `kind=goods` carries their goods part and nothing else; an
@@ -227,8 +233,8 @@ minute of the current month, then one table each.
 - `day` is the day the running HT crossed the amount; when not crossed yet, the day the current daily average would
   reach it (`projected: true`), or `null` when that falls after the month's end.
 
-- **What the result does not know.** Print and labour costs exist since `costsSince` (the print log's first day,
-  July 2026): earlier months are `partial` and the panel prints no result for them, since their services would count
+- **What the result does not know.** Print and labour costs exist since `costsSince` (`COSTS_START`,
+  1 July 2026): earlier months are `partial` and the panel prints no result for them, since their services would count
   at full margin. `coverage` is the share of a month's HT whose cost is known; goods without a Zoho cost count at full
   margin too, so a low coverage means an optimistic result. The shares have no history: today's share, type and split apply to every month shown.
   A closed month is never projected: a usual charge entered late leaves it too good until it is entered. Zoho posts
@@ -246,7 +252,7 @@ Reads: `GET /api/v1/revenue/result`, `GET|PUT /api/v1/revenue/fixed-accounts`
 
 ```
 {"fixedMonthly": n,
- "charges": {"labor": n, "fixed": n, "fixedEstimated": n, "depreciation": n},
+ "charges": {"labor": n, "fixed": n, "fixedEstimated": n, "fixedGoods": n, "depreciation": n},
  "months": [{"month": "2026-11", "ht": n, "variable": n, "labor": n, "fixed": n, "fixedEstimated": n,
              "depreciation": n, "result": n, "resultReal": n, "coverage": 0.82 | null, "partial": false}],
  "costsSince": "2026-07-01" | null,
@@ -330,7 +336,8 @@ New tables come from `create_all` (no migration); they work on SQLite and Postgr
 | `revenue_invoice_shares` | invoices: number, customer, dates, total, balance, 3D share and the total it was computed for |
 
 The time of the last complete item listing is the `revenue_items_synced_at` row of `settings`; the payment listing's
-cursor is `revenue_payments_since` and the last complete cash refresh `revenue_cash_synced_at`.
+cursor is `revenue_payments_since`, the last daily sweep of deleted payments `revenue_payments_swept_at` and the
+last complete cash refresh `revenue_cash_synced_at`.
 
 ## Permissions
 
@@ -353,8 +360,10 @@ Without `view_customers` or `view_margin` the server strips those figures from t
 ## Rebuilding
 
 ⋯ → **Reconstruire** → **Oui, reconstruire** (needs `revenue:sync`), or `POST /api/v1/revenue/sync?full=1`. It waits
-for a running batch, empties the day cache and starts the back-fill again (about an hour of Zoho calls). Targets,
-notes and scope decisions are kept.
+for a running batch, forgets which days were fetched (and every month check) and starts the back-fill again (about an
+hour of Zoho calls). The lines stay on screen until their day is fetched again, and each keeps the cost and tax rate
+it was first stored with: a rebuild does not reprice past sales at today's costs. Targets, notes and scope decisions
+are kept.
 
 ## Known limits
 

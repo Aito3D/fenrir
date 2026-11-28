@@ -65,8 +65,8 @@ function fixture(overrides: Partial<AitoStats> = {}): AitoStats {
       { bucket: '15+', count: 1, total: 5000 },
     ],
     size_bands: [
-      { min: 1000, max: 2000, accepted: 1, declined: 0, rate: 1 },
-      { min: 3000, max: 8000, accepted: 1, declined: 1, rate: 0.5 },
+      { min: 1000, max: 2000, accepted: 1, declined: 0, declined_total: 0, rate: 1 },
+      { min: 3000, max: 8000, accepted: 1, declined: 1, declined_total: 7777, rate: 0.5 },
     ],
     overdue: {
       buckets: [
@@ -128,10 +128,13 @@ describe('StatsView period screens', () => {
     // declines of any band, so the finding calls out the big tickets.
     expect(screen.getByTestId('aito-stats-finding')).toHaveTextContent('You win 67 % of quotes.');
     expect(screen.getByTestId('aito-stats-finding')).toHaveTextContent(/The ones you lose are the big ones: 1 of the 2 above/);
+    // « worth » is the top band's own declined money, not every decline of the period.
+    expect(screen.getByTestId('aito-stats-finding')).toHaveTextContent(/worth \D*7\s?777/);
 
     const funnel = screen.getByTestId('aito-stats-funnel');
     expect(within(funnel).getByText('Sent').parentElement).toHaveTextContent('4');
-    expect(within(funnel).getByText('Completed').parentElement).toHaveTextContent('50% of accepted');
+    // Completed and accepted are different cohorts: the count alone, no share of accepted.
+    expect(within(funnel).getByText('Completed').parentElement).not.toHaveTextContent('of accepted');
     const waiting = screen.getByTestId('aito-stats-quote-age');
     expect(waiting).toHaveTextContent('Waiting 15+ days');
     expect(waiting).toHaveTextContent('1');
@@ -228,8 +231,8 @@ describe('StatsView period screens', () => {
         // `top.declined === mostDeclined` must fail here even though the top
         // band's own decline count (1) is still > 0.
         size_bands: [
-          { min: 500, max: 1000, accepted: 0, declined: 3, rate: 0 },
-          { min: 1000, max: 5000, accepted: 2, declined: 1, rate: 0.67 },
+          { min: 500, max: 1000, accepted: 0, declined: 3, declined_total: 1500, rate: 0 },
+          { min: 1000, max: 5000, accepted: 2, declined: 1, declined_total: 700, rate: 0.67 },
         ],
       }),
     );

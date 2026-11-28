@@ -1,5 +1,6 @@
 """Picklist, parcel, invoice and cancel routes of the Order Board."""
 
+from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import UUID
 
@@ -20,6 +21,7 @@ from backend.app.api.routes.order_board._common import (
     _with_default_email,
     router,
 )
+from backend.app.api.routes.order_board.payment import _order_payment_lock
 from backend.app.core.auth import RequirePermissionIfAuthEnabled
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -30,6 +32,19 @@ from backend.app.services import (
     order_board_sync,
 )
 from backend.app.services.zoho import ZohoAmbiguous, ZohoUnreachable, zoho_service
+
+
+@asynccontextmanager
+async def _no_payment_starting(salesorder_id: str):
+    """The order's payment lock, held through a cancel or a line edit: a link or a charge being set up would keep the
+    old total, or take money for a void order. Refused as the open payment these actions already refuse."""
+    try:
+        async with _order_payment_lock(salesorder_id, wait=False):
+            yield
+    except HTTPException as e:
+        if e.status_code == 409 and isinstance(e.detail, dict) and e.detail.get("code") == "terminal_in_progress":
+            raise HTTPException(status_code=400, detail="payment_open") from None
+        raise
 
 
 class ParcelLine(BaseModel):
@@ -212,11 +227,16 @@ async def edit_order_lines(
     db: AsyncSession = Depends(get_db, scope="function"),
     user: User | None = RequirePermissionIfAuthEnabled(Permission.ORDERS_UPDATE),
 ) -> dict:
-    row = await _run(
-        order_board_actions.edit_lines(
-            db, salesorder_id, body.version, [line.model_dump(exclude_none=True) for line in body.lines], by=_by(user)
+    async with _no_payment_starting(salesorder_id):
+        row = await _run(
+            order_board_actions.edit_lines(
+                db,
+                salesorder_id,
+                body.version,
+                [line.model_dump(exclude_none=True) for line in body.lines],
+                by=_by(user),
+            )
         )
-    )
     _logged(user, salesorder_id, "edit_lines")
     # "updated", "skipped" (the quote is not one the board can write) or "failed"; None for an order without a quote.
     quote = row.pop("_quote", None)
@@ -344,7 +364,8 @@ async def cancel_order(
     db: AsyncSession = Depends(get_db, scope="function"),
     user: User | None = RequirePermissionIfAuthEnabled(Permission.ORDERS_UPDATE),
 ) -> dict:
-    await _run(order_board_actions.cancel_order(db, salesorder_id, by=_by(user)))
+    async with _no_payment_starting(salesorder_id):
+        await _run(order_board_actions.cancel_order(db, salesorder_id, by=_by(user)))
     _logged(user, salesorder_id, "cancel")
     return {"board": await order_board_sync.read_board(db)}
 

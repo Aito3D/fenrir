@@ -169,7 +169,8 @@ export function RevenueTargets({ canManage, onChanged, onClose, returnFocus, tod
   const yearTarget = months.reduce((s, m) => s + Number(valueOf(m.key) || 0), 0);
   // The page only holds its window's months: a year it holds in part has no actual to show.
   const thisMonth = today.slice(0, 7);
-  const yearActual = months.every((m) => m.key > thisMonth || actualByMonth?.[m.key] != null)
+  // A year still to come has no month to sum: no actual, not 0.
+  const yearActual = months.some((m) => m.key <= thisMonth) && months.every((m) => m.key > thisMonth || actualByMonth?.[m.key] != null)
     ? months.reduce((s, m) => s + (actualByMonth?.[m.key] ?? 0), 0)
     : undefined;
   const share = (target: number, actual: number | undefined) => (target > 0 && actual != null ? actual / target : null);

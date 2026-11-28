@@ -441,6 +441,26 @@ class TestStatsEndpoint:
         assert data["total_energy_kwh"] == pytest.approx(6.0)
         assert data["total_energy_cost"] == pytest.approx(4 * 0.10 + 2 * 0.50)
 
+    @pytest.mark.asyncio
+    async def test_a_user_filter_takes_the_energy_of_that_users_runs(
+        self, async_client, db_session, smart_plug_factory, printer_factory, archive_factory
+    ):
+        """A plug's counter belongs to no user: it stayed shop-wide beside one user's prints."""
+        plug = await smart_plug_factory(name="A")
+        await _record(db_session, plug.id, 0, 100.0, 0.10)
+        await _record(db_session, plug.id, 30, 190.0, 0.10)
+        await set_setting(db_session, "energy_tracking_mode", "total")
+        await db_session.commit()
+        printer = await printer_factory()
+        await archive_factory(printer.id, energy_kwh=1.5, energy_cost=0.45)  # a run of no user
+
+        for window in ("", "&date_from=2026-09-01&date_to=2026-09-03"):
+            response = await async_client.get(f"/api/v1/archives/stats?created_by_id=-1{window}")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["total_energy_kwh"] == pytest.approx(1.5 if not window else 0.0)
+            assert data["total_energy_cost"] == pytest.approx(0.45 if not window else 0.0)
+
 
 class TestRecordEnergyStart:
     @pytest.mark.asyncio

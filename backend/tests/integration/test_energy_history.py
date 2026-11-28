@@ -121,3 +121,80 @@ class TestEnergyHistory:
         by_period = {b["period"]: b["kwh"] for b in data["buckets"]}
         assert len(by_period) == 24
         assert by_period["2024-06-01T06:00"] == pytest.approx(0.2)
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_tz_names_the_zone_of_the_days(self, async_client: AsyncClient, db_session):
+        """An IANA zone, as the rest of the Stats page sends: it knows DST,
+        which the fixed offset of the day the page was opened does not."""
+        plug = await _make_plug(db_session)
+        # 22:30 UTC on 30 June is 00:30 on 1 July in Berlin (UTC+2 in summer).
+        await _snapshot(db_session, plug.id, datetime(2024, 6, 30, 21, 30), 10.0)
+        await _snapshot(db_session, plug.id, datetime(2024, 6, 30, 22, 30), 10.5)
+
+        # tz wins over the offset: a winter page sends +60 for this July day.
+        response = await async_client.get(
+            "/api/v1/smart-plugs/energy/history?date_from=2024-07-01&date_to=2024-07-01"
+            "&tz=Europe/Berlin&tz_offset_minutes=60"
+        )
+        data = response.json()
+        assert {b["period"]: b["kwh"] for b in data["buckets"]} == {"2024-07-01": pytest.approx(0.5)}
+        assert data["warming_up"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_cost_is_each_hour_at_its_own_price(self, async_client: AsyncClient, db_session):
+        """As Quick Stats costs the same range, not all of it at today's price."""
+        from backend.app.api.routes.settings import set_setting
+        from backend.app.services.energy_price import new_snapshot
+
+        plug = await _make_plug(db_session)
+        for when, kwh, price in (
+            (datetime(2024, 5, 31, 23, 0), 100.0, 0.10),
+            (datetime(2024, 6, 1, 6, 0), 104.0, 0.50),
+            (datetime(2024, 6, 1, 12, 0), 106.0, 0.50),
+        ):
+            db_session.add(
+                await new_snapshot(db_session, plug_id=plug.id, recorded_at=when, lifetime_kwh=kwh, price=price)
+            )
+            await db_session.flush()
+        await set_setting(db_session, "energy_cost_per_kwh", "3.0")  # today's price, must not apply
+        await db_session.commit()
+
+        response = await async_client.get("/api/v1/smart-plugs/energy/history?date_from=2024-06-01&date_to=2024-06-01")
+        data = response.json()
+        assert data["total_kwh"] == pytest.approx(6.0)
+        assert data["total_cost"] == pytest.approx(4 * 0.10 + 2 * 0.50)
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_a_team_sees_only_its_printers_plugs(self, async_client: AsyncClient, db_session, printer_factory):
+        """Energy keeps to the caller's printers, on the widget and in Quick Stats (#1727)."""
+        from backend.tests.integration.test_printer_scope_1727 import (
+            TEAM_PERMISSIONS,
+            _admin_token,
+            _auth,
+            _group,
+            _user,
+        )
+
+        a, b = await printer_factory(name="A"), await printer_factory(name="B")
+        plug_a = await _make_plug(db_session, name="Plug A", printer_id=a.id)
+        plug_b = await _make_plug(db_session, name="Plug B", printer_id=b.id)
+        for plug, used in ((plug_a, 0.5), (plug_b, 7.0)):
+            await _snapshot(db_session, plug.id, datetime(2024, 5, 31, 23, 0), 100.0)
+            await _snapshot(db_session, plug.id, datetime(2024, 6, 1, 12, 0), 100.0 + used)
+        admin = await _admin_token(async_client)
+        perms = await _group(async_client, admin, "perms", permissions=[*TEAM_PERMISSIONS, "stats:read"])
+        team = await _group(async_client, admin, "team", printer_ids=[a.id])
+        member = _auth((await _user(async_client, admin, "member", [perms, team]))[0])
+        window = "date_from=2024-06-01&date_to=2024-06-01&tz=UTC"
+
+        history = (await async_client.get(f"/api/v1/smart-plugs/energy/history?{window}", headers=member)).json()
+        stats = (await async_client.get(f"/api/v1/archives/stats?{window}", headers=member)).json()
+        everything = (await async_client.get(f"/api/v1/archives/stats?{window}", headers=_auth(admin))).json()
+
+        assert [p["plug_name"] for p in history["plugs"]] == ["Plug A"]
+        assert history["total_kwh"] == pytest.approx(0.5)
+        assert stats["total_energy_kwh"] == pytest.approx(0.5)
+        assert everything["total_energy_kwh"] == pytest.approx(7.5)

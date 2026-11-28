@@ -2,12 +2,15 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.services import order_board_sync as sync
 from backend.app.services.order_board_actions._common import (
     OrderActionRefused,
     _best_effort_refresh,
     _log,
     _num,
+    _payment_in_flight,
     _picklist,
+    _reread,
     _write,
     confirm_stored_copy,
     writing,
@@ -22,7 +25,14 @@ async def cancel_order(db: AsyncSession, salesorder_id: str, *, by: str | None =
     with writing(salesorder_id):
         doc = await confirm_stored_copy(db, salesorder_id)
         number = doc.header.get("salesorder_number") or ""
-        order = doc.detail or {}
+        # A link the customer can still pay, or a card charge under way, would take money for a void order.
+        if await _payment_in_flight(db, salesorder_id):
+            raise OrderActionRefused("payment_open")
+        # A deposit paid on the order would be left on a void order: refund it first (a paid invoice refuses below).
+        payment = (await sync.find_board_row(db, salesorder_id) or {}).get("payment") or {}
+        if payment.get("retainer"):
+            raise OrderActionRefused("order_paid")
+        order = await _reread(db, salesorder_id)  # Books as it is now: an invoice made there since the last pass counts
         packages = order.get("packages") or []
         # Books refuses to void an invoiced order: refuse before any parcel or picklist is deleted.
         if any(i.get("status") != "void" for i in order.get("invoices") or []) or any(

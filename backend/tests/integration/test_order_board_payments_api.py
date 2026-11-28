@@ -155,9 +155,107 @@ async def test_target_retainer_when_no_invoice_and_quote(async_client, tokens, o
 
 
 @pytest.mark.asyncio
-async def test_target_null_without_invoice_or_quote(async_client, tokens, order):  # noqa: F811
-    # A retainer without a quote id is not this order's to charge.
+async def test_target_is_the_open_deposit_invoice_of_an_order_without_a_quote(async_client, tokens, order):  # noqa: F811
+    # Raised by a payment that then failed: paid first, so the retry does not raise a second one.
     await order({"invoices": [{**INVOICE_OLD, "status": "draft"}], "_retainers": [RETAINER]})
+    body = (await async_client.get(f"{BASE}/payment-target", headers=tokens["both"])).json()
+    assert (body["kind"], body["document_id"], body["max_amount"]) == ("retainer", "ret-1", 8000)
+
+
+@pytest.mark.asyncio
+async def test_a_card_payment_books_has_not_recorded_yet_counts_against_what_is_left(
+    async_client,
+    tokens,  # noqa: F811
+    order,
+    live_invoice,
+    books_payments,
+    db_session,
+):
+    await order({"invoices": [INVOICE_NEW]}, left=12000)
+    db_session.add(
+        AitoTerminalPayment(
+            project_id=0,
+            salesorder_id="so1",
+            document_kind="invoice",
+            document_id="inv-2",
+            document_number="FA-2",
+            idempotency_key="order-tpe:so1:1",
+            heimdall_id="h-1",
+            amount=7000,
+            status="paid",
+            booking_status="pending",
+            created_at=NOW,
+        )
+    )
+    await db_session.commit()
+    r = await async_client.post(f"{BASE}/manual-payment", json={"amount": 7000, "mode": "cash"}, headers=tokens["both"])
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "amount_above_left"
+    assert books_payments.payments == []
+
+
+@pytest.mark.asyncio
+async def test_an_unrecorded_card_payment_counts_even_behind_a_later_declined_one(
+    async_client,
+    tokens,  # noqa: F811
+    order,
+    live_invoice,
+    books_payments,
+    db_session,
+):
+    await order({"invoices": [INVOICE_NEW]}, left=12000)
+    for n, (amount, status, booking) in enumerate([(7000, "paid", "pending"), (5000, "failed", None)], 1):
+        db_session.add(
+            AitoTerminalPayment(
+                project_id=0,
+                salesorder_id="so1",
+                document_kind="invoice",
+                document_id="inv-2",
+                document_number="FA-2",
+                idempotency_key=f"order-tpe:so1:{n}",
+                heimdall_id=f"h-{n}",
+                amount=amount,
+                status=status,
+                booking_status=booking,
+                created_at=NOW,
+            )
+        )
+    await db_session.commit()
+    r = await async_client.post(f"{BASE}/manual-payment", json={"amount": 7000, "mode": "cash"}, headers=tokens["both"])
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "amount_above_left"
+    assert books_payments.payments == []
+
+
+@pytest.mark.asyncio
+async def test_a_link_is_refused_while_the_terminal_is_charging(
+    async_client,
+    tokens,  # noqa: F811
+    order,
+    live_invoice,
+    db_session,
+):
+    await order({"invoices": [INVOICE_NEW]})
+    db_session.add(
+        AitoTerminalPayment(
+            project_id=0,
+            salesorder_id="so1",
+            document_kind="invoice",
+            document_id="inv-2",
+            document_number="FA-2",
+            idempotency_key="order-tpe:so1:1",
+            heimdall_id="h-1",
+            amount=7000,
+            status="processing",
+            created_at=NOW,
+        )
+    )
+    await db_session.commit()
+    r = await async_client.post(f"{BASE}/payment-link", json={"amount": 7000}, headers=tokens["both"])
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "terminal_in_progress"
+
+
+@pytest.mark.asyncio
+async def test_target_null_without_invoice_or_quote(async_client, tokens, order):  # noqa: F811
+    await order({"invoices": [{**INVOICE_OLD, "status": "draft"}]})
     body = (await async_client.get(f"{BASE}/payment-target", headers=tokens["both"])).json()
     assert body["kind"] is None and body["max_amount"] is None
     r = await async_client.post(f"{BASE}/terminal-payment", json={"amount": 100}, headers=tokens["both"])
@@ -1011,6 +1109,27 @@ async def test_manual_cash_pays_the_target_invoice_and_records_the_method(
     r = await async_client.post(f"{BASE}/manual-payment", json={"amount": 7000, "mode": "cash"}, headers=tokens["both"])
     assert r.status_code == 409 and r.json()["detail"]["code"] == "duplicate"
     assert len(books_payments.payments) == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_payment_with_an_unknown_outcome_still_rereads_the_order(
+    async_client,
+    tokens,  # noqa: F811
+    order,
+    live_invoice,
+    books_payments,
+    monkeypatch,
+):
+    from backend.app.services.zoho import ZohoUnreachable
+
+    async def timeout(db, **kw):
+        raise ZohoUnreachable("read timeout")
+
+    monkeypatch.setattr(zoho_service, "record_customer_payment", timeout)
+    await order({"invoices": [INVOICE_NEW]})
+    r = await async_client.post(f"{BASE}/manual-payment", json={"amount": 7000, "mode": "cash"}, headers=tokens["both"])
+    assert r.status_code == 502 and r.json()["detail"]["code"] == "manual_outcome_unknown"
+    assert books_payments.refreshed == ["so1"]  # Books may hold the money: the board must not keep showing it due
 
 
 @pytest.mark.asyncio

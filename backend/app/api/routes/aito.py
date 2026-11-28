@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes import auth as auth_routes
 from backend.app.api.routes.auth import _get_client_ip
+from backend.app.api.routes.project_files import content_length_capped_route
 from backend.app.core import database as core_database
 from backend.app.core.auth import (
     RequireAdminIfAuthEnabled,
@@ -190,6 +191,7 @@ from backend.app.services.openrouter import (
     proofread_text,
     summarize_tasks,
 )
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import (
     ZohoNotConfiguredError,
     ZohoNotFound,
@@ -293,9 +295,9 @@ def _flag_rank(flag: str | None) -> int:
 
 
 def _today_iso() -> str:
-    """Today's calendar date on the server, ISO. A function (not a constant)
+    """Today's calendar date at the shop, ISO. A function (not a constant)
     so tests can pin it and so a long-running process never freezes 'today'."""
-    return datetime.now().date().isoformat()
+    return org_today()
 
 
 def _overdue_rank(due_date: str | None, column: str, today: str) -> int:
@@ -965,6 +967,12 @@ SYNC_PENDING_DETAIL = {
     "code": "sync_pending",
     "message": "Zoho has not confirmed the latest changes yet — try again in a moment",
 }
+
+
+def _may_push(user: User | None) -> bool:
+    """Whether a GET may force a pending card to Books: a caller with aito:read alone is served
+    the document as last pushed, never a colleague's half-made edit pushed on their behalf."""
+    return user is None or user.has_permission(Permission.AITO_UPDATE.value)
 
 
 async def ensure_pushed(db: AsyncSession, project: AitoProject, *, strict: bool = False) -> None:
@@ -2228,8 +2236,13 @@ async def proofread_field(
 # The import keeps the whole upload in memory for the life of its slice job (a project .3mf is a few hundred MB at most).
 _IMPORT_3MF_MAX_BYTES = 512 * 1024 * 1024
 
+# Refuses an over-cap body from its Content-Length, before Starlette spools it (as the file-drop route does).
+# shortcut: that gate caps at library_max_upload_bytes; a body between 512 MB and a higher setting is still
+# spooled before the check below refuses it. Give the helper a cap argument if that setting is ever raised.
+_import_router = APIRouter(route_class=content_length_capped_route(Permission.AITO_CREATE))
 
-@router.post("/import-3mf", status_code=202)
+
+@_import_router.post("/import-3mf", status_code=202)
 async def start_3mf_import(
     file: UploadFile = File(...),
     current_user: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_CREATE),
@@ -2265,6 +2278,9 @@ async def start_3mf_import(
         kind="aito_import", source_id=0, source_name=filename, owner_id=actor_user_id(current_user), run=_run
     )
     return {"job_id": job.id}
+
+
+router.include_router(_import_router)  # here, so the route stays ahead of the `/{project_id}` ones
 
 
 @router.get("/import-3mf/{job_id}")
@@ -2360,6 +2376,9 @@ async def list_tasks(
     db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
 ):
+    # Any status: the tasks of a trashed card are still read.
+    if await db.get(AitoProject, project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
     stmt = select(AitoTask).where(AitoTask.project_id == project_id).order_by(AitoTask.position, AitoTask.id)
     return [_task_to_response(t) for t in (await db.execute(stmt)).scalars().all()]
 
@@ -2428,9 +2447,7 @@ async def add_note(
     fixed here rather than taken from the body: this is the one client-writable
     event, and a caller able to name its own kind could fabricate an acceptance.
     """
-    project = await db.get(AitoProject, project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    await _get_active_project_or_404(db, project_id)
 
     event = await record(
         db,
@@ -2701,7 +2718,7 @@ async def get_retainer_pdf(
     project_id: int,
     retainer_id: str,
     db: AsyncSession = Depends(get_db, scope="function"),
-    _: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
+    current_user: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
 ) -> Response:
     """One of this project's retainer invoices, rendered as a PDF.
 
@@ -2709,7 +2726,7 @@ async def get_retainer_pdf(
     ``retainer_id`` is required: unlike the invoice there is no "newest"
     default worth having, since the card always knows which row was clicked.
     """
-    project = await _load_project_with_quote_or_404(db, project_id)
+    project = await _load_project_with_quote_or_404(db, project_id, push=_may_push(current_user))
     try:
         retainer = await _resolve_project_retainer(db, project, retainer_id)
         pdf = await zoho_service.get_retainer_invoice_pdf(db, retainer["id"])
@@ -2837,7 +2854,7 @@ _ALREADY_INVOICED_DETAIL = "This project already has an invoice in Zoho"
 _invoice_lock = asyncio.Lock()
 
 
-async def _project_ready_to_invoice(db: AsyncSession, project_id: int) -> AitoProject:
+async def _project_ready_to_invoice(db: AsyncSession, project_id: int, *, push: bool = True) -> AitoProject:
     """The project, or the reason it must not be billed right now.
 
     Every guard here is also the button's own visibility rule on the
@@ -2858,7 +2875,8 @@ async def _project_ready_to_invoice(db: AsyncSession, project_id: int) -> AitoPr
         raise HTTPException(status_code=409, detail="Only a project in Finish can be invoiced")
     # An edit still on its way to Books is pushed now, and waited for. Strict:
     # an invoice cannot be undone, so a push that fails is a refusal.
-    await ensure_pushed(db, project, strict=True)
+    if push:
+        await ensure_pushed(db, project, strict=True)
     if project.quote_sync_state == "pending":
         # Reached only when no worker is serving (`ensure_pushed` waits
         # otherwise, and answers 503 itself if the push does not land).
@@ -2884,7 +2902,7 @@ async def _project_ready_to_invoice(db: AsyncSession, project_id: int) -> AitoPr
 async def get_invoice_preview(
     project_id: int,
     db: AsyncSession = Depends(get_db, scope="function"),
-    _: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
+    current_user: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
 ):
     """What "Create invoice" would do, so the confirm dialog can say it.
 
@@ -2892,7 +2910,7 @@ async def get_invoice_preview(
     never open on a project the create would refuse — the alternative is an
     operator reading a full confirmation and then being told no.
     """
-    project = await _project_ready_to_invoice(db, project_id)
+    project = await _project_ready_to_invoice(db, project_id, push=_may_push(current_user))
     try:
         existing = await zoho_service.list_project_invoices(db, project.quote_id, project.client_id or "")
         if existing:
@@ -3206,7 +3224,7 @@ async def get_invoice_pdf(
     project_id: int,
     invoice_id: str | None = None,
     db: AsyncSession = Depends(get_db, scope="function"),
-    _: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
+    current_user: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
 ) -> Response:
     """This project's Zoho invoice, rendered as a PDF for printing.
 
@@ -3224,7 +3242,7 @@ async def get_invoice_pdf(
     whose number the operator never saw. Omitting it keeps the previous
     behaviour — newest invoice — so existing callers are unaffected.
     """
-    project = await _load_project_with_quote_or_404(db, project_id)
+    project = await _load_project_with_quote_or_404(db, project_id, push=_may_push(current_user))
     try:
         invoice, _count = await _resolve_project_invoice(db, project, invoice_id)
         pdf = await zoho_service.get_invoice_pdf(db, invoice["id"])
@@ -3578,7 +3596,7 @@ async def send_invoice_email(
 async def get_quote_pdf(
     project_id: int,
     db: AsyncSession = Depends(get_db, scope="function"),
-    _: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
+    current_user: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
 ) -> Response:
     """This project's Zoho estimate, rendered as a PDF for printing.
 
@@ -3591,7 +3609,7 @@ async def get_quote_pdf(
     but a harder failure mode: a mid-stream Zoho error becomes a truncated
     PDF the browser renders as a blank print dialog, instead of the 502 below.
     """
-    project = await _load_project_with_quote_or_404(db, project_id)
+    project = await _load_project_with_quote_or_404(db, project_id, push=_may_push(current_user))
     try:
         pdf = await zoho_service.get_estimate_pdf(db, project.quote_id)
     except (ZohoNotConfiguredError, ZohoUpstreamError) as e:
@@ -3668,7 +3686,7 @@ async def _load_quote_email_content(
 async def get_quote_email(
     project_id: int,
     db: AsyncSession = Depends(get_db, scope="function"),
-    _: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
+    current_user: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
 ):
     """What Books would send if this quote were emailed right now.
 
@@ -3678,7 +3696,8 @@ async def get_quote_email(
     project = await _get_live_project_or_404(db, project_id)
     # Strict, like the send it previews: the dialog must not open on a quote
     # Books refused the latest edit of.
-    await ensure_pushed(db, project, strict=True)
+    if _may_push(current_user):
+        await ensure_pushed(db, project, strict=True)
     if project.quote_id and project.quote_sync_state == "pending":
         # Reached only when no worker is serving, as in
         # `_project_ready_to_invoice` (and, as there, a card with no quote yet
@@ -5752,7 +5771,7 @@ async def extend_quote_expiry(
     project = await _get_active_project_or_404(db, project_id)
     if project.quote_status != "expired" or not project.quote_id:
         raise HTTPException(status_code=409, detail="Only an expired Zoho quote can be extended")
-    expiry = (date.today() + timedelta(days=QUOTE_EXTENSION_DAYS)).isoformat()
+    expiry = (date.fromisoformat(org_today()) + timedelta(days=QUOTE_EXTENSION_DAYS)).isoformat()
     try:
         estimate = await zoho_service.update_estimate_fields(db, project.quote_id, {"expiry_date": expiry})
     except (ZohoNotConfiguredError, ZohoUpstreamError) as e:

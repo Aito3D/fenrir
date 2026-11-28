@@ -2,7 +2,6 @@
 
 import logging
 from collections.abc import Mapping
-from datetime import date
 from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +20,7 @@ from backend.app.services.order_board_actions._common import (
     writing,
 )
 from backend.app.services.order_board_payment import _r
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoRateLimited, ZohoUpstreamError, zoho_service
 
 logger = logging.getLogger(__name__)
@@ -237,7 +237,7 @@ async def _finish(
         prefill = await zoho_service.invoice_prefill(db, salesorder_id)
         if prefill is None:  # units are owed an invoice, so Books' refusal is not "nothing to invoice"
             raise ZohoUpstreamError("prefill_refused")
-        payload, reason = invoice_payload(prefill, keep, date.today().isoformat())
+        payload, reason = invoice_payload(prefill, keep, org_today())
         if payload is None:
             if reason:
                 outcome.update(invoice="manual", manual_reason=reason)
@@ -336,7 +336,7 @@ async def invoice_preview(db: AsyncSession, salesorder_id: str) -> dict:
         prefill = await zoho_service.invoice_prefill(db, salesorder_id) if keeps["whole"] and not drafts else None
         if keeps["whole"] and not drafts and prefill is None:
             return result  # Books refused although units are owed an invoice: unknown, not "nothing to invoice"
-        today = date.today().isoformat()
+        today = org_today()
         for scope, keep in keeps.items():
             payload, reason = invoice_payload(prefill or {}, keep, today) if keep and prefill else (None, None)
             result[scope] = {

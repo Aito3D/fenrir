@@ -13,6 +13,7 @@ from backend.app.models.aito_project import AitoProject
 from backend.app.models.order_board_doc import OrderBoardDoc
 from backend.app.services.aito_poll_watermark import format_books_time
 from backend.app.services.order_board_quotes import held_by_orders, is_quote_candidate, quote_row
+from backend.app.services.order_board_sync import _common
 from backend.app.services.order_board_sync._common import (
     OrderBoardSettings,
     _find_state,
@@ -67,13 +68,11 @@ async def reconcile_quotes(db: AsyncSession, settings: OrderBoardSettings) -> No
     aito = await _aito_quote_ids(db)
     for estimate_id in aito & set(stored):  # moved to an Aito card: no Books call needed to know
         await db.delete(stored.pop(estimate_id))
+    await db.commit()  # before the listing: SQLite's write lock must not be held across a Books call
 
     started = format_books_time(datetime.now(timezone.utc))
     listed_at = current.get("quotes_listed_at")
-    full = (
-        _full_listing_due(current.get("quotes_swept_at"))
-        and zoho_service.calls_in_last_minute() <= FULL_LISTING_MAX_CALLS
-    )
+    full = _full_listing_due(current.get("quotes_swept_at")) and _common.pass_calls() <= FULL_LISTING_MAX_CALLS
     truncated = False
     if full:
         rows = await zoho_service.list_estimates(db)
@@ -104,7 +103,8 @@ async def reconcile_quotes(db: AsyncSession, settings: OrderBoardSettings) -> No
         for estimate_id in set(stored) - listed:  # deleted in Books, or gone from the listing
             await db.delete(stored.pop(estimate_id))
 
-    detail = dict(current)
+    state = await _state(db)  # read again: a user's action may have stored a newer board during the listing
+    detail = dict(state.detail or {})
     if full:
         detail["quotes_swept_at"] = _now()
     if truncated:

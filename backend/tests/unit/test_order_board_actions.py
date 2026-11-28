@@ -4,7 +4,6 @@ import asyncio
 import copy
 import time
 from collections import Counter
-from datetime import date
 
 import pytest
 from sqlalchemy import false, select
@@ -15,6 +14,7 @@ from backend.app.models.order_board_event import OrderBoardEvent
 from backend.app.services import order_board_actions as actions, order_board_sync as sync
 from backend.app.services.order_board_actions import line_edit, parcel_edit, stamps as stamp_module
 from backend.app.services.order_board_sync import _common as sync_common
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import (
     ZohoAmbiguous,
     ZohoNotFound,
@@ -368,7 +368,7 @@ async def test_create_picklist_sends_the_chosen_units_and_shows_on_the_row(db_se
     picklist = await actions.create_picklist(db_session, "so1", {"l1": 2, "lb": 0})
     assert picklist == {"id": "pl1", "number": "PL-00001"}
     assert parcels.bodies["create_picklist"] == {
-        "date": date.today().isoformat(),
+        "date": org_today(),
         "location_id": "loc1",
         "parent_entity": "salesorder",
         "group_by": "none",
@@ -377,9 +377,7 @@ async def test_create_picklist_sends_the_chosen_units_and_shows_on_the_row(db_se
         ],
     }
     row = (await sync.read_board(db_session))["rows"][0]
-    assert row["picklists"] == [
-        {"id": "pl1", "number": "PL-00001", "status": "yet_to_start", "date": date.today().isoformat()}
-    ]
+    assert row["picklists"] == [{"id": "pl1", "number": "PL-00001", "status": "yet_to_start", "date": org_today()}]
     events = await events_of(db_session, "so1")
     assert [e.kind for e in events] == ["picklist.created"]
     assert events[0].detail == {"picklist": "PL-00001", "units": 2}
@@ -402,6 +400,17 @@ async def test_cancel_picklist_deletes_it_drops_the_print_stamp_and_frees_the_or
     # Nothing left to cancel: a second click is refused without a write.
     with pytest.raises(actions.OrderActionRefused, match="unknown_picklist"):
         await actions.cancel_picklist(db_session, "so1", picklist["id"])
+
+
+@pytest.mark.asyncio
+async def test_cancel_picklist_frees_a_completed_one_with_nothing_boxed(db_session, parcels):
+    # A parcel that failed after its picklist was completed: picked units, no box, nothing else can free them.
+    await _board(db_session, parcels, order(1, qty=2))
+    picklist = await actions.create_picklist(db_session, "so1", {"l1": 2})
+    for held in parcels.orders["so1"]["picklists"]:
+        held["status"] = "completed"
+    await actions.cancel_picklist(db_session, "so1", picklist["id"])
+    assert ("delete_picklist", picklist["id"]) in parcels.steps
 
 
 @pytest.mark.asyncio
@@ -626,12 +635,12 @@ async def test_parcel_completes_the_picklist_then_boxes_its_units(db_session, pa
     assert number == "PKG-00001"
     assert parcels.writes == ["create_picklist", "update_picklist", "complete_picklist", "create_package"]
     assert parcels.bodies["update_picklist"] == {
-        "date": date.today().isoformat(),
+        "date": org_today(),
         "location_id": "loc1",
         "line_items": [{"line_item_id": "pl1-l1", "quantity_to_be_picked": 2, "quantity_picked": 2}],
     }
     assert parcels.created == [
-        ("so1", date.today().isoformat(), [{"so_line_item_id": "l1", "quantity": 2, "picklist_item_id": "pl1-l1"}])
+        ("so1", org_today(), [{"so_line_item_id": "l1", "quantity": 2, "picklist_item_id": "pl1-l1"}])
     ]
     row = (await sync.read_board(db_session))["rows"][0]
     assert (row["picklists"][0]["status"], row["picked"]) == ("completed", 0)
@@ -1130,7 +1139,7 @@ async def test_an_unstored_order_needing_a_refresh_is_not_on_the_board(db_sessio
 
 # --- Hand-over and invoice ---------------------------------------------------------------------------------------
 
-TODAY = date.today().isoformat()
+TODAY = org_today()
 
 
 def _mirror_packages(zoho, salesorder_id):
@@ -1384,6 +1393,7 @@ async def test_pickup_runs_every_step_in_order(db_session, books):
         "list_customer_payments",
         "apply_invoice_credits",
         "get_salesorder",
+        "list_customer_payments",  # the re-read: a customer with credit has their retainer money read with the order
     ]
     assert _calls(books, "create_shipment") == [("so1", "pk1", TODAY, "PICK UP")]
     assert _calls(books, "mark_shipment_delivered") == [("sh1",)]
@@ -1705,7 +1715,8 @@ async def test_no_credit_call_when_unticked_or_no_advance(db_session, books, adv
     await _ready(db_session, books, advance=advance)
     books.unused = [{"payment_id": "p1", "date": "2026-09-01", "unused_amount": 900}]
     outcome = await actions.hand_over(db_session, "so1", "pk1", mode="pickup", apply_credit=apply_credit)
-    assert "list_customer_payments" not in _names(books)
+    # No read for the credit step; the re-read after it reads the payments of a customer who has credit.
+    assert "list_customer_payments" not in _names(books)[: _names(books).index("get_salesorder", 4)]
     assert "apply_invoice_credits" not in _names(books)
     assert (outcome["invoice"], outcome["credit_applied"], outcome["failed_step"]) == ("created", 0, None)
 
@@ -1775,7 +1786,7 @@ async def test_mark_sent_failure_leaves_a_draft_and_applies_no_credit(db_session
     outcome = await actions.hand_over(db_session, "so1", "pk1", mode="pickup", apply_credit=True)
     assert (outcome["invoice"], outcome["invoice_number"], outcome["failed_step"]) == ("draft", "INV-1", "sent")
     assert outcome["credit_applied"] == 0
-    assert "list_customer_payments" not in _names(books)
+    assert _names(books).count("list_customer_payments") == 1  # the re-read's, not the credit step's
     again = await actions.hand_over(db_session, "so1", "pk1", mode="pickup", apply_credit=True)
     assert again["invoice"] == "none"
     assert len(_calls(books, "create_invoice")) == 1
@@ -2391,6 +2402,61 @@ async def test_cancel_of_an_invoiced_order_is_refused_before_anything_is_deleted
     assert await events_of(db_session, "so1") == []
 
 
+def _open_link():
+    from datetime import datetime
+
+    from backend.app.models.aito_payment_link import AitoPaymentLink
+
+    return AitoPaymentLink(
+        project_id=0,
+        salesorder_id="so1",
+        idempotency_key="order:so1:1",
+        heimdall_id="h-1",
+        reference="SO-1",
+        document_kind="salesorder",
+        document_number="SO-1",
+        amount=25000,
+        expires_on="2026-12-11",
+        url="https://pay.example/1",
+        status="pending",
+        created_at=datetime(2026, 11, 1, 8, 0, 0),
+    )
+
+
+@pytest.mark.asyncio
+async def test_cancel_is_refused_for_an_order_holding_a_paid_deposit(db_session, voids, monkeypatch):
+    await _board(db_session, voids, order(1))
+
+    async def paid_row(db, salesorder_id):
+        return {"id": salesorder_id, "payment": {"retainer": 5000.0, "invoice_paid": 0.0}}
+
+    monkeypatch.setattr(sync, "find_board_row", paid_row)
+    with pytest.raises(actions.OrderActionRefused, match="order_paid"):
+        await actions.cancel_order(db_session, "so1")
+    assert voids.voided == []
+
+
+@pytest.mark.asyncio
+async def test_cancel_is_refused_while_a_payment_link_is_open(db_session, parcels, voids):
+    await _board(db_session, parcels, _packed(parcels))
+    db_session.add(_open_link())
+    await db_session.commit()
+    with pytest.raises(actions.OrderActionRefused, match="payment_open"):
+        await actions.cancel_order(db_session, "so1")
+    assert parcels.steps == [] and voids.voided == []
+
+
+@pytest.mark.asyncio
+async def test_cancel_reads_books_first_and_refuses_an_invoice_made_there(db_session, parcels, voids):
+    doc = _packed(parcels)
+    await _board(db_session, parcels, doc)
+    # Invoiced in Books since the last pass: the stored copy does not show it.
+    parcels.orders["so1"] = {**doc, "invoices": [{"invoice_id": "i1", "invoice_number": "INV-1", "status": "sent"}]}
+    with pytest.raises(actions.OrderActionRefused, match="order_invoiced"):
+        await actions.cancel_order(db_session, "so1")
+    assert parcels.steps == [] and voids.voided == []
+
+
 @pytest.mark.asyncio
 async def test_cancel_with_only_a_void_invoice_goes_ahead(db_session, parcels, voids):
     doc = _packed(parcels)
@@ -2616,6 +2682,70 @@ async def test_edit_sets_a_price_and_a_discount_and_mirrors_the_lines_on_the_quo
     assert (
         detail["prices"][0]["to"] == 1500.0 and detail["discounts"][0]["to"] == "10%" and detail["quote"] == "updated"
     )
+
+
+@pytest.mark.asyncio
+async def test_edit_is_refused_while_a_payment_link_is_open(db_session, lines_edit):
+    await _board(db_session, lines_edit, _edit_order())
+    db_session.add(_open_link())
+    await db_session.commit()
+    with pytest.raises(actions.OrderActionRefused, match="payment_open"):
+        await actions.edit_lines(db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}])
+    assert "lines" not in lines_edit.bodies
+
+
+@pytest.mark.asyncio
+async def test_saving_the_same_lines_again_retries_a_failed_copy_onto_the_quote(db_session, lines_edit, monkeypatch):
+    doc = _edit_order()
+    doc["estimate_id"] = "est1"
+    await _board(db_session, lines_edit, doc)
+    quote_lines = [
+        {"line_item_id": f"q-{raw['line_item_id']}", "item_id": raw["item_id"], "rate": raw["rate"], "quantity": 9}
+        for raw in doc["line_items"]
+        if raw.get("item_id")
+    ]
+    sent = {}
+    fail = [True]
+
+    async def get_estimate(db, estimate_id):
+        return {"is_inclusive_tax": True, "discount_type": "item_level", "line_items": quote_lines}
+
+    async def update_estimate_lines(db, estimate_id, lines, **kw):
+        if fail[0]:
+            raise ZohoUpstreamError("down")
+        sent[estimate_id] = lines
+
+    monkeypatch.setattr(zoho_service, "get_estimate", get_estimate)
+    monkeypatch.setattr(zoho_service, "update_estimate_lines", update_estimate_lines)
+    lines = [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    assert (await actions.edit_lines(db_session, "so1", VERSION, lines))["_quote"] == "failed"
+
+    fail[0] = False
+    version = (await sync.find_stored(db_session, "so1")).detail["last_modified_time"]
+    assert (await actions.edit_lines(db_session, "so1", version, lines))["_quote"] == "updated"
+    assert next(line for line in sent["est1"] if line["line_item_id"] == "q-l1")["quantity"] == 3
+
+
+@pytest.mark.asyncio
+async def test_a_quote_being_written_is_not_mirrored_and_the_copy_reads_failed(db_session, lines_edit, monkeypatch):
+    doc = _edit_order()
+    doc["estimate_id"] = "est1"
+    await _board(db_session, lines_edit, doc)
+
+    quote_calls = []
+
+    async def quote_call(*args, **kw):
+        quote_calls.append(args)
+        return {}
+
+    monkeypatch.setattr(zoho_service, "get_estimate", quote_call)
+    monkeypatch.setattr(zoho_service, "update_estimate_lines", quote_call)
+    with line_edit.writing("est1"):  # an edit or an accept of the quote is under way
+        row = await actions.edit_lines(
+            db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+        )
+    assert row["_quote"] == "failed" and quote_calls == []  # the busy quote is neither read nor written
+    assert "lines" in lines_edit.bodies  # the order itself is saved
 
 
 @pytest.mark.asyncio

@@ -16,6 +16,7 @@ import { AITO3D_SENDER } from './aitoSender';
 export interface ShippingLabel {
   recipientName: string;
   recipientPhone: string;
+  /** Empty for a shop pick-up: the label then carries no island and says so in its header. */
   island: string;
   serviceName: string;
   /** Invoice number. Empty when the invoice has no number yet — the row is
@@ -143,6 +144,7 @@ export function buildShippingLabelHtml(label: ShippingLabel, logoUrl: string): s
   const referenceRows = label.reference
     ? `<div class="eyebrow">Référence</div><div class="ref-no">${e(label.reference)}</div>`
     : '';
+  const pickup = !label.island;
   const phoneRow = label.recipientPhone ? `<div class="to-phone">${e(label.recipientPhone)}</div>` : '';
 
   return `<!doctype html>
@@ -224,8 +226,8 @@ body {
   <header class="head">
     <img class="logo" src="${e(logoUrl)}" alt="Aito3D">
     <div class="head-right">
-      <div class="kicker">Étiquette d'expédition</div>
-      <div class="sub">Fret aérien · Air Tahiti</div>
+      <div class="kicker">${pickup ? 'Retrait en boutique' : "Étiquette d'expédition"}</div>
+      ${pickup ? '' : '<div class="sub">Fret aérien · Air Tahiti</div>'}
     </div>
   </header>
   ${nihoStrip('head')}
@@ -244,10 +246,10 @@ body {
       <div class="eyebrow">Destinataire</div>
       <div class="to-name">${e(label.recipientName)}</div>
       ${phoneRow}
-      <div class="island">
+      ${pickup ? '' : `<div class="island">
         <div class="eyebrow">Île de destination</div>
         <div class="island-name">${e(label.island)}</div>
-      </div>
+      </div>`}
       ${label.serviceName ? `<div class="service">${e(label.serviceName)}</div>` : ''}
       <div class="fragile">Fragile</div>
     </section>

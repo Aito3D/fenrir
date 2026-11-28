@@ -101,6 +101,7 @@ async def refresh_catalog_if_stale(db: AsyncSession) -> None:
     sweep = detail.get("catalog_sweep")
     if not sweep or _age_seconds(sweep["started_at"]) >= CATALOG_TTL_SECONDS:
         await _discard_stage(db)
+        await db.commit()  # before the listing: SQLite's write lock must not be held across a Books call
         sweep = {"started_at": _now(), "next_page": 1}
     first = page = sweep["next_page"]
     try:

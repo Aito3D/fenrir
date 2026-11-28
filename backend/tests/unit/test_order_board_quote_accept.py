@@ -1,7 +1,6 @@
 """Accepting a quote creates its sales order in Books; undo deletes it again. Zoho is a fake throughout."""
 
 import importlib
-from datetime import date
 
 import pytest
 from sqlalchemy import select
@@ -10,6 +9,7 @@ from backend.app.models.order_board_doc import OrderBoardDoc
 from backend.app.services import order_board_actions as actions, order_board_sync as sync
 from backend.app.services.order_board_actions import quote_accept
 from backend.app.services.order_board_sync import _common as sync_common
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoRateLimited, ZohoUpstreamError, zoho_service
 from backend.tests.unit.test_order_board_actions import events_of
 from backend.tests.unit.test_order_board_quote_actions import _stored, books, no_ref_left_over  # noqa: F401
@@ -109,7 +109,7 @@ async def test_accept_marks_accepted_creates_linked_open_order_and_stores_it(db_
         {
             "customer_id": "c1",
             "estimate_id": "e1",
-            "date": date.today().isoformat(),
+            "date": org_today(),
             "reference_number": "QT-00001",
             "is_inclusive_tax": True,
             "discount_type": "item_level",
@@ -135,6 +135,21 @@ async def test_accept_marks_accepted_creates_linked_open_order_and_stores_it(db_
     # Converted now: the stored copy says so and the quote leaves the rows.
     assert (await sync.find_quote(db_session, "e1")).detail["salesorders"][0]["salesorder_order_status"] == "open"
     assert pings[-1]["quotes"] is True
+
+
+@pytest.mark.asyncio
+async def test_accept_carries_the_quotes_whole_order_discount_and_shipping(db_session, so_books):
+    await _stored(db_session, so_books, quote(1, status="sent"))
+    so_books.prefill_flags = {
+        "discount_type": "entity_level",
+        "discount": "10.00%",
+        "shipping_charge": 1500,
+        "adjustment": 0,
+    }
+    await actions.accept_quote(db_session, "e1", by=None)
+    payload = so_books.so_payloads[0]
+    assert (payload["discount"], payload["shipping_charge"]) == ("10.00%", 1500)
+    assert "adjustment" not in payload  # a zero is left to Books
 
 
 @pytest.mark.asyncio
@@ -656,3 +671,17 @@ async def test_accept_sends_numeric_line_discounts_as_numbers(db_session, so_boo
     sent = [(line["item_id"], line["discount"]) for line in so_books.so_payloads[0]["line_items"]]
     assert sent == [("A", 12.5), ("B", 0)]
     assert [type(d) for _, d in sent] == [float, int]
+
+
+@pytest.mark.asyncio
+async def test_undo_whose_status_write_failed_is_not_recorded_as_undone(db_session, so_books, monkeypatch):
+    await _accepted_on_board(db_session, so_books)
+
+    async def set_estimate_status(db, estimate_id, status):
+        raise ZohoUpstreamError("down")
+
+    monkeypatch.setattr(zoho_service, "set_estimate_status", set_estimate_status)
+    with pytest.raises(ZohoUpstreamError):
+        await actions.undo_accept(db_session, "e1", "so9", by=None)
+    assert so_books.deleted == ["so9"]
+    assert [e.kind for e in await events_of(db_session, "e1")] == ["quote.accepted"]  # Books still says accepted

@@ -20,7 +20,8 @@ def _split(bucket: dict) -> tuple[float, float, float, float]:
     return bucket["ht"], sum(parts.values()) - labor - fixed - depreciation, labor, depreciation
 
 
-def _break_even(months: list[dict], day_buckets: list[dict], charges: float, gone: int, total: int) -> dict | None:
+def _break_even(months: list[dict], day_buckets: list[dict], charges: float, gone: float, total: int) -> dict | None:
+    """`gone`: days of the month elapsed, today's part included, since the month's sales include today's."""
     ht, variable = _split(months[-1])[:2]
     if ht <= 0:
         # Nothing sold yet this month: the mix of the last closed months stands in.
@@ -109,7 +110,7 @@ def build_result(
         "months": rows,
         "costsSince": costs_since,
         "breakEven": _break_even(
-            month_buckets, day_buckets, fixed_monthly + month_labor + month_depreciation, gone, total
+            month_buckets, day_buckets, fixed_monthly + month_labor + month_depreciation, gone + day_share, total
         )
         if current
         else None,

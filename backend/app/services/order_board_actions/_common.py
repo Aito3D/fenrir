@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.order_board_doc import OrderBoardDoc
 from backend.app.services import order_board_events, order_board_sync as sync
+from backend.app.services.aito_payment_links import current_link
+from backend.app.services.aito_terminal_payments import BLOCKING_STATUSES, current_terminal_payment
 from backend.app.services.inbox import broadcast_pending
 from backend.app.services.order_board_payment import _r
 from backend.app.services.order_board_sync import _common as sync_common
@@ -32,7 +34,8 @@ class OrderBusy(Exception):
 
 class OrderActionRefused(Exception):
     """args[0] is one of "nothing_to_pack", "unknown_line", "too_many", "bad_quantity", "unknown_package",
-    "picklist_open", "unknown_picklist", "picklist_shared", "picklist_packed", from a cancel "order_invoiced", from an order edit "version", "service_line",
+    "picklist_open", "unknown_picklist", "picklist_shared", "picklist_packed", from a cancel "order_invoiced", from a
+    cancel or an order edit "payment_open", from an order edit "version", "service_line",
     "below_floor", "unknown_item", "nothing_changed", "line_invoiced", from a parcel edit "package_shipped", "package_changed", and
     from a counter order "bad_discount", "create_failed"."""
 
@@ -109,6 +112,22 @@ async def _log(
         logger.warning("Order board: recording %s failed for %s (%s)", kind, salesorder_id, type(e).__name__)
         with contextlib.suppress(Exception):
             await db.rollback()
+
+
+async def _payment_in_flight(db: AsyncSession, salesorder_id: str) -> bool:
+    """An open payment link or an unfinished terminal charge, read as the order page reads them."""
+    link = await current_link(db, ("order", salesorder_id), kind=None)
+    if link is not None and link.heimdall_id is not None and link.status == "pending":  # minted: a customer may pay it
+        return True
+    charge = await current_terminal_payment(db, ("order", salesorder_id))
+    if charge is None:
+        return False
+    # an unknown outcome, or a card taken that Books has not recorded yet: undo would delete the order it books on
+    return (
+        charge.status in BLOCKING_STATUSES
+        or charge.status == "needs_attention"
+        or (charge.status == "paid" and charge.booking_status != "booked")
+    )
 
 
 def _num(value) -> float:

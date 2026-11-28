@@ -42,10 +42,13 @@ export function computeUtilization(
     if (!a.printer_id || !a.started_at) return;
     const start = parseUTCDate(a.started_at)?.getTime();
     if (!start) return;
-    const durationSec = a.actual_time_seconds ?? a.print_time_seconds ?? 0;
-    const end = a.completed_at
-      ? (parseUTCDate(a.completed_at)?.getTime() ?? start + durationSec * 1000)
-      : start + durationSec * 1000;
+    // The measured duration wins: a reconciled abort stores 0 on purpose, because its
+    // completed_at is only the moment the printer came back online (#2592).
+    const estimatedEnd = start + (a.print_time_seconds ?? 0) * 1000;
+    const end =
+      a.actual_time_seconds != null
+        ? start + a.actual_time_seconds * 1000
+        : ((a.completed_at && parseUTCDate(a.completed_at)?.getTime()) || estimatedEnd);
     if (end <= start) return;
     earliestStart = Math.min(earliestStart, start);
     const id = String(a.printer_id);

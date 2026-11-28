@@ -4,13 +4,14 @@ import { useTranslation } from 'react-i18next';
 import { Wrench } from 'lucide-react';
 import { api, type ArchiveSlim } from '../../api/client';
 import { parseUTCDate } from '../../utils/date';
+import { isFailedStatus } from './failedStatus';
 
 /** Per-printer maintenance state crossed with recent reliability: due/soon
  *  badges from the maintenance overview, plus prints and failures since the
  *  last recorded maintenance (within the page's selected timeframe). */
 export function MaintenanceReliabilityWidget({ archives }: { archives: ArchiveSlim[] }) {
   const { t } = useTranslation();
-  const { data: overview, isLoading } = useQuery({
+  const { data: overview, isLoading, isError } = useQuery({
     queryKey: ['maintenanceOverview'],
     queryFn: api.getMaintenanceOverview,
   });
@@ -32,7 +33,7 @@ export function MaintenanceReliabilityWidget({ archives }: { archives: ArchiveSl
         const ts = parseUTCDate(a.started_at || a.created_at)?.getTime();
         if (!ts || (lastPerformed !== null && ts < lastPerformed)) return;
         prints++;
-        if (a.status === 'failed') failures++;
+        if (isFailedStatus(a.status)) failures++;
       });
 
       return {
@@ -48,6 +49,9 @@ export function MaintenanceReliabilityWidget({ archives }: { archives: ArchiveSl
   }, [overview, archives]);
 
   if (isLoading) return null;
+  if (isError) {
+    return <p className="text-bambu-gray text-center py-4">{t('common.errorLoading')}</p>;
+  }
   if (rows.length === 0) {
     return <p className="text-bambu-gray text-center py-4">{t('stats.maintenanceNoData')}</p>;
   }

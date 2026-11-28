@@ -6,7 +6,7 @@ import { daysSince, type FollowupBucket, type FollowupKey } from '../../../utils
 import { ageAnchor, dueDateDays } from '../../../utils/aitoAging';
 import { isFinished } from '../../../utils/aitoBoard';
 import { parseLocalDateKey } from '../../../utils/date';
-import { COLUMNS } from '../columns';
+import { ACTIVE_COLUMN_IDS, COLUMNS } from '../columns';
 import { Panel } from './primitives';
 import { useStatsFormat } from './useStatsFormat';
 
@@ -137,7 +137,7 @@ export function TodayStrip({ brief }: { brief: BriefInput | null }) {
     }).length;
   }, [brief]);
 
-  const inProduction = brief ? brief.projects.filter((p) => p.status === 'active' && p.column !== 'done').length : null;
+  const inProduction = brief ? brief.projects.filter((p) => p.status === 'active' && (ACTIVE_COLUMN_IDS as string[]).includes(p.column)).length : null;
   const dateLine = new Intl.DateTimeFormat(i18n.language, { weekday: 'long', day: 'numeric', month: 'long' }).format(
     brief ? parseLocalDateKey(brief.today) : new Date(),
   );

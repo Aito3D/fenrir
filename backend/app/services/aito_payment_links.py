@@ -12,11 +12,12 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
-from sqlalchemy import select
+from sqlalchemy import CursorResult, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from backend.app.models.aito_payment_link import AitoPaymentLink
 from backend.app.models.aito_project import AitoProject
@@ -920,9 +921,24 @@ async def _age_out_abandoned_invoice_reservations(db: AsyncSession, *, now: date
             row = await db.get(AitoPaymentLink, rid)
             if row is None:
                 continue
-            row.status = "failed"
-            row.sync_error = "reservation abandoned"
-            row.checked_at = now
+            # A conditional claim, not an ORM set: a reservation a `create_invoice_link` replay minted since the
+            # listing above matches nothing and is left alone, with no event (as the terminal sweep does).
+            claimed = await db.execute(
+                update(AitoPaymentLink)
+                .where(
+                    AitoPaymentLink.id == rid,
+                    AitoPaymentLink.status == "pending",
+                    AitoPaymentLink.heimdall_id.is_(None),
+                )
+                .values(status="failed", sync_error="reservation abandoned", checked_at=now)
+                .execution_options(synchronize_session=False)
+            )
+            if cast(CursorResult, claimed).rowcount != 1:
+                await db.rollback()
+                continue
+            set_committed_value(row, "status", "failed")
+            set_committed_value(row, "sync_error", "reservation abandoned")
+            set_committed_value(row, "checked_at", now)
             await db.commit()
             if row.salesorder_id is not None:  # an order row: no Aito timeline to tell
                 aged += 1
@@ -1385,7 +1401,9 @@ async def create_order_invoice_link(
 ) -> AitoPaymentLink:
     """`create_invoice_link` for an Order Board order (an invoice or a quote
     retainer, `resolve_order_document`): the same reservation lock, replay of
-    an unminted reservation under its own key (typed amount ignored), refusal
+    an unminted reservation under its own key when it is for the same document
+    and amount (one for another amount is written off and a fresh one reserved:
+    the money guard checked this request, not the stranded one), refusal
     of a second open link, on a row with `project_id = 0` and `salesorder_id`
     set. One link slot per order, whatever the document. No Aito event."""
     scope: Scope = ("order", salesorder_id)
@@ -1394,8 +1412,13 @@ async def create_order_invoice_link(
     async def _reserve() -> AitoPaymentLink:
         existing = await current_link(db, scope, kind=None)
         if existing is not None and existing.heimdall_id is None and existing.status == "pending":
-            return existing  # replay the reservation under its own key
-        if existing is not None and existing.status in OPEN_STATUSES:
+            if existing.amount == int(amount) and existing.document_number == document.number:
+                return existing  # replay the reservation under its own key
+            existing.status = "failed"
+            existing.sync_error = "reservation abandoned (replaced by a new link)"
+            existing.checked_at = now
+            await db.commit()
+        elif existing is not None and existing.status in OPEN_STATUSES:
             raise InvoiceLinkExists("A payment link is already open for this order")
         fresh = AitoPaymentLink(
             **scope_columns(scope),

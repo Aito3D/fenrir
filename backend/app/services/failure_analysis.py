@@ -1,3 +1,4 @@
+from bisect import bisect_right
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
@@ -51,7 +52,11 @@ class FailureAnalysisService:
                 base_filter.append(PrintLogEntry.created_at <= dt_to)
             range_start = dt_from if date_from else datetime.now(timezone.utc) - timedelta(days=365)
             range_end = dt_to if date_to else datetime.now(timezone.utc)
-            effective_days = max((range_end - range_start).days, 1)
+            if date_from and date_to:
+                # Both days count: 1 to 31 January is 31 days, not 30.
+                effective_days = max((date_to - date_from).days + 1, 1)
+            else:
+                effective_days = max((range_end - range_start).days, 1)
         else:
             effective_days = days if days is not None else 30
             cutoff_date = datetime.now(timezone.utc) - timedelta(days=effective_days)
@@ -246,45 +251,53 @@ class FailureAnalysisService:
             for e in recent_result.scalars().all()
         ]
 
-        # Failure rate trend (by week)
-        trend_data = []
+        # Failure rate trend (by week): the weeks that end where the range
+        # does, not the last ones before today, counted from one query.
         num_weeks = max(effective_days // 7, 1)
-        for i in range(num_weeks):
-            week_end = datetime.now(timezone.utc) - timedelta(weeks=i)
-            week_start = week_end - timedelta(weeks=1)
+        if date_to:
+            try:
+                last_day = date_to + timedelta(days=1)
+            except OverflowError:
+                last_day = date_to
+            week_days = [last_day - timedelta(weeks=i) for i in range(num_weeks, -1, -1)]
+            edges = [local_date_start(day, day_zone) for day in week_days]
+            week_labels = [day.isoformat() for day in week_days[:-1]]
+        else:
+            now = datetime.now(timezone.utc)
+            edges = [now - timedelta(weeks=i) for i in range(num_weeks, -1, -1)]
+            week_labels = [edge.date().isoformat() for edge in edges[:-1]]
 
-            week_filter = [
-                PrintLogEntry.created_at >= week_start,
-                PrintLogEntry.created_at < week_end,
-                *non_date_filter,
-            ]
-
-            week_total = await self.db.execute(select(func.count(PrintLogEntry.id)).where(and_(*week_filter)))
-            week_successful = await self.db.execute(
-                select(func.count(PrintLogEntry.id)).where(and_(*week_filter, PrintLogEntry.status == "completed"))
+        trend_rows = await self.db.execute(
+            select(PrintLogEntry.created_at, PrintLogEntry.status).where(
+                and_(PrintLogEntry.created_at >= edges[0], PrintLogEntry.created_at < edges[-1], *non_date_filter)
             )
-            week_failed = await self.db.execute(
-                select(func.count(PrintLogEntry.id)).where(
-                    and_(*week_filter, PrintLogEntry.status.in_(["failed", "aborted"]))
-                )
-            )
+        )
+        week_counts = [[0, 0, 0] for _ in range(num_weeks)]  # total, successful, failed
+        for created_at, status in trend_rows.all():
+            # The column holds UTC, read back without its zone on SQLite.
+            if created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            week = bisect_right(edges, created_at) - 1
+            if not 0 <= week < num_weeks:
+                continue
+            week_counts[week][0] += 1
+            if status == "completed":
+                week_counts[week][1] += 1
+            elif status in ("failed", "aborted"):
+                week_counts[week][2] += 1
 
-            total = week_total.scalar() or 0
-            successful = week_successful.scalar() or 0
-            failed = week_failed.scalar() or 0
+        trend_data = []  # Oldest first
+        for week_start, (total, successful, failed) in zip(week_labels, week_counts, strict=True):
             week_outcome = successful + failed
             rate = (failed / week_outcome * 100) if week_outcome > 0 else 0
-
             trend_data.append(
                 {
-                    "week_start": week_start.date().isoformat(),
+                    "week_start": week_start,
                     "total_prints": total,
                     "failed_prints": failed,
                     "failure_rate": round(rate, 1),
                 }
             )
-
-        trend_data.reverse()  # Oldest first
 
         return {
             "period_days": effective_days,

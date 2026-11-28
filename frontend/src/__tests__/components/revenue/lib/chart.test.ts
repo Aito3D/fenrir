@@ -181,6 +181,11 @@ describe("marginBuckets", () => {
     expect(out[0].projection).toBeNull();
   });
 
+  it("a day without sales still loses its charges", () => {
+    const out = marginBuckets([{ ...b1, costedHt: 800, cost: 300 }, { ...b2, costedHt: 0, cost: 150 }], "Margin");
+    expect(out.map((b) => [b.ht, b.cumulative.ht])).toEqual([[500, 500], [-150, 350]]);
+  });
+
   it("stacks by the server's margin split when there is one", () => {
     const marginSplit = { nature: { Filaments: 400 }, brand: { SUNLU: 400 }, kind: { Biens: 250, Services: 150 }, segment: { pro: 400 } };
     const [b] = marginBuckets([{ ...b1, costedHt: 900, cost: 500, marginSplit }], "Margin");

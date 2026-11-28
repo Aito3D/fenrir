@@ -236,6 +236,11 @@ describe('RevenueTargets', () => {
     await waitFor(() => expect(input('January').value).not.toBe(''));
     expect(within(year()).getByText('3.850.000 FCP')).toBeInTheDocument();
     expect(within(year()).getByText('110 %')).toBeInTheDocument();
+    // A year still to come has no actual: not "0 FCP" and "0 %".
+    fireEvent.click(screen.getByRole('button', { name: 'Next year' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Target January 2027' }), { target: { value: '100000' } });
+    expect(within(year()).queryByText('0 FCP')).toBeNull();
+    expect(within(year()).queryByText(/%/)).toBeNull();
   });
 
   it('has no Actual HT column off the unfiltered month view', async () => {

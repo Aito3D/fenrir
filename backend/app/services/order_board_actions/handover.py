@@ -1,6 +1,5 @@
 """Hand a parcel over: shipment, delivered on a pick-up, then the invoice steps."""
 
-from datetime import date
 from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +27,7 @@ from backend.app.services.order_board_actions.invoice import (
     _service_line_ids,
     invoice_payload,
 )
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoNotFound, ZohoRateLimited, ZohoUpstreamError, zoho_service
 
 
@@ -85,7 +85,7 @@ async def hand_over(
                         db,
                         salesorder_id,
                         package_id,
-                        date=date.today().isoformat(),
+                        date=org_today(),
                         delivery_method=_delivery_method(mode, order),
                     ),
                 )
@@ -141,7 +141,7 @@ async def handover_preview(db: AsyncSession, salesorder_id: str, package_id: str
         prefill = await zoho_service.invoice_prefill(db, salesorder_id) if keep and not drafts else None
         if keep and not drafts and prefill is None:
             return result  # Books refused although units are owed an invoice: unknown, not "already invoiced"
-        payload, reason = invoice_payload(prefill or {}, keep, date.today().isoformat())
+        payload, reason = invoice_payload(prefill or {}, keep, org_today())
     except (ZohoUpstreamError, AttributeError, KeyError, TypeError, ValueError) as e:  # a malformed Books answer
         if isinstance(e, ZohoRateLimited):
             sync.open_rate_limit_window(e)

@@ -6,6 +6,7 @@ quote, an invoice id must be one Books raised from that quote."""
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -40,12 +41,18 @@ async def resolve_document(db: AsyncSession, project: AitoProject, kind: str, do
         if document_id != quote_id:
             raise DocumentMismatch("That quote is not this project's")
         estimate = await zoho_service.get_estimate(db, quote_id)
+        status = str(estimate.get("status") or "")
+        if status in _CLOSED_QUOTE:
+            raise DocumentMismatch(f"That quote is {status}")
+        # The cap of a deposit: the quote's total less the retainers already paid on it (None: no total known).
+        total = estimate.get("total") if estimate.get("total") is not None else project.quote_total
+        paid = project.retainer_paid_total or 0
         return PaymentDocument(
             kind="quote",
             id=quote_id,
             number=project.quote_number or "",
             customer_id=str(estimate.get("customer_id") or client_id),
-            balance=None,
+            balance=None if total is None else max(0, math.ceil(_num(total) - paid)),
         )
     if kind == "invoice":
         invoices = await zoho_service.list_project_invoices(db, quote_id, client_id)

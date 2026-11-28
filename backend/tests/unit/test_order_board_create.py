@@ -1,7 +1,6 @@
 """Creating a counter order from the Order Board. Zoho is a fake throughout."""
 
 import asyncio
-from datetime import date
 
 import pytest
 from sqlalchemy import select
@@ -11,6 +10,7 @@ from backend.app.models.order_board_event import OrderBoardEvent
 from backend.app.services import order_board_actions as actions, order_board_sync as sync
 from backend.app.services.order_board_actions import create as create_module
 from backend.app.services.order_board_sync import _common as sync_common
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import (
     ZohoAmbiguous,
     ZohoNotConfiguredError,
@@ -90,7 +90,7 @@ async def test_creates_confirms_stores_and_logs(db_session, books):
     assert books.payloads == [
         {
             "customer_id": "c1",
-            "date": date.today().isoformat(),
+            "date": org_today(),
             "reference_number": "Comptoir",
             "is_inclusive_tax": True,
             "discount_type": "item_level",

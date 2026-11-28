@@ -400,7 +400,7 @@ describe('NewOrderDraftRow', () => {
     });
     const quote = (o: Partial<QuoteRow> = {}): QuoteRow => ({
       id: 'e1', number: 'DEV-00412', customer: 'Nautic Service', customer_id: 'c1', date: '2026-11-10', expiry_date: '2026-12-10',
-      state: 'sent', total: 248900, currency: 'XPF', reference: '', age_days: 2, is_core: true, editable: true, has_draft_order: false, modified: '',
+      state: 'sent', total: 248900, currency: 'XPF', reference: '', age_days: 2, is_core: true, editable: true, has_draft_order: false, modified: 'm1',
       lines: [qline(), qline({ id: 'ql2', item_id: 'H', name: 'Bambu Lab H2D', sku: 'H2D', quantity: 1, rate: 239900, discount: null, total: 239900, available: 0 })],
       ...o,
     });
@@ -474,6 +474,7 @@ describe('NewOrderDraftRow', () => {
           { line_id: 'ql2', item_id: 'H', quantity: 1 },
           { item_id: 'B', quantity: 1 },
         ],
+        version: 'm1',
       });
       const touched = (spy: typeof getItem | typeof setItem | typeof removeItem) =>
         spy.mock.calls.some(([k]) => k === QUOTE_KEY || k === DRAFT_KEY);

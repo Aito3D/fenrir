@@ -25,6 +25,11 @@ describe("toCsv", () => {
     expect(lines[2]).toBe("oct. 2026;1500;1740;1500;0;0;0;0;1500;0;0;;50,0;2500;2900;0;15;");
   });
 
+  it("writes machine hours with a decimal comma, like the other decimals", () => {
+    const line = toCsv([{ ...sept, printHours: 12.5 }]).slice(1).split("\n")[1];
+    expect(line.split(";")[11]).toBe("12,5");
+  });
+
   it("flags an in-progress bucket with its elapsed days and an approximate TTC with oui (T-1501)", () => {
     const csv = toCsv([{ ...oct, partial: true, elapsedDays: 16, ttcApprox: true }, { ...oct, partial: false, elapsedDays: null, ttcApprox: false }]);
     const lines = csv.slice(1).split("\n");

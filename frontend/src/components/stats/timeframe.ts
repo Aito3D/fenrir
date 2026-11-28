@@ -94,12 +94,10 @@ export function useTimeframe(storageKey: string, defaultPreset: TimeframePreset)
     }
   }, [storageKey, timeframe]);
 
-  const range = useMemo<DateRange>(() => {
-    if (timeframe.preset === 'custom') {
-      return { dateFrom: timeframe.dateFrom, dateTo: timeframe.dateTo };
-    }
-    return computeDateRange(timeframe.preset);
-  }, [timeframe]);
+  // Resolved on every render, so a preset resolved yesterday means today's days;
+  // memoised on the two day keys so the object only changes when they do.
+  const { dateFrom, dateTo } = timeframe.preset === 'custom' ? timeframe : computeDateRange(timeframe.preset);
+  const range = useMemo<DateRange>(() => ({ dateFrom, dateTo }), [dateFrom, dateTo]);
 
   return { timeframe, setTimeframe, range };
 }

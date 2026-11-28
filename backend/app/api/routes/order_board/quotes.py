@@ -37,6 +37,7 @@ class QuoteLine(CounterLine):
 class QuoteEditBody(BaseModel):
     customer_id: str = Field(min_length=1, max_length=64)
     lines: list[QuoteLine] = Field(min_length=1, max_length=200)
+    version: str | None = Field(default=None, max_length=64)  # the row's ``modified``; left out, no check
 
 
 @router.get("/quotes")
@@ -86,6 +87,7 @@ async def edit_quote(
             body.customer_id,
             [line.model_dump(exclude_none=True) for line in body.lines],
             by=_by(user),
+            version=body.version,
         )
     )
     _logged(user, estimate_id, "edit_quote")
