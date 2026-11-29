@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Clock, Layers, FolderKanban, Receipt, Printer as PrinterIcon } from 'lucide-react';
-import { formatDuration, formatTimeOnly, parseLocalDateKey, type TimeFormat } from '../utils/date';
+import { formatDuration, formatTimeWithDay, parseLocalDateKey, type TimeFormat } from '../utils/date';
 import type { PrintQueueItem } from '../api/client';
-import { api } from '../api/client';
+import { queueItemThumbnailUrl } from '../utils/queueItemThumbnail';
 
 /** Everything the timeline knows about one bar. Mirrors the view's own
  *  ScheduleEvent so the card never recomputes a forecast. */
@@ -80,9 +80,12 @@ export function QueueJobHoverCard({ event, anchor, nowMs, timeFormat = 'system',
       const spaceAbove = rect.top;
       const spaceBelow = window.innerHeight - rect.bottom;
       const above = spaceAbove >= height + GAP_PX || spaceAbove >= spaceBelow;
-      const top = above ? rect.top - height - GAP_PX : rect.bottom + GAP_PX;
+      const rawTop = above ? rect.top - height - GAP_PX : rect.bottom + GAP_PX;
+      // Keep a tall card inside the window when neither side has room for it
+      const top = Math.max(EDGE_PX, Math.min(rawTop, window.innerHeight - height - EDGE_PX));
       const left = Math.max(EDGE_PX, Math.min(rect.left, window.innerWidth - CARD_WIDTH_PX - EDGE_PX));
-      setCoords({ top, left, above });
+      // Same values back = no re-render on every page scroll
+      setCoords((p) => (p && p.top === top && p.left === left && p.above === above ? p : { top, left, above }));
     };
     compute();
     const raf = requestAnimationFrame(compute);
@@ -96,11 +99,7 @@ export function QueueJobHoverCard({ event, anchor, nowMs, timeFormat = 'system',
   }, [anchor, item.id]);
 
   const name = item.archive_name || item.library_file_name || `#${item.id}`;
-  const thumbnailUrl = item.archive_thumbnail
-    ? api.getArchiveThumbnail(item.archive_id!)
-    : item.library_file_thumbnail
-      ? api.getLibraryFileThumbnailUrl(item.library_file_id!)
-      : null;
+  const thumbnailUrl = queueItemThumbnailUrl(item); // plate-aware, same picture as the bar
   const isPrinting = event.type === 'printing';
   const remainingSeconds = isPrinting ? Math.max(0, Math.round((event.estimatedEnd.getTime() - nowMs) / 1000)) : null;
   const swatch = swatchColor(item.filament_color);
@@ -118,6 +117,7 @@ export function QueueJobHoverCard({ event, anchor, nowMs, timeFormat = 'system',
     <div
       ref={cardRef}
       role="tooltip"
+      id="queue-job-hover-card"
       data-testid="queue-job-hover-card"
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
@@ -183,8 +183,8 @@ export function QueueJobHoverCard({ event, anchor, nowMs, timeFormat = 'system',
 
       <Section icon={<Clock className="w-3 h-3" />} title={c('schedule')}>
         <div className="grid grid-cols-2 gap-x-4">
-          <Row label={c('start')}>{formatTimeOnly(event.estimatedStart, timeFormat)}</Row>
-          <Row label={c('end')}>{formatTimeOnly(event.estimatedEnd, timeFormat)}</Row>
+          <Row label={c('start')}>{formatTimeWithDay(event.estimatedStart, timeFormat, new Date(nowMs))}</Row>
+          <Row label={c('end')}>{formatTimeWithDay(event.estimatedEnd, timeFormat, new Date(nowMs))}</Row>
           <Row label={c('duration')}>{item.print_time_seconds ? formatDuration(item.print_time_seconds) : '—'}</Row>
           {remainingSeconds != null ? (
             <Row label={c('remaining')}>{formatDuration(remainingSeconds)}</Row>

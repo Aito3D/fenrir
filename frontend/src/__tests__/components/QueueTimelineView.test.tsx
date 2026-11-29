@@ -220,6 +220,29 @@ describe('QueueTimelineView hover card', () => {
     vi.useRealTimers();
   });
 
+  it('on touch, the first tap opens the card and the second one acts', () => {
+    const onItemClick = vi.fn();
+    render(
+      <QueueTimelineView
+        queueItems={[running, linked]}
+        printers={printers}
+        printerStatuses={{ 1: { progress: 50, remaining_time: 30, state: 'RUNNING' } }}
+        sjfEnabled={false}
+        onItemClick={onItemClick}
+        t={(key: string) => key}
+      />,
+    );
+    const tap = () => {
+      fireEvent.pointerDown(bar('Guide sangle v2'), { pointerType: 'touch' });
+      fireEvent.click(bar('Guide sangle v2'));
+    };
+    tap();
+    expect(screen.getByTestId('queue-job-hover-card')).toBeInTheDocument();
+    expect(onItemClick).not.toHaveBeenCalled();
+    tap();
+    expect(onItemClick).toHaveBeenCalledTimes(1);
+  });
+
   it('opens after the dwell, not on entry', () => {
     renderWithLinked();
     fireEvent.mouseEnter(bar('Guide sangle v2'));
@@ -289,5 +312,70 @@ describe('QueueTimelineView hover card', () => {
       vi.advanceTimersByTime(HOVER_CARD_DWELL_MS);
     });
     expect(screen.getByTestId('queue-job-hover-card')).toHaveTextContent('queue.timeline.card.printing · 50%');
+  });
+});
+
+describe('QueueTimelineView "Any model" lanes', () => {
+  const fleet = [
+    { id: 1, name: 'X1C-01', model: 'X1C' },
+    { id: 2, name: 'X1C-02', model: 'X1C' },
+    { id: 3, name: 'A1-01', model: 'A1' },
+  ] as unknown as Printer[];
+  const anyX1C = pending(50, 'Any model job', 1, HOUR, {
+    printer_id: null,
+    target_model: 'X1C',
+    waiting_reason: 'Busy: X1C-01 | Busy: X1C-02',
+  });
+  const printingOn = (id: number, printerId: number) =>
+    ({ ...running, id, printer_id: printerId, archive_name: `Running ${id}` }) as unknown as PrintQueueItem;
+
+  function renderFleet(items: PrintQueueItem[], statuses: Record<number, { remaining_time: number }>) {
+    render(
+      <QueueTimelineView
+        queueItems={items}
+        printers={fleet}
+        printerStatuses={statuses}
+        sjfEnabled={false}
+        onItemClick={() => {}}
+        t={(key: string) => key}
+      />,
+    );
+  }
+  const barNamed = (name: string) =>
+    screen.queryAllByRole('button').find(el => (el.getAttribute('aria-label') ?? '').startsWith(`${name} ·`));
+
+  it('chains off the first printer of that model to free up', () => {
+    renderFleet([printingOn(101, 1), printingOn(102, 2), anyX1C], { 1: { remaining_time: 90 }, 2: { remaining_time: 30 } });
+    const hourStart = new Date();
+    hourStart.setMinutes(0, 0, 0);
+    const expectedPct = ((Date.now() + 30 * 60_000 - hourStart.getTime()) / (24 * 3600_000)) * 100;
+    const bar = barNamed('Any model job');
+    expect(bar).toBeDefined();
+    expect(parseFloat(bar!.style.left)).toBeCloseTo(expectedPct, 1);
+  });
+
+  it('stays off the timeline while only another model is busy', () => {
+    renderFleet([printingOn(103, 3), anyX1C], { 3: { remaining_time: 30 } });
+    expect(barNamed('Any model job')).toBeUndefined();
+  });
+
+  it('only chains off printers in the job\'s target location', () => {
+    const located = fleet.map((p) => ({ ...p, location: p.id === 1 ? 'Shop' : 'Home' })) as unknown as Printer[];
+    const shopJob = { ...anyX1C, target_location: 'Shop' } as PrintQueueItem;
+    render(
+      <QueueTimelineView
+        queueItems={[printingOn(101, 1), printingOn(102, 2), shopJob]}
+        printers={located}
+        printerStatuses={{ 1: { remaining_time: 90 }, 2: { remaining_time: 30 } }}
+        sjfEnabled={false}
+        onItemClick={() => {}}
+        t={(key: string) => key}
+      />,
+    );
+    const hourStart = new Date();
+    hourStart.setMinutes(0, 0, 0);
+    // X1C-02 frees up first but is at Home; the Shop job waits on X1C-01 (90 min)
+    const expectedPct = ((Date.now() + 90 * 60_000 - hourStart.getTime()) / (24 * 3600_000)) * 100;
+    expect(parseFloat(barNamed('Any model job')!.style.left)).toBeCloseTo(expectedPct, 1);
   });
 });

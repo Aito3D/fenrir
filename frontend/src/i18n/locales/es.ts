@@ -3123,11 +3123,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: 'Ningún trabajo coincide con estos filtros',
       title: 'No hay impresiones programadas',
       description: 'Programe una impresión desde la página de Archivos con la opción «Programar» del menú contextual, o arrastre y suelte archivos para empezar.',
     },
     // Time
     time: {
+      eta: 'Fin {{time}}',
       etaIfStartedNow: 'Hora de finalización si este trabajo comenzara ahora',
       whenFree: 'Cuando haya una impresora libre',
       overdue: 'Atrasada',

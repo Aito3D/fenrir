@@ -327,6 +327,14 @@ export function formatTimeOnly(
   return date.toLocaleTimeString([], finalOptions);
 }
 
+/** Time of day, prefixed with the short weekday when `date` is not on the same local day as `now`. */
+export function formatTimeWithDay(date: Date, timeFormat: TimeFormat = 'system', now: Date = new Date()): string {
+  const time = formatTimeOnly(date, timeFormat);
+  return date.toDateString() === now.toDateString()
+    ? time
+    : `${date.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+}
+
 /**
  * Calculate and format an ETA based on remaining minutes from now.
  *

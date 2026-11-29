@@ -81,6 +81,7 @@ export function useStartQueueItem(overlayZIndex?: string) {
           variant="warning"
           overlayZIndex={overlayZIndex}
           isolateEscape
+          isLoading={startMutation.isPending}
           onConfirm={() => startMutation.mutate({ id: short.itemId, skipFilamentCheck: true })}
           onCancel={() => setShort(null)}
         />
@@ -93,6 +94,7 @@ export function useStartQueueItem(overlayZIndex?: string) {
           variant="warning"
           overlayZIndex={overlayZIndex}
           isolateEscape
+          isLoading={startMutation.isPending}
           onConfirm={() => startMutation.mutate({ id: missing.itemId, skipFilamentCheck: true })}
           onCancel={() => setMissing(null)}
         />

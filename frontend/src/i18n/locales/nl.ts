@@ -1863,11 +1863,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: 'Geen taak komt overeen met deze filters',
       title: 'Geen afdrukken gepland',
       description: 'Plan een afdruk vanaf de pagina Archieven met de optie "Plannen" in het contextmenu, of sleep bestanden hierheen om te beginnen.',
     },
     // Time
     time: {
+      eta: 'Klaar {{time}}',
       etaIfStartedNow: 'Voltooiingstijd als deze taak nu zou starten',
       whenFree: 'Zodra een printer vrij is',
       overdue: 'Te laat',

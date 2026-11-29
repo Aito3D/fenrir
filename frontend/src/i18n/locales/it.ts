@@ -3123,11 +3123,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: 'Nessun lavoro corrisponde a questi filtri',
       title: 'Nessuna stampa programmata',
       description: 'Programma una stampa dalla pagina Archivi usando l\'opzione "Programma" nel menu contestuale, o trascina i file per iniziare.',
     },
     // Time
     time: {
+      eta: 'Fine {{time}}',
       etaIfStartedNow: 'Orario di completamento se questo lavoro iniziasse ora',
       whenFree: 'Quando una stampante è libera',
       overdue: 'Scaduto',

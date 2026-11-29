@@ -39,7 +39,7 @@ export function BatchOrdersView({ hasPermission, t, focusBatchId = null }: Batch
   const { data: settings } = useUiSettings();
   const currency = getCurrencySymbol(settings?.currency || 'USD');
 
-  const { data: batches, isLoading } = useQuery({
+  const { data: batches, isLoading, isError, refetch } = useQuery({
     queryKey: ['batches', statusFilter],
     queryFn: () => api.getBatches(statusFilter === 'all' ? undefined : statusFilter),
   });
@@ -89,6 +89,7 @@ export function BatchOrdersView({ hasPermission, t, focusBatchId = null }: Batch
             <button
               key={value}
               type="button"
+              aria-pressed={statusFilter === value}
               onClick={() => setStatusFilter(value)}
               className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
                 statusFilter === value
@@ -104,6 +105,13 @@ export function BatchOrdersView({ hasPermission, t, focusBatchId = null }: Batch
 
       {isLoading ? (
         <div className="text-center py-12 text-bambu-gray">{t('common.loading')}</div>
+      ) : isError && !batches ? (
+        <Card className="p-12 text-center">
+          <p className="text-bambu-gray mb-4">{t('common.errorLoading')}</p>
+          <Button variant="secondary" size="sm" onClick={() => refetch()}>
+            {t('common.retry')}
+          </Button>
+        </Card>
       ) : !batches?.length ? (
         <Card className="p-12 text-center border-dashed">
           <Package className="w-16 h-16 text-bambu-gray mx-auto mb-4 opacity-50" />
@@ -135,6 +143,7 @@ export function BatchOrdersView({ hasPermission, t, focusBatchId = null }: Batch
           message={t('queue.cancelBatchConfirmMessage')}
           confirmText={t('queue.cancelBatch')}
           variant="warning"
+          isLoading={cancelMutation.isPending}
           onConfirm={() => cancelMutation.mutate(cancelTarget.id)}
           onCancel={() => setCancelTarget(null)}
         />
@@ -236,7 +245,14 @@ function BatchOrderCard({
       </div>
 
       <div className="flex items-center gap-3 mb-2">
-        <div className="flex-1 h-2 bg-bambu-dark-tertiary rounded-full overflow-hidden">
+        <div
+          role="progressbar"
+          aria-valuenow={Math.min(100, percent)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={batch.name}
+          className="flex-1 h-2 bg-bambu-dark-tertiary rounded-full overflow-hidden"
+        >
           <div
             className={`h-full rounded-full transition-all ${
               batch.status === 'completed' ? 'bg-bambu-green' : batch.status === 'failed' ? 'bg-red-500' : 'bg-blue-500'

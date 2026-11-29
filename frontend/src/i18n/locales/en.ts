@@ -3145,11 +3145,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: 'No job matches these filters',
       title: 'No prints scheduled',
       description: 'Schedule a print from the Archives page using the "Schedule" option in the context menu, or drag and drop files to get started.',
     },
     // Time
     time: {
+      eta: 'ETA {{time}}',
       etaIfStartedNow: 'Completion time if this job started now',
       whenFree: 'When a printer is free',
       overdue: 'Overdue',

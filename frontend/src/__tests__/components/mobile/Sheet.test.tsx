@@ -34,3 +34,34 @@ describe('Sheet swipe', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });
+
+describe('Sheet focus', () => {
+  it('takes focus, keeps Tab inside, and hands focus back on close', () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    const { unmount } = render(
+      <Sheet label="Filters" onClose={vi.fn()}>
+        {() => (
+          <>
+            <button>a</button>
+            <button>b</button>
+          </>
+        )}
+      </Sheet>,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Filters' });
+    expect(dialog).toHaveFocus();
+    const a = screen.getByRole('button', { name: 'a' });
+    const b = screen.getByRole('button', { name: 'b' });
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
+    expect(b).toHaveFocus();
+    fireEvent.keyDown(b, { key: 'Tab' });
+    expect(a).toHaveFocus();
+    fireEvent.keyDown(a, { key: 'Tab', shiftKey: true });
+    expect(b).toHaveFocus();
+    unmount();
+    expect(opener).toHaveFocus();
+    opener.remove();
+  });
+});

@@ -1857,11 +1857,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: 'Żadne zadanie nie pasuje do tych filtrów',
       title: 'Brak zaplanowanych wydruków',
       description: 'Zaplanuj wydruk ze strony Archiwa za pomocą opcji "Zaplanuj" w menu kontekstowym albo przeciągnij i upuść pliki, aby rozpocząć.',
     },
     // Time
     time: {
+      eta: 'Koniec {{time}}',
       etaIfStartedNow: 'Czas ukończenia, gdyby to zadanie zaczęło się teraz',
       whenFree: 'Gdy drukarka będzie wolna',
       overdue: 'Po terminie',

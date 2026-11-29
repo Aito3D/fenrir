@@ -1,5 +1,6 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useDismissableDialog } from '../../hooks/useDismissableDialog';
+import { trapTabKey } from '../../utils/focusTrap';
 
 const SWIPE_CLOSE_PX = 60;
 // A flick closes too: px/ms, past a small distance so a tap never counts.
@@ -23,6 +24,9 @@ export function Sheet({
   const { closing, requestClose, dialogRef } = useDismissableDialog(onClose, { animationMs: 200 });
   const press = useRef<{ y: number; t: number } | null>(null);
   const [dy, setDy] = useState(0);
+  // Captured during the first render, before the dialog takes focus; handed back on unmount.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => () => opener?.focus?.(), [opener]);
   return (
     <div className="fixed inset-0 z-50">
       <div onClick={requestClose} className={`absolute inset-0 bg-black/45 ${closing ? 'animate-overlay-out' : 'animate-overlay-in'}`} />
@@ -33,6 +37,7 @@ export function Sheet({
         aria-label={label}
         data-testid={testId}
         tabIndex={-1}
+        onKeyDown={(e) => trapTabKey(e, dialogRef.current)}
         onPointerDown={(e) => {
           press.current = { y: e.clientY, t: e.timeStamp };
         }}

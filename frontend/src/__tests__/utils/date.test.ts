@@ -13,6 +13,7 @@ import {
   formatDateOnly,
   formatDateTime,
   formatTimeOnly,
+  formatTimeWithDay,
   formatETA,
   formatDuration,
   formatDurationOrDash,
@@ -696,5 +697,18 @@ describe('addWorkingDays', () => {
   it('counts a full working week without drifting', () => {
     // Mon + 5 working days is the next Monday, not the Saturday five days on.
     expect(addWorkingDays(on(2026, 9, 7), 5)).toBe('2026-09-14');
+  });
+});
+
+describe('formatTimeWithDay', () => {
+  const now = new Date(2026, 10, 28, 9, 0);
+  it('shows only the time for today', () => {
+    const d = new Date(2026, 10, 28, 15, 30);
+    expect(formatTimeWithDay(d, '24h', now)).toBe(formatTimeOnly(d, '24h'));
+  });
+  it('prefixes the short weekday for another day', () => {
+    const d = new Date(2026, 10, 29, 3, 15);
+    const weekday = d.toLocaleDateString([], { weekday: 'short' });
+    expect(formatTimeWithDay(d, '24h', now)).toBe(`${weekday} ${formatTimeOnly(d, '24h')}`);
   });
 });

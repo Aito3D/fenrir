@@ -3,7 +3,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils';
 import { QueueFilterSheet } from '../../../components/queue/mobile/QueueFilterSheet';
-import { hasActiveQueueFilter } from '../../../components/queue/mobile/queueFilters';
+import { hasActiveQueueFilter, queueFilterStatuses } from '../../../components/queue/mobile/queueFilters';
 
 function props(overrides: Partial<React.ComponentProps<typeof QueueFilterSheet>> = {}) {
   return {
@@ -11,6 +11,7 @@ function props(overrides: Partial<React.ComponentProps<typeof QueueFilterSheet>>
     filterPrinter: null,
     onFilterPrinter: vi.fn(),
     filterStatus: '',
+    statuses: queueFilterStatuses('queue'),
     onFilterStatus: vi.fn(),
     locations: ['Shop', 'Garage'],
     filterLocation: '',

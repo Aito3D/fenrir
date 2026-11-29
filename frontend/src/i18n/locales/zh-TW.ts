@@ -3123,11 +3123,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: '沒有符合這些篩選條件的工作',
       title: '沒有排程的列印',
       description: '從歸檔頁面使用右鍵選單中的"排程"選項來排程列印，或拖放檔案開始。',
     },
     // Time
     time: {
+      eta: '完成 {{time}}',
       etaIfStartedNow: '若此工作現在開始的預計完成時間',
       whenFree: '有空閒印表機時',
       overdue: '已逾期',

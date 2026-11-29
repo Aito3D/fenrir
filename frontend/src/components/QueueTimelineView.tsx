@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Clock, Layers, Printer as PrinterIcon } from 'lucide-react';
-import { applyTimeFormat, formatDuration, formatTimeOnly, parseUTCDate, type TimeFormat } from '../utils/date';
+import { applyTimeFormat, formatDuration, formatTimeOnly, formatTimeWithDay, parseUTCDate, type TimeFormat } from '../utils/date';
 import { compareQueueOrder, queueLaneKey } from '../utils/queueOrder';
 import { isBusyOnlyWaitingReason } from '../utils/waitingReason';
 import type { PrintQueueItem, Printer } from '../api/client';
@@ -84,8 +84,10 @@ export function QueueTimelineView({
   // Round the window start down to the previous full hour so the axis ticks
   // land on whole hours.
   const rangeStartMs = useMemo(() => {
-    const target = now.getTime() + windowOffsetMs;
-    return Math.floor(target / HOUR_MS) * HOUR_MS;
+    // Local hour, not UTC hour: half-hour zones (IST, Nepal) would tick at :30
+    const d = new Date(now.getTime() + windowOffsetMs);
+    d.setMinutes(0, 0, 0);
+    return d.getTime();
   }, [now, windowOffsetMs]);
   const rangeEndMs = rangeStartMs + RANGE_MS;
   const nowMs = now.getTime();
@@ -116,14 +118,24 @@ export function QueueTimelineView({
     clearTimers();
     setHovered(null);
   };
+  // Touch has no hover: the first tap on a bar opens its card, a second tap acts.
+  const lastPointerType = useRef<string>('mouse');
   useEffect(() => clearTimers, []);
   useEffect(() => {
     if (!hovered) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeCard();
     };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target?.closest('[data-timeline-bar], [data-testid="queue-job-hover-card"]')) closeCard();
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hovered]);
 
@@ -141,10 +153,9 @@ export function QueueTimelineView({
   const events = useMemo<ScheduleEvent[]>(() => {
     const result: ScheduleEvent[] = [];
     const pendingByLaneKey = new Map<string, PrintQueueItem[]>();
-    // Lanes that have an active print right now — only these qualify for
-    // ASAP chain forecasting.
-    const lanesWithActive = new Set<string>();
     // Chain-end timestamp per lane (where the next pending item's bar starts).
+    // Only lanes with an active print right now get one — only these qualify
+    // for ASAP chain forecasting.
     const chainEndByLane = new Map<string, number>();
 
     for (const item of queueItems) {
@@ -169,7 +180,6 @@ export function QueueTimelineView({
           type: 'printing',
         });
         const lk = queueLaneKey(item);
-        lanesWithActive.add(lk);
         chainEndByLane.set(lk, Math.max(chainEndByLane.get(lk) ?? nowMs, endTime.getTime()));
       } else if (item.status === 'pending') {
         // Skip un-committed pending shapes — staged items and blocked items
@@ -187,7 +197,20 @@ export function QueueTimelineView({
     const sixMonthsFromNow = Date.now() + 180 * 24 * HOUR_MS;
     for (const [lk, items] of pendingByLaneKey) {
       items.sort((a, b) => compareQueueOrder(a, b, sjfEnabled));
-      const hasActive = lanesWithActive.has(lk);
+      let laneChainStart = chainEndByLane.get(lk);
+      // "Any <model>" jobs wait on that model's printers, whose prints sit in
+      // printer:N lanes: chain off the first of them to free up.
+      if (laneChainStart == null && lk.startsWith('model:')) {
+        const model = lk.slice('model:'.length);
+        // The head job's location filter limits which printers it can take
+        const location = items[0]?.target_location;
+        for (const p of printers) {
+          const eligible = p.model === model && (!location || p.location === location);
+          const end = eligible ? chainEndByLane.get(`printer:${p.id}`) : undefined;
+          if (end != null) laneChainStart = Math.min(laneChainStart ?? end, end);
+        }
+      }
+      const hasActive = laneChainStart != null;
       // A lane is timelineable when EITHER it has an active print (chain
       // forecast off its end) OR its first pending item is scheduled (a
       // committed anchor exists). Otherwise every chained ASAP item is just
@@ -196,7 +219,7 @@ export function QueueTimelineView({
       const firstScheduledOk = firstScheduled && firstScheduled.getTime() <= sixMonthsFromNow;
       if (!hasActive && !firstScheduledOk) continue;
 
-      let chainEnd = chainEndByLane.get(lk) ?? nowMs;
+      let chainEnd = laneChainStart ?? nowMs;
       for (const item of items) {
         const scheduled = parseUTCDate(item.scheduled_time);
         if (scheduled && scheduled.getTime() <= sixMonthsFromNow) {
@@ -213,7 +236,7 @@ export function QueueTimelineView({
       }
     }
     return result;
-  }, [queueItems, printerStatuses, nowMs, sjfEnabled]);
+  }, [queueItems, printers, printerStatuses, nowMs, sjfEnabled]);
 
   // The card reads the same forecast the bar was drawn from. A bar whose
   // item left the queue while hovered simply has no event and no card.
@@ -298,8 +321,6 @@ export function QueueTimelineView({
     return latest > 0 ? new Date(latest) : null;
   }, [events]);
 
-  const trackRef = useRef<HTMLDivElement | null>(null);
-
   return (
     <div>
       {/* Window controls */}
@@ -323,7 +344,7 @@ export function QueueTimelineView({
               minute: '2-digit',
             }, timeFormat))}
             {' → '}
-            {formatTimeOnly(new Date(rangeEndMs), timeFormat)}
+            {formatTimeWithDay(new Date(rangeEndMs), timeFormat, new Date(rangeStartMs))}
           </span>
           <Button
             variant="ghost"
@@ -375,32 +396,35 @@ export function QueueTimelineView({
           <p className="text-sm">{t('queue.timeline.noData')}</p>
         </div>
       ) : (
-        <div className="bg-bambu-dark-secondary rounded-xl border border-bambu-dark-tertiary overflow-hidden">
+        <div className="bg-bambu-dark-secondary rounded-xl border border-bambu-dark-tertiary overflow-x-auto overscroll-x-contain">
+          {/* Phones scroll the grid sideways: a ~215px track made short bars pile onto each other */}
+          <div className="min-w-[44rem] sm:min-w-0">
           {/* Hour axis */}
           <div className="flex border-b border-bambu-dark-tertiary">
-            <div className="w-32 sm:w-40 shrink-0 px-3 py-2 text-xs font-medium text-bambu-gray border-r border-bambu-dark-tertiary">
+            <div className="sticky left-0 z-30 bg-bambu-dark-secondary w-32 sm:w-40 shrink-0 px-3 py-2 text-xs font-medium text-bambu-gray border-r border-bambu-dark-tertiary">
               {t('queue.timeline.printerColumnHeader')}
             </div>
             <div className="relative flex-1 h-9">
-              {hourTicks.map((tick) => (
+              {hourTicks.map((tick, i) => (
                 <div
                   key={tick.ms}
                   className="absolute top-0 bottom-0 border-l border-bambu-dark-tertiary/40 text-[10px] sm:text-xs text-bambu-gray pl-1 flex items-center"
                   style={{ left: `${tick.pct}%` }}
                 >
-                  {tick.label}
+                  {/* The 100% tick's label would overflow the edge */}
+                  {i < hourTicks.length - 1 && tick.label}
                 </div>
               ))}
             </div>
           </div>
 
           {/* Lanes */}
-          <div ref={trackRef} className="relative">
+          <div className="relative">
             {lanes.map((lane) => {
               const laneEvents = eventsByLane.get(lane.key) ?? [];
               return (
                 <div key={lane.key} className="flex border-b border-bambu-dark-tertiary/40 last:border-b-0">
-                  <div className="w-32 sm:w-40 shrink-0 px-3 py-3 border-r border-bambu-dark-tertiary flex items-center gap-2">
+                  <div className="sticky left-0 z-30 bg-bambu-dark-secondary w-32 sm:w-40 shrink-0 px-3 py-3 border-r border-bambu-dark-tertiary flex items-center gap-2">
                     <PrinterIcon className={`w-3.5 h-3.5 shrink-0 ${
                       lane.printerId == null && lane.targetModel == null
                         ? 'text-orange-600 dark:text-orange-400'
@@ -451,11 +475,19 @@ export function QueueTimelineView({
                       return (
                         <button
                           key={ev.item.id}
-                          onClick={() => {
+                          data-timeline-bar
+                          aria-describedby={hovered?.id === ev.item.id ? 'queue-job-hover-card' : undefined}
+                          onPointerDown={(e) => { lastPointerType.current = e.pointerType; }}
+                          onClick={(e) => {
+                            if (lastPointerType.current !== 'mouse' && hovered?.id !== ev.item.id) {
+                              clearTimers();
+                              setHovered({ id: ev.item.id, anchor: e.currentTarget });
+                              return;
+                            }
                             closeCard();
                             onItemClick(ev.item);
                           }}
-                          aria-label={`${displayName} · ${formatTimeOnly(ev.estimatedStart, timeFormat)} → ${formatTimeOnly(ev.estimatedEnd, timeFormat)}`}
+                          aria-label={`${displayName} · ${formatTimeWithDay(ev.estimatedStart, timeFormat, now)} → ${formatTimeWithDay(ev.estimatedEnd, timeFormat, now)}`}
                           onMouseEnter={(e) => openCard(ev.item.id, e.currentTarget)}
                           onMouseLeave={scheduleClose}
                           onFocus={(e) => openCard(ev.item.id, e.currentTarget)}
@@ -521,6 +553,7 @@ export function QueueTimelineView({
                 </div>
               </div>
             )}
+          </div>
           </div>
         </div>
       )}

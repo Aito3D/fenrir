@@ -3123,11 +3123,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: '没有符合这些筛选条件的任务',
       title: '没有排程的打印',
       description: '从归档页面使用右键菜单中的"排程"选项来排程打印，或拖放文件开始。',
     },
     // Time
     time: {
+      eta: '完成 {{time}}',
       etaIfStartedNow: '若此任务现在开始的预计完成时间',
       whenFree: '有空闲打印机时',
       overdue: '已逾期',

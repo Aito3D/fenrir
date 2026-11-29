@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ListChecks, X } from 'lucide-react';
 import { useQueueTodo } from '../hooks/useQueueTodo';
 import { useIsSidebarCompact } from '../hooks/useIsSidebarCompact';
+import { trapTabKey } from '../utils/focusTrap';
 
 // Fenrir: the list (and the start-job dialogs it pulls in) loads when the panel
 // first opens, so the shell's eager bundle only carries the button.
@@ -27,6 +28,9 @@ export function QueueTodoLauncher({
   const compactHeader = useIsSidebarCompact();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // False when the close came from following a link: the new page owns focus then.
+  const restoreFocus = useRef(true);
   const count = data?.count ?? 0;
 
   // An emptied list closes the panel, so it cannot reopen by itself later.
@@ -42,7 +46,8 @@ export function QueueTodoLauncher({
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
-      trigger?.focus();
+      if (restoreFocus.current) trigger?.focus();
+      restoreFocus.current = true;
     };
   }, [open]);
 
@@ -72,8 +77,10 @@ export function QueueTodoLauncher({
         <>
           <div className="fixed inset-0 z-[60] bg-black/50" onClick={() => setOpen(false)} />
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
+            onKeyDown={(e) => trapTabKey(e, dialogRef.current)}
             aria-label={t('queueTodo.title')}
             className={`fixed z-[61] inset-x-0 bottom-0 max-h-[85vh] rounded-t-2xl md:inset-x-auto md:w-[28rem] md:max-w-[calc(100vw-2rem)] md:max-h-[80vh] md:rounded-2xl bg-bambu-dark border border-bambu-dark-tertiary shadow-xl flex flex-col ${
               compactHeader ? 'md:bottom-auto md:top-16 md:right-4' : sidebarExpanded ? 'md:bottom-4 md:left-[17rem]' : 'md:bottom-4 md:left-[5rem]'
@@ -93,7 +100,10 @@ export function QueueTodoLauncher({
             </div>
             <div className="overflow-y-auto p-4 min-w-0">
               <Suspense fallback={null}>
-                <QueueTodoList todo={data} onNavigate={() => setOpen(false)} overlayZIndex="z-[70]" />
+                <QueueTodoList todo={data} onNavigate={() => {
+                    restoreFocus.current = false;
+                    setOpen(false);
+                  }} overlayZIndex="z-[70]" />
               </Suspense>
             </div>
           </div>

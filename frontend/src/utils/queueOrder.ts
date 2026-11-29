@@ -70,3 +70,31 @@ export function compareQueueOrder(
   if (a.position !== b.position) return a.position - b.position;
   return (a.id ?? 0) - (b.id ?? 0);
 }
+
+interface DraggableQueueItem {
+  id: number;
+  batch_id?: number | null;
+}
+
+/**
+ * The pending list after dropping `movingIds` (in list order) on the row at
+ * `overIndex`, or null when the drop is not a move. Dragging down lands the
+ * block after the target, up before it. A target inside another batch anchors
+ * on that batch's edge so the block never splits it.
+ */
+export function reorderForDrop<T extends DraggableQueueItem>(items: T[], movingIds: number[], overIndex: number): T[] | null {
+  const target = items[overIndex];
+  if (!target || movingIds.length === 0 || movingIds.includes(target.id)) return null;
+  const movingDown = items.findIndex((i) => i.id === movingIds[0]) < overIndex;
+  let anchor = target;
+  if (target.batch_id != null) {
+    const kids = items.filter((i) => i.batch_id === target.batch_id);
+    anchor = movingDown ? kids[kids.length - 1] : kids[0];
+  }
+  const remaining = items.filter((i) => !movingIds.includes(i.id));
+  const at = remaining.findIndex((i) => i.id === anchor.id);
+  if (at === -1) return null;
+  const insertAt = movingDown ? at + 1 : at;
+  const moving = movingIds.map((id) => items.find((i) => i.id === id)).filter((x): x is T => !!x);
+  return [...remaining.slice(0, insertAt), ...moving, ...remaining.slice(insertAt)];
+}

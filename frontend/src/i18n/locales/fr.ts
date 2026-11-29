@@ -3123,11 +3123,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: 'Aucun travail ne correspond à ces filtres',
       title: 'Aucune impression prévue',
       description: 'Planifiez depuis les Archives ou glissez des fichiers ici.',
     },
     // Time
     time: {
+      eta: 'Fin {{time}}',
       etaIfStartedNow: 'Heure de fin si cette tâche démarrait maintenant',
       whenFree: 'Dès qu\'une imprimante est libre',
       overdue: 'En retard',

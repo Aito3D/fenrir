@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { Check, List, Printer, Snail } from 'lucide-react';
 import { Sheet } from '../../mobile/Sheet';
 import { focusRingCls } from '../../formStyles';
-import { QUEUE_FILTER_STATUSES, hasActiveQueueFilter } from './queueFilters';
+import { hasActiveQueueFilter } from './queueFilters';
 
 export interface QueueFilterSheetProps {
   printers: ReadonlyArray<{ id: number; name: string }>;
@@ -11,6 +11,8 @@ export interface QueueFilterSheetProps {
   onFilterPrinter: (value: number | null) => void;
   /** '' = all. */
   filterStatus: string;
+  /** Statuses that can appear on the current tab (`queueFilterStatuses`). */
+  statuses: ReadonlyArray<string>;
   onFilterStatus: (value: string) => void;
   locations: ReadonlyArray<string>;
   /** '' = all. */
@@ -73,6 +75,7 @@ export function QueueFilterSheet({
   filterPrinter,
   onFilterPrinter,
   filterStatus,
+  statuses,
   onFilterStatus,
   locations,
   filterLocation,
@@ -118,7 +121,7 @@ export function QueueFilterSheet({
             onPick={onFilterStatus}
             items={[
               { value: '', label: t('queue.filter.allStatus') },
-              ...QUEUE_FILTER_STATUSES.map((s) => ({ value: s, label: t(`queue.status.${s}`) })),
+              ...statuses.map((s) => ({ value: s, label: t(`queue.status.${s}`) })),
             ]}
           />
           {locations.length > 0 && (

@@ -3,7 +3,7 @@
  * merged entries, empty state, nav badge, actions and their permissions.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, fireEvent, render as rtlRender, renderHook } from '@testing-library/react';
+import { screen, waitFor, fireEvent, render as rtlRender, renderHook, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { ToastProvider } from '../../contexts/ToastContext';
@@ -365,6 +365,25 @@ describe('QueueTodoLauncher panel behaviour', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(trigger).toHaveFocus();
+  });
+
+  it('keeps Tab inside the panel and leaves focus alone after following a link', async () => {
+    server.use(http.get('/api/v1/queue/todo', () => HttpResponse.json(todo)));
+    render(<QueueTodoLauncher />);
+    const trigger = (await screen.findByTestId('queue-todo-badge')).closest('button') as HTMLButtonElement;
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole('dialog');
+    await screen.findByText('Alpha');
+    const close = screen.getByRole('button', { name: 'Close' });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(close).not.toHaveFocus();
+    const links = within(dialog).getAllByRole('link');
+    links[links.length - 1].focus();
+    fireEvent.click(links[links.length - 1]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(trigger).not.toHaveFocus();
   });
 
   it('does not reopen by itself after the list emptied and filled again', async () => {

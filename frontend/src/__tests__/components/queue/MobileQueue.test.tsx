@@ -109,7 +109,7 @@ describe('MobileQueue', () => {
       <Harness
         filters={{
           printers: [], filterPrinter: -1, onFilterPrinter: () => {},
-          filterStatus: '', onFilterStatus: () => {},
+          filterStatus: '', statuses: [], onFilterStatus: () => {},
           locations: [], filterLocation: '', onFilterLocation: () => {},
         }}
       />,

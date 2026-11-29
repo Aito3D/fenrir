@@ -3122,11 +3122,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: 'このフィルターに一致するジョブはありません',
       title: 'スケジュールされた印刷はありません',
       description: 'アーカイブページのコンテキストメニューから「スケジュール」オプションを使用するか、ファイルをドラッグ＆ドロップして始めましょう。',
     },
     // Time
     time: {
+      eta: '終了 {{time}}',
       etaIfStartedNow: 'このジョブを今開始した場合の完了予定時刻',
       whenFree: 'プリンターが空き次第',
       overdue: '期限超過',

@@ -3123,11 +3123,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: 'Kein Auftrag entspricht diesen Filtern',
       title: 'Keine Drucke geplant',
       description: 'Planen Sie einen Druck von der Archivseite über die Option "Planen" im Kontextmenü oder ziehen Sie Dateien hierher.',
     },
     // Time
     time: {
+      eta: 'Fertig {{time}}',
       etaIfStartedNow: 'Fertigstellungszeit, wenn dieser Auftrag jetzt starten würde',
       whenFree: 'Sobald ein Drucker frei ist',
       overdue: 'Überfällig',

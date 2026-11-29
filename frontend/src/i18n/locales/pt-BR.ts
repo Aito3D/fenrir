@@ -3123,11 +3123,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: 'Nenhum trabalho corresponde a estes filtros',
       title: 'Nenhuma impressão agendada',
       description: 'Agende uma impressão a partir da página de Arquivos usando a opção "Agendar" no menu de contexto, ou arraste e solte arquivos para começar.',
     },
     // Time
     time: {
+      eta: 'Fim {{time}}',
       etaIfStartedNow: 'Horário de conclusão se este trabalho começasse agora',
       whenFree: 'Quando uma impressora estiver livre',
       overdue: 'Atrasado',

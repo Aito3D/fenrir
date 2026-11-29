@@ -3123,11 +3123,13 @@ export default {
     },
     // Boş durum
     empty: {
+      noMatch: 'Bu filtrelerle eşleşen iş yok',
       title: 'Zamanlanmış baskı yok',
       description: 'Bağlam menüsündeki "Zamanla" seçeneğini kullanarak Arşivler sayfasından bir baskı zamanlayın veya başlamak için dosyaları sürükleyip bırakın.',
     },
     // Zaman
     time: {
+      eta: 'Bitiş {{time}}',
       etaIfStartedNow: 'Bu iş şimdi başlatılırsa tamamlanma saati',
       whenFree: 'Bir yazıcı boşaldığında',
       overdue: 'Gecikmiş',

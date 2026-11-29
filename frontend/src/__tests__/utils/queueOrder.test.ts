@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { compareQueueOrder, queueLaneKey } from '../../utils/queueOrder';
+import { compareQueueOrder, queueLaneKey, reorderForDrop } from '../../utils/queueOrder';
 
 interface Item {
   id: number;
@@ -128,5 +128,30 @@ describe('compareQueueOrder across printers and models (#3200)', () => {
       item(5, { printer_id: 1, position: 1 }),
     ];
     expect(idsInOrder(items, false)).toEqual([5, 7]);
+  });
+});
+
+describe('reorderForDrop', () => {
+  // a, [b1 b2] batch 7, c, d
+  const items = [
+    { id: 1 }, { id: 2, batch_id: 7 }, { id: 3, batch_id: 7 }, { id: 4 }, { id: 5 },
+  ];
+  const ids = (r: { id: number }[] | null) => r?.map((i) => i.id) ?? null;
+
+  it('moves a row down after the target and up before it', () => {
+    expect(ids(reorderForDrop(items, [1], 3))).toEqual([2, 3, 4, 1, 5]);
+    expect(ids(reorderForDrop(items, [5], 3))).toEqual([1, 2, 3, 5, 4]);
+  });
+
+  it('never splits a batch it is dropped on', () => {
+    // dragging down onto the batch's first child lands after the whole batch
+    expect(ids(reorderForDrop(items, [1], 1))).toEqual([2, 3, 1, 4, 5]);
+    // dragging up onto its last child lands before the whole batch
+    expect(ids(reorderForDrop(items, [5], 2))).toEqual([1, 5, 2, 3, 4]);
+  });
+
+  it('is not a move when dropped on its own block', () => {
+    expect(reorderForDrop(items, [2, 3], 2)).toBeNull();
+    expect(reorderForDrop(items, [1, 4], 3)).toBeNull();
   });
 });

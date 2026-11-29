@@ -100,6 +100,33 @@ describe('BatchOrdersView (#342)', () => {
     );
   });
 
+  it('shows an error with a retry instead of the empty state when the load fails', async () => {
+    let fail = true;
+    server.use(
+      http.get('/api/v1/queue/batches', () =>
+        fail ? HttpResponse.json({ detail: 'boom' }, { status: 500 }) : HttpResponse.json([batch()]),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<BatchOrdersView hasPermission={allow} t={passthroughT} />);
+
+    await waitFor(() => expect(screen.getByText('common.errorLoading')).toBeInTheDocument());
+    expect(screen.queryByText('queue.batchOrders.emptyTitle')).not.toBeInTheDocument();
+    fail = false;
+    await user.click(screen.getByRole('button', { name: 'common.retry' }));
+    await waitFor(() => expect(screen.getByText('Widget run')).toBeInTheDocument());
+  });
+
+  it('marks the active filter pill and exposes progress as a progressbar', async () => {
+    server.use(http.get('/api/v1/queue/batches', () => HttpResponse.json([batch({ completed_count: 3 })])));
+    render(<BatchOrdersView hasPermission={allow} t={passthroughT} />);
+
+    const bar = await screen.findByRole('progressbar', { name: 'Widget run' });
+    expect(bar).toHaveAttribute('aria-valuenow', '50');
+    expect(screen.getByRole('button', { name: 'queue.batchOrders.filter.active' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'queue.batchOrders.filter.all' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('surfaces a finished order that has no queue rows left', async () => {
     // The case the Queue and History tabs each miss: every run completed, so
     // nothing is pending, yet the order is the thing the user wants to see.

@@ -1863,11 +1863,13 @@ export default {
     },
     // Empty state
     empty: {
+      noMatch: 'Inget jobb matchar dessa filter',
       title: 'Inga utskrifter schemalagda',
       description: 'Schemalägg en utskrift från Arkiv-sidan med hjälp av "Schemalägg"-alternativet i kontextmenyn, eller dra och släpp filer för att komma igång.',
     },
     // Time
     time: {
+      eta: 'Klar {{time}}',
       etaIfStartedNow: 'Färdigställningstid om detta jobb startar nu',
       whenFree: 'När en skrivare är ledig',
       overdue: 'Försenad',

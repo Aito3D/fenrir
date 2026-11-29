@@ -1728,6 +1728,28 @@ describe('QueuePage', () => {
         expect(screen.getByText('No prints scheduled')).toBeInTheDocument();
       });
     });
+
+    it('says no job matches when a filter empties the list, and clears the filters', async () => {
+      const user = userEvent.setup();
+      render(<QueuePage />);
+      await screen.findByText('Active Print');
+
+      await user.selectOptions(screen.getByDisplayValue('All Status'), 'slicing');
+      expect(await screen.findByText('No job matches these filters')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+      expect(await screen.findByText('Active Print')).toBeInTheDocument();
+    });
+
+    it('still shows the empty state when only finished history exists', async () => {
+      server.use(...serveQueue([mockQueueItems[2]]));
+
+      render(<QueuePage />);
+
+      await waitFor(() => {
+        expect(screen.getByText('No prints scheduled')).toBeInTheDocument();
+      });
+    });
   });
 
   describe('filtering', () => {
@@ -1760,7 +1782,8 @@ describe('QueuePage', () => {
       expect(screen.getByRole('option', { name: 'Printing' })).toBeInTheDocument();
       expect(screen.getByRole('option', { name: 'Slicing' })).toBeInTheDocument();
       expect(screen.getByRole('option', { name: 'Slice failed' })).toBeInTheDocument();
-      expect(screen.getByRole('option', { name: 'Completed' })).toBeInTheDocument();
+      // Finished statuses live on History only; on the Queue tab they would always show nothing
+      expect(screen.queryByRole('option', { name: 'Completed' })).not.toBeInTheDocument();
     });
 
     it.each(['slicing', 'slice_failed'])('the %s status filter shows only those jobs', async (status) => {
@@ -2574,9 +2597,9 @@ describe('QueuePage', () => {
       render(<QueuePage />);
       await waitFor(() => expect(activeCalls.length).toBeGreaterThan(0));
 
-      await user.selectOptions(screen.getByDisplayValue('All Status'), 'completed');
-      activeCalls.length = 0;
       await user.click(await screen.findByRole('button', { name: /^History/ }));
+      activeCalls.length = 0;
+      await user.selectOptions(screen.getByDisplayValue('All Status'), 'completed');
 
       expect(await screen.findByText('Completed Print')).toBeInTheDocument();
       expect(activeCalls).toEqual([]);
@@ -2910,6 +2933,8 @@ describe('QueuePage bulk cancel', () => {
     await user.click(screen.getByText('Select All'));
     const gets = queueGets;
     await user.click(await screen.findByTitle('Cancel Selected'));
+    // Cancelling many jobs at once asks first
+    await user.click(await screen.findByRole('button', { name: 'Cancel Print' }));
     return gets;
   };
 
