@@ -550,6 +550,7 @@ export function CameraGrid({
               degraded={degradedSet.has(p.id)}
               stale={staleSet.has(p.id)}
               capped={cappedMjpegIds.has(p.id)}
+              onRestart={handleRestart}
             />
           );
         })}

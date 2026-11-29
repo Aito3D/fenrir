@@ -1070,6 +1070,8 @@ export default {
       expand: 'Expandera',
       refresh: 'Uppdatera kameror',
       retry: 'Försök igen',
+      frozen: 'Fryst',
+      weakSignal: 'Svag ström',
       stats: {
         live: 'Live-kameror',
         bandwidth: 'Bandbredd',

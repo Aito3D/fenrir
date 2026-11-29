@@ -1772,6 +1772,8 @@ export default {
       expand: 'Genişlet',
       refresh: 'Kameraları yenile',
       retry: 'Yeniden dene',
+      frozen: 'Donmuş',
+      weakSignal: 'Zayıf yayın',
       stats: {
         live: 'Canlı kameralar',
         bandwidth: 'Bant genişliği',

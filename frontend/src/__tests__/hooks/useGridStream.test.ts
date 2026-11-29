@@ -1348,6 +1348,50 @@ describe('useGridStream', () => {
     expect(workerInstances.length).toBe(1);
   });
 
+  it('seeds a restarted stream with each card\'s last visibility, so off-screen tiles stay undecoded', () => {
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(new Promise(() => {})));
+    const { result, rerender } = renderHook(
+      ({ restartKey }: { restartKey: number }) =>
+        useGridStream({ printerIdsKey: '1,2', gridParamsKey: '', restartKey }),
+      { initialProps: { restartKey: 0 } },
+    );
+    act(() => {
+      result.current.handleVisibilityChange(2, false);
+    });
+
+    // Refresh (or a quality change / id change) builds a new worker; the cards'
+    // IntersectionObservers never report again, so the hook must remember.
+    rerender({ restartKey: 1 });
+    const seeds = workerInstances[1].postMessage.mock.calls
+      .map((c: unknown[]) => c[0] as { type: string; printerId: number; visible: boolean })
+      .filter(m => m.type === 'visibility');
+    expect(seeds).toEqual([
+      { type: 'visibility', printerId: 1, visible: true },
+      { type: 'visibility', printerId: 2, visible: false },
+    ]);
+  });
+
+  it('keeps backing off when the server answers 200 but sends no frame, resetting only on a decoded frame', async () => {
+    vi.useFakeTimers();
+    // Every connect succeeds at the header level, then the body ends at once.
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(fakeResponse(new ReadableStream({ start: c => c.close() })))));
+    const { result, unmount } = renderHook(() =>
+      useGridStream({ printerIdsKey: '1', gridParamsKey: '', restartKey: 0 }),
+    );
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(result.current.reconnectAttempt).toBe(1);
+    // Before the fix the 200 reset the counter, so every retry waited 2 s at attempt 1.
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(result.current.reconnectAttempt).toBe(2);
+
+    act(() => {
+      workerInstances[0].onmessage?.({ data: { type: 'frame', printerId: 1, bitmap: { close: vi.fn(), width: 1, height: 1 } } } as MessageEvent);
+    });
+    expect(result.current.reconnectAttempt).toBe(0);
+    unmount();
+  });
+
   /** A canvas stand-in exposing only what handleWorkerMessage touches. */
   function fakeCanvas(): { canvas: HTMLCanvasElement; drawImage: ReturnType<typeof vi.fn> } {
     const drawImage = vi.fn();

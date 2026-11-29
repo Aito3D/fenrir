@@ -13972,6 +13972,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logging.warning("Failed to shut down camera broadcasters: %s", e)
 
+    # Stop the camera wall's shared producers so no ffmpeg child outlives the app.
+    try:
+        from backend.app.api.routes.camera import _hub
+
+        await _hub.stop_all()
+    except Exception as e:
+        logging.warning("Failed to stop camera producers: %s", e)
+
     # Stop go2rtc
     try:
         from backend.app.services.go2rtc import go2rtc_service

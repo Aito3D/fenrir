@@ -1772,6 +1772,8 @@ export default {
       expand: 'Ampliar',
       refresh: 'Actualizar cámaras',
       retry: 'Reintentar',
+      frozen: 'Congelada',
+      weakSignal: 'Señal débil',
       stats: {
         live: 'Cámaras en vivo',
         bandwidth: 'Ancho de banda',

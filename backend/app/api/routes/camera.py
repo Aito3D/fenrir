@@ -205,6 +205,9 @@ class _StreamState:
     fleet_cooldown_until: float = 0.0
     watchdog_killed_printers: set[int] = field(default_factory=set)
     per_printer_cooldown: dict[int, float] = field(default_factory=dict)
+    # Printer id -> monotonic time it was deleted: an open camera wall drops the
+    # tile instead of restarting it, and never streams a later printer given the id.
+    forgotten_printers: dict[int, float] = field(default_factory=dict)
     stderr_error_counts: dict[str, int] = field(default_factory=dict)
     stderr_error_details: dict[str, dict[str, int]] = field(default_factory=dict)
     stderr_recent_errors: dict[str, list[str]] = field(default_factory=dict)
@@ -2267,6 +2270,45 @@ class _GridConnState:
     # was spawned at). A pid stays in pending_restarts while its task is in
     # flight; the task's result is adopted by a later _process_grid_restarts pass.
     restart_tasks: dict[int, tuple[asyncio.Task, int, float]] = dataclasses.field(default_factory=dict)
+    # Monotonic time the wall connected: a printer deleted after it is dropped.
+    opened_at: float = 0.0
+
+
+def _drop_grid_printer(conn: _GridConnState, pid: int) -> None:
+    """Take a printer off this wall for good (deleted, or no longer the caller's to watch)."""
+    conn.entries.pop(pid, None)
+    conn.pending_restarts.pop(pid, None)
+    conn.restart_history.pop(pid, None)
+    conn.seen_seqs.pop(pid, None)
+    in_flight = conn.restart_tasks.pop(pid, None)
+    if in_flight is not None:
+        in_flight[0].cancel()
+    registered = conn.registered_entries.pop(pid, None)
+    if registered is not None:
+        registered.viewer_count = max(0, registered.viewer_count - 1)
+
+
+def _grid_stream_opener(user: object, api_key: APIKey | None) -> StreamOpener:
+    """Who opened a camera wall, for the re-check while it runs (SECURITY.md section 2)."""
+    if api_key is not None:
+        return StreamOpener(auth_on=True, api_key_id=api_key.id, api_key_prefix=api_key.key_prefix)
+    if isinstance(user, User):
+        # started_at defaults to now: a password change after the wall opened ends it.
+        return StreamOpener(auth_on=True, username=user.username)
+    return StreamOpener(auth_on=False)
+
+
+async def _grid_recheck(conn: _GridConnState, opener: StreamOpener) -> bool:
+    """Drop every printer the opener may no longer watch. False when the check
+    could not be read (never treated as allowed)."""
+    for pid in list(dict.fromkeys([*conn.entries, *conn.pending_restarts])):
+        allowed = await _opener_allowed(opener, pid)
+        if allowed is None:
+            return False
+        if not allowed:
+            logger.info("Camera grid: printer %d dropped, its opener may no longer watch it", pid)
+            _drop_grid_printer(conn, pid)
+    return True
 
 
 def _log_grid_stream_stats(
@@ -2371,13 +2413,14 @@ def _adopt_grid_restart(conn: _GridConnState, pid: int, entry: _SharedStream | N
         base_delay = min(_GRID_RESTART_BASE_DELAY * (2**attempts), _GRID_RESTART_MAX_DELAY)
         delay = base_delay + random.uniform(0, base_delay * 0.3)
         conn.pending_restarts[pid] = (attempts + 1, now + delay)
-        logger.warning(
-            "Grid restart failed for printer %d (attempt %d/%d), next retry in %.0fs",
-            pid,
-            attempts + 1,
-            _GRID_MAX_RESTARTS,
-            delay,
-        )
+        if attempts < _GRID_MAX_RESTARTS:  # past it the slow-retry warning speaks, every 10th try
+            logger.warning(
+                "Grid restart failed for printer %d (attempt %d/%d), next retry in %.0fs",
+                pid,
+                attempts + 1,
+                _GRID_MAX_RESTARTS,
+                delay,
+            )
 
 
 def _harvest_grid_restarts(conn: _GridConnState) -> set[int]:
@@ -2423,6 +2466,12 @@ async def _process_grid_restarts(conn: _GridConnState, now: float) -> None:
     # keeping one restart attempt per printer per pass.
     harvested = _harvest_grid_restarts(conn)
 
+    # A printer deleted while this wall was open is dropped, not restarted.
+    for pid in list(pending_restarts):
+        if _state.forgotten_printers.get(pid, -1.0) >= conn.opened_at:
+            logger.info("Grid stream: printer %d was deleted, dropping its tile", pid)
+            _drop_grid_printer(conn, pid)
+
     # Fleet-level circuit breaker — skip ALL restarts during fleet cooldown
     fleet_cooldown_active = now < _state.fleet_cooldown_until
     if fleet_cooldown_active and pending_restarts:
@@ -2450,21 +2499,16 @@ async def _process_grid_restarts(conn: _GridConnState, now: float) -> None:
             attempts, next_retry = pending_restarts[pid]
             if now < next_retry:
                 continue
-            if attempts >= _GRID_MAX_RESTARTS:
-                # Switch to slow retry cadence — don't permanently give up.
-                # RTSP/chamber connections can recover after network hiccups,
-                # printer reboots, or temporary camera unavailability.
-                base_delay = _GRID_RESTART_MAX_DELAY
-                delay = base_delay + random.uniform(0, base_delay * 0.3)
-                pending_restarts[pid] = (attempts + 1, now + delay)
-                if (attempts - _GRID_MAX_RESTARTS) % 10 == 0:
-                    logger.warning(
-                        "Grid producer for printer %d: %d restart attempts, slow-retrying every %.0fs",
-                        pid,
-                        attempts,
-                        delay,
-                    )
-                continue
+            # Past the budget the backoff is already at its cap
+            # (_adopt_grid_restart), so this is the slow retry cadence: never
+            # give up — a printer back from a reboot or a Wi-Fi drop must heal.
+            if attempts >= _GRID_MAX_RESTARTS and (attempts - _GRID_MAX_RESTARTS) % 10 == 0:
+                logger.warning(
+                    "Grid producer for printer %d: %d restart attempts, slow-retrying every ~%.0fs",
+                    pid,
+                    attempts,
+                    _GRID_RESTART_MAX_DELAY,
+                )
             restart_tasks[pid] = (asyncio.create_task(_grid_restart_producer(conn, pid)), attempts, now)
 
 
@@ -2642,6 +2686,8 @@ async def camera_grid_stream(
             )
         raise HTTPException(404, "No valid printers found")
 
+    opener = _grid_stream_opener(_, api_key)
+
     async def generate():
         """Round-robin across all printers, yielding binary-framed JPEG data."""
         from backend.app.services.printer_manager import printer_manager
@@ -2694,7 +2740,10 @@ async def camera_grid_stream(
             seen_seqs=seen_seqs,
             pending_restarts=pending_restarts,
             restart_history=restart_history,
+            opened_at=time.monotonic(),
         )
+        next_recheck = conn.opened_at + STREAM_RECHECK_SECONDS
+        recheck_failed = False
         for pid, entry in entries.items():
             entry.viewer_count += 1
             registered_entries[pid] = entry
@@ -2708,6 +2757,18 @@ async def camera_grid_stream(
                     if await request.is_disconnected():
                         break
                     last_disconnect_check = now
+
+                if now >= next_recheck:
+                    if await _grid_recheck(conn, opener):
+                        recheck_failed = False
+                        next_recheck = now + STREAM_RECHECK_SECONDS
+                    elif not recheck_failed:
+                        # Could not be read: one retry, then the wall ends (as _while_allowed).
+                        recheck_failed = True
+                        next_recheck = now + STREAM_RECHECK_RETRY_SECONDS
+                    else:
+                        logger.info("Camera grid stream ended: its opener could not be re-checked")
+                        break
 
                 # Refresh per-printer send intervals once per second
                 if now - last_state_check > 1.0:
@@ -3215,6 +3276,7 @@ async def forget_printer(printer_id: int) -> None:
     """
     # The shared producer too (it holds the printer's last frame): a stop hint
     # leaves it to its idle timeout, a delete may not.
+    _state.forgotten_printers[printer_id] = time.monotonic()
     await _hub.stop(printer_id)
     await _stop_printer_streams(printer_id)
     # External MJPEG and snapshot streams run no process the stop finds; they end

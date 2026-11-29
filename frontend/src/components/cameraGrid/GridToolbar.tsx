@@ -17,16 +17,16 @@ function GridStats({ subscribeStats, getStatsSnapshot }: {
   return (
     <>
       <span
-        className="flex items-center gap-1 text-xs text-bambu-gray/60 ml-auto cursor-default"
+        className="flex items-center gap-1 text-xs text-bambu-gray ml-auto cursor-default"
         title={t('printers.cameraGrid.stats.live')}
       >
         <Video className="w-3 h-3" />
         {stats.total > 0 ? `${stats.active}/${stats.total}` : '--'}
       </span>
-      <span className="text-xs text-bambu-gray/60 w-20 text-right cursor-default" title={t('printers.cameraGrid.stats.bandwidth')}>
+      <span className="text-xs text-bambu-gray w-20 text-right cursor-default" title={t('printers.cameraGrid.stats.bandwidth')}>
         {stats.bw || '--'}
       </span>
-      <span className="text-xs text-bambu-gray/60 w-12 text-right cursor-default" title={t('printers.cameraGrid.stats.uptime')}>
+      <span className="text-xs text-bambu-gray w-12 text-right cursor-default" title={t('printers.cameraGrid.stats.uptime')}>
         {stats.uptime || '--'}
       </span>
     </>
@@ -60,7 +60,7 @@ export function GridToolbar({
   return (
     <div className="flex items-center justify-end gap-3 mb-2 tabular-nums">
       {canChangeQuality && (
-        <div className="flex h-6 items-center bg-bambu-dark rounded-md border border-bambu-dark-tertiary overflow-hidden" role="group" aria-label={qualityHint}>
+        <div className="flex h-8 items-center bg-bambu-dark rounded-lg border border-bambu-dark-tertiary overflow-hidden" role="group" aria-label={qualityHint}>
           {QUALITY_OPTIONS.map(q => {
             const label = t(`printers.cameraGrid.${q}`);
             const isActive = quality === q;
@@ -69,7 +69,7 @@ export function GridToolbar({
                 key={q}
                 onClick={() => !isActive && onQualityChange(q)}
                 disabled={qualityPending}
-                className={`h-full px-1.5 text-[10px] font-medium transition-colors disabled:opacity-50 ${
+                className={`h-full px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${
                   isActive ? 'bg-bambu-green text-white' : 'text-bambu-gray/60 hover:text-white hover:bg-bambu-dark-tertiary'
                 }`}
                 title={`${qualityHint}: ${label}`}
@@ -83,7 +83,7 @@ export function GridToolbar({
       )}
       <button
         onClick={onRestart}
-        className="text-bambu-gray/60 hover:text-white transition-colors"
+        className="flex h-8 w-8 items-center justify-center rounded-lg text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-colors"
         title={t('printers.cameraGrid.refresh')}
         aria-label={t('printers.cameraGrid.refresh')}
       >

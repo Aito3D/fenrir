@@ -1772,6 +1772,8 @@ export default {
       expand: '展開',
       refresh: '重新整理相機',
       retry: '重試',
+      frozen: '畫面凍結',
+      weakSignal: '訊號弱',
       stats: {
         live: '即時攝影機',
         bandwidth: '頻寬',

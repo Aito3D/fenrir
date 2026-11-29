@@ -101,6 +101,7 @@ export function startMseStream(video: HTMLVideoElement, url: string, handlers: M
     }
   };
 
+  let objectUrl: string | null = null;
   ms.addEventListener(
     'sourceopen',
     () => {
@@ -142,7 +143,8 @@ export function startMseStream(video: HTMLVideoElement, url: string, handlers: M
     video.srcObject = ms as unknown as MediaStream;
   } else {
     video.srcObject = null;
-    video.src = URL.createObjectURL(ms);
+    objectUrl = URL.createObjectURL(ms);
+    video.src = objectUrl;
   }
 
   return () => {
@@ -159,6 +161,8 @@ export function startMseStream(video: HTMLVideoElement, url: string, handlers: M
         // already ended
       }
     }
+    // Stopped before sourceopen fired: its revoke never runs (a second revoke is a no-op).
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
     video.removeAttribute('src');
     video.srcObject = null;
   };

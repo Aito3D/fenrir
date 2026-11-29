@@ -1749,6 +1749,8 @@ export default {
       expand: '확대',
       refresh: '카메라 새로고침',
       retry: '재시도',
+      frozen: '멈춤',
+      weakSignal: '스트림 약함',
       stats: {
         live: '라이브 카메라',
         bandwidth: '대역폭',

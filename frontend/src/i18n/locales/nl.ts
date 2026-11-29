@@ -1070,6 +1070,8 @@ export default {
       expand: 'Vergroten',
       refresh: 'Camera\'s vernieuwen',
       retry: 'Opnieuw proberen',
+      frozen: 'Bevroren',
+      weakSignal: 'Zwakke stream',
       stats: {
         live: 'Camera\'s live',
         bandwidth: 'Bandbreedte',

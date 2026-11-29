@@ -98,7 +98,6 @@ interface GridStatsIntervalDeps {
   pipeline: PipelineCounters;
   bytesRef: React.MutableRefObject<number>;
   statsRef: React.MutableRefObject<GridStreamStats>;
-  statsSubscribers: React.MutableRefObject<Set<() => void>>;
   setErrorSet: IdSetSetter;
   setDegradedSet: IdSetSetter;
   setStaleSet: IdSetSetter;
@@ -107,7 +106,7 @@ interface GridStatsIntervalDeps {
 function startGridStatsInterval(deps: GridStatsIntervalDeps): () => void {
   const {
     isActive, getT0, ids, lastFrameTime, loadedPrinters, isVisible, pipeline,
-    bytesRef, statsRef, statsSubscribers, setErrorSet, setDegradedSet, setStaleSet,
+    bytesRef, statsRef, setErrorSet, setDegradedSet, setStaleSet,
   } = deps;
   // Compute stats every second
   const statsInterval = setInterval(() => {
@@ -163,7 +162,6 @@ function startGridStatsInterval(deps: GridStatsIntervalDeps): () => void {
       rawBytesPerSecond: bytes,
       droppedFrames: pipeline.workerDroppedFrames,
     };
-    statsSubscribers.current.forEach(cb => cb());
 
     if (errorIds.length > 0) {
       setErrorSet(prev => {
@@ -314,7 +312,6 @@ interface UseGridStreamReturn {
    * cleared on the next mount/restart or successful (re)connect (T-138).
    */
   terminalError: { status: number } | null;
-  subscribeStats: (cb: () => void) => () => void;
   getStatsSnapshot: () => GridStreamStats;
   handleVisibilityChange: (printerId: number, visible: boolean) => void;
 }
@@ -367,13 +364,8 @@ export function useGridStream({ printerIdsKey, gridParamsKey, restartKey }: UseG
   const [degradedSet, setDegradedSet] = useState<Set<number>>(new Set());
   const [staleSet, setStaleSet] = useState<Set<number>>(new Set());
   const [terminalError, setTerminalError] = useState<{ status: number } | null>(null);
-  // Stats via ref + subscriber pattern (avoids re-rendering entire tree every 1s)
+  // Stats live in a ref, read by useCombinedGridStats (no re-render every 1s)
   const statsRef = useRef<GridStreamStats>(EMPTY_STATS);
-  const statsSubscribers = useRef(new Set<() => void>());
-  const subscribeStats = useCallback((cb: () => void) => {
-    statsSubscribers.current.add(cb);
-    return () => { statsSubscribers.current.delete(cb); };
-  }, []);
   const getStatsSnapshot = useCallback(() => statsRef.current, []);
 
   // Reconnect — delegated to sub-hook
@@ -490,10 +482,14 @@ export function useGridStream({ printerIdsKey, gridParamsKey, restartKey }: UseG
     const worker = new CameraGridDecoderWorker(); // startWorkerHealthMonitor owns restarts
     workerRef.current = worker;
 
-    // Seed worker with all printer IDs as visible — IntersectionObserver only
-    // fires on changes, so already-visible cards won't re-notify a new worker.
+    // Seed the worker with what each card last reported — IntersectionObserver
+    // only fires on changes, so a card won't re-notify a new worker. Unknown
+    // ids count as visible; ids that left the wall are forgotten.
+    for (const id of visibilityRef.current.keys()) {
+      if (!ids.includes(id)) visibilityRef.current.delete(id);
+    }
     for (const id of ids) {
-      worker.postMessage({ type: 'visibility', printerId: id, visible: true });
+      worker.postMessage({ type: 'visibility', printerId: id, visible: visibilityRef.current.get(id) ?? true });
     }
 
     // Cache canvas 2D contexts — getContext is expensive to call per-frame
@@ -507,11 +503,10 @@ export function useGridStream({ printerIdsKey, gridParamsKey, restartKey }: UseG
     const loadedPrinters = loadedPrintersRef.current;
     loadedPrinters.clear();
     // Track last frame time per printer for stale camera detection — a ref
-    // shared with handleVisibilityChange (see hook-scope declaration above),
-    // reset here since every id starts seeded visible=true on connect.
+    // shared with handleVisibilityChange (see hook-scope declaration above).
+    // visibilityRef is kept: the cards' observers won't report again.
     const lastFrameTime = lastFrameTimeRef.current;
     lastFrameTime.clear();
-    visibilityRef.current.clear();
     pendingOffscreenRef.current.clear();
     const clearReentryTimers = () => {
       for (const timer of reentryTimersRef.current.values()) clearTimeout(timer);
@@ -650,17 +645,11 @@ export function useGridStream({ printerIdsKey, gridParamsKey, restartKey }: UseG
         next.delete(pid);
         return next;
       });
-      // A decoded frame can only arrive while the loop is actively reading a
-      // response body, which never happens once a terminal error latched it
-      // shut — but clear defensively alongside errorSet in case that ever
-      // changes, matching the other two reset points below (T-138).
-      setTerminalError(prev => (prev === null ? prev : null));
-      setReconnectingSet(prev => {
-        if (!prev.has(pid)) return prev;
-        const next = new Set(prev);
-        next.delete(pid);
-        return next;
-      });
+      // A real frame is what proves the connection healthy: only now does the
+      // reconnect backoff start over (a 200 that sends nothing must keep backing off).
+      // reconnectingSet / terminalError are cleared on connect, not here — a late
+      // frame decoded after a drop must not hide its tile's reconnect overlay.
+      if (reconnectAttemptsRef.current > 0) resetReconnect();
       if (!loadedPrinters.has(pid)) {
         loadedPrinters.add(pid);
         setLoadingSet(prev => {
@@ -721,7 +710,6 @@ export function useGridStream({ printerIdsKey, gridParamsKey, restartKey }: UseG
       pipeline,
       bytesRef,
       statsRef,
-      statsSubscribers,
       setErrorSet,
       setDegradedSet,
       setStaleSet,
@@ -800,9 +788,11 @@ export function useGridStream({ printerIdsKey, gridParamsKey, restartKey }: UseG
           throw new Error(`HTTP ${res.status}`);
         }
 
-        // Connection successful — reset reconnect state, uptime, and first-frame tracker
+        // Connected — hide the reconnect overlay and reset uptime and the
+        // first-frame tracker. The backoff itself resets on the first decoded frame.
         const wasReconnecting = reconnectAttemptsRef.current > 0;
-        resetReconnect();
+        setReconnectingSet(new Set());
+        cleanupReconnect();
         t0 = performance.now();
         loadedPrinters.clear();
         // Clear together with loadedPrinters: the health loop only
@@ -966,6 +956,8 @@ export function useGridStream({ printerIdsKey, gridParamsKey, restartKey }: UseG
       workerRef.current?.postMessage({ type: 'clear' });
       workerRef.current?.terminate();
       workerRef.current = null;
+      // No stream, no stats: the toolbar must not keep the last bandwidth / live count.
+      statsRef.current = EMPTY_STATS;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [printerIdsKey, gridParamsKey, restartKey]);
@@ -980,7 +972,6 @@ export function useGridStream({ printerIdsKey, gridParamsKey, restartKey }: UseG
     reconnectCountdown,
     reconnectAttempt,
     terminalError,
-    subscribeStats,
     getStatsSnapshot,
     handleVisibilityChange,
   };
