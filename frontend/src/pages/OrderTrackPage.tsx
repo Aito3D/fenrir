@@ -158,7 +158,7 @@ export function OrderTrackPage() {
     <div className={PAGE}>
       <div className="track-stage" data-open={panel.open ?? undefined} data-testid="track-stage">
         <div className="track-scrim" data-testid="track-scrim" onClick={panel.close} aria-hidden="true" />
-        <div className={`${CARD} track-card`}>
+        <div className={`${CARD} track-card`} inert={panel.modal}>
           <TrackingLanguageSelect />
           <header className="text-center">
             <Logo className="mb-[20px]" />

@@ -243,6 +243,62 @@ describe('AitoTrackPage', () => {
     expect(screen.queryByLabelText(/password|mot de passe/i)).not.toBeInTheDocument();
   });
 
+  it('keeps the skeleton up while an unknown code is asked as a sales order, never an empty card', async () => {
+    let answer: (() => void) | undefined;
+    server.use(
+      http.get('/api/v1/aito/track/:token', () => HttpResponse.json({ detail: 'Lien introuvable' }, { status: 404 })),
+      http.get('/api/v1/order-board/track/:token', () =>
+        new Promise<Response>((resolve) => {
+          answer = () => resolve(HttpResponse.json({ detail: 'Lien introuvable' }, { status: 404 }));
+        }),
+      ),
+    );
+    const { container } = renderAt('gone');
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(container.querySelector('main [aria-hidden="true"]')).not.toBeNull(); // CardSkeleton
+    answer!();
+    expect(await screen.findByTestId('track-invalid')).toBeInTheDocument();
+  });
+
+  it('puts the payment card above the parts, and renders no empty block for an unpaid payment without a link', async () => {
+    mockTrack({ ...FIXTURE, accepted: true, payment: { state: 'unpaid', url: 'https://pay.example/x', deposit: false } });
+    const first = renderAt('tok');
+    const block = await screen.findByTestId('track-payment-block');
+    const parts = screen.getByText('Vos pièces');
+    expect(block.compareDocumentPosition(parts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    first.unmount();
+
+    mockTrack({ ...FIXTURE, accepted: true, payment: { state: 'unpaid', url: null, deposit: false } });
+    renderAt('tok2');
+    await screen.findByText('Vos pièces');
+    expect(screen.queryByTestId('track-payment-block')).not.toBeInTheDocument();
+  });
+
+  it('on a phone, an open panel is a modal sheet: the card goes inert behind it', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(max-width: 1119px)',
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    try {
+      mockTrack(FIXTURE);
+      renderAt('tok');
+      const card = (await screen.findByTestId('track-footer')).closest('.track-card')!;
+      expect(card).not.toHaveAttribute('inert');
+      fireEvent.click(screen.getByRole('button', { name: /Nous trouver|Où nous trouver/ }));
+      await waitFor(() => expect(card).toHaveAttribute('inert'));
+      expect(screen.getByTestId('track-panel-shop')).toHaveAttribute('aria-modal', 'true');
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it('shows the missing-date and passed-date wordings instead of a stale or fake date', async () => {
     mockTrack({ ...FIXTURE, column: 'scan', due_date: null });
     const { unmount } = renderAt('soon');
@@ -492,7 +548,7 @@ describe('AitoTrackPage', () => {
     mockTrack(FIXTURE);
     renderAt('a11y');
     await screen.findByRole('heading', { level: 2, name: 'En fabrication' });
-    expect(screen.getByText('Étape 5 sur 7 : Fabrication')).toBeInTheDocument(); // visually hidden
+    expect(screen.getByText('Étape 5 sur 7 — Fabrication')).toBeInTheDocument(); // visually hidden
     // Closed: the list is mounted (for the collapse) but hidden from AT.
     expect(screen.queryByRole('list', { name: 'Détail des étapes' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Voir les étapes' }));
@@ -525,7 +581,7 @@ describe('AitoTrackPage first-load choreography', () => {
     // The parts cascade after the state card.
     const first = screen.getByText('Support GoPro').closest('li')!;
     expect(first).toHaveClass('animate-rise');
-    expect(first.style.animationDelay).toBe(`${80 + 4 * 90 + 260 + 100}ms`);
+    expect(first.style.animationDelay).toBe(`${80 + 4 * 90 + 260 + 250}ms`);
   });
 
   it('draws the last check and fires the halo once the order is over', async () => {

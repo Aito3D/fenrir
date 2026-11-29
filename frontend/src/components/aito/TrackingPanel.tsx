@@ -2,11 +2,9 @@ import { useRef } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
-import { FOCUS } from '../../utils/trackingShell';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { FOCUS, SHEET_QUERY } from '../../utils/trackingShell';
 
-// Below this width the card and a 420 px panel no longer fit side by side;
-// the panel becomes a bottom sheet (index.css `.track-panel`, same number).
-const SHEET_QUERY = '(max-width: 1119px)';
 const REDUCE_QUERY = '(prefers-reduced-motion: reduce)';
 
 /** One of the tracking page's two side panels. Always mounted beside the
@@ -43,6 +41,8 @@ export function TrackingPanel({
   const { t } = useTranslation();
   const panel = useRef<HTMLElement>(null);
   const drag = useSheetDrag(panel, onClose);
+  // The phone sheet is modal (scrim, card inert behind it); the desktop side panel is not.
+  const sheet = useMediaQuery(SHEET_QUERY);
   return (
     <aside
       ref={panel}
@@ -51,6 +51,7 @@ export function TrackingPanel({
       data-side={side}
       data-state={open ? 'open' : undefined}
       role="dialog"
+      aria-modal={(open && sheet) || undefined}
       aria-labelledby={`${id}-title`}
       aria-hidden={!open}
       inert={!open}

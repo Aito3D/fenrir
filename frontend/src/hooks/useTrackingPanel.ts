@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { SHEET_QUERY } from '../utils/trackingShell';
+import { useMediaQuery } from './useMediaQuery';
 
 export type TrackingPanelId = 'pay' | 'shop';
 
@@ -72,5 +74,8 @@ export function useTrackingPanel() {
     [],
   );
 
-  return { open, show, close, toggle, titleRef };
+  // Phones: an open panel is a bottom sheet over a dimmed card, so the page makes the card inert behind it.
+  const modal = useMediaQuery(SHEET_QUERY) && open !== null;
+
+  return { open, show, close, toggle, titleRef, modal };
 }

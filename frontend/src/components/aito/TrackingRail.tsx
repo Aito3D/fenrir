@@ -134,7 +134,7 @@ export function StageRail({
           column draws a left and a right 2 px segment that stop 18 px short
           of its centre (node radius 14 + 4 px of air). Nodes are opaque and
           above the segments, so a check is never crossed. */}
-      <p className="sr-only">{`${t('aito.track.stepOf', { n: current + 1, total: stages.length })} : ${currentLabel}`}</p>
+      <p className="sr-only">{`${t('aito.track.stepOf', { n: current + 1, total: stages.length })} — ${currentLabel}`}</p>
       <ol
         className={row ? 'grid' : 'hidden sm:grid'}
         style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` }}
@@ -186,15 +186,16 @@ export function StageRail({
           );
         })}
       </ol>
-      {!row && <div className="sm:hidden" aria-label={t('aito.track.stepsAria')}>
-        <div className="mb-[8px] flex justify-between text-[13px]">
+      {!row && <div className="sm:hidden">
+        {/* The sr-only line above already says this; screen readers skip the visual copy. */}
+        <div className="mb-[8px] flex justify-between text-[13px]" aria-hidden="true">
           <span>{t('aito.track.stepOf', { n: current + 1, total: stages.length })}</span>
           <b className="font-semibold">{currentLabel}</b>
         </div>
         {/* First load: the bar grows from nothing. Later: it slides to the
             new width (`.track-bar`, index.css) — an order advancing while
             the page is open is shown advancing, on the phone too. */}
-        <div className="h-[3px] overflow-hidden rounded bg-aito-line">
+        <div className="h-[3px] overflow-hidden rounded bg-aito-line" aria-hidden="true">
           <span
             className={`track-bar block h-full bg-aito-cyan ${animate && origin === 0 ? 'animate-track-bar' : ''}`}
             style={{ width: `${((current + 1) / stages.length) * 100}%`, ...(animate && origin === 0 ? { animationDelay: `${TRACK_MOTION.start}ms` } : {}) }}

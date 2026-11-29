@@ -150,9 +150,9 @@ export const TRACK_MOTION = {
   beat: 90, // each next node, one beat later
   land: 60, // the current node lands this much after its beat
   state: 260, // the state card rises this much after the current node's beat
-  parts: 100, // the parts list starts this much after the state card
+  invoice: 100, // the payment block (right under the state card) rises this much after it
+  parts: 250, // the parts list starts this much after the state card
   partStep: 50, // …and cascades at this step (capped at 7 steps)
-  invoice: 250, // the invoice rises this much after the state card
   flipDot: 80, // a payment flipped to paid while the page was open: the dot pops this much after its row rises
   halo: 280, // the done halo fires this much after the state card
   reveal: 40, // "Voir les n pièces": step between revealed parts

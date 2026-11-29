@@ -118,6 +118,8 @@ export function AitoTrackEntryPage() {
     const seq = ++sequence.current;
     setState('checking');
     setFailure(null);
+    // A superseded check is silenced by `seq`; abort it too so it stops costing a request (and a rate-limit miss).
+    controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
     const timeout = window.setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
