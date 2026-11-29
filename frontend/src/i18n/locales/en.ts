@@ -1118,6 +1118,14 @@ export default {
     backlogDays_one: '≈ {{days}} d on {{count}} printer',
     backlogDays_other: '≈ {{days}} d on {{count}} printers',
     backlogTitle: 'Print time still owed on accepted jobs, divided by your printers and the calculator’s daily hours',
+    backlogFormula: '{{hours}} h ÷ ({{printers}} × {{perPrinter}} h) ≈ {{days}} d',
+    dnd: {
+      instructions: "To reorder a card, press Space or Enter on its grip, move it with the arrow keys, then press Space or Enter again to drop it, or Escape to cancel.",
+      pickedUp: "Picked up {{client}} in {{column}}.",
+      over: "{{client}} is over position {{position}} of {{column}}.",
+      dropped: "{{client}} dropped at position {{position}} of {{column}}.",
+      cancelled: "Move cancelled. {{client}} is back where it was.",
+    },
     allDone_one: 'Nothing in production — {{count}} finished project is in Show done',
     allDone_other: 'Nothing in production — {{count}} finished projects are in Show done',
     columns: {

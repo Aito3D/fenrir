@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen, waitFor, act, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { server } from '../mocks/server';
 import { render } from '../utils';
 import { AitoPage } from '../../pages/AitoPage';
@@ -235,6 +236,37 @@ describe('AitoPage (backend board)', () => {
     expect(await screen.findByText('Could not load the board.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     expect(screen.queryByText('No projects yet')).not.toBeInTheDocument();
+  });
+
+  it('gives the drag its translated screen-reader instructions instead of dnd-kit\'s English default', async () => {
+    render(<AitoPage />);
+    await screen.findByText('ACME SARL');
+    expect(screen.getByText(/To reorder a card, press Space or Enter on its grip/)).toBeInTheDocument();
+  });
+
+  it('keeps the board, without the error block, when only a background refetch fails', async () => {
+    server.use(http.get('/api/v1/aito/', () => HttpResponse.json([makeProject({ id: 10, description: 'On board' })])));
+    const probe: { client: QueryClient | null } = { client: null };
+    function Probe() {
+      probe.client = useQueryClient();
+      return null;
+    }
+    render(
+      <>
+        <Probe />
+        <AitoPage />
+      </>,
+    );
+    await screen.findByRole('button', { name: /On board/ });
+
+    server.use(http.get('/api/v1/aito/', () => HttpResponse.json({ detail: 'boom' }, { status: 500 })));
+    await act(async () => {
+      await probe.client!.refetchQueries({ queryKey: ['aito-projects'] });
+    });
+
+    expect(probe.client!.getQueryState(['aito-projects'])?.status).toBe('error');
+    expect(screen.queryByText('Could not load the board.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /On board/ })).toBeInTheDocument();
   });
 
   // Delete moved off the board card into the expanded card (task 11) — the
@@ -1482,7 +1514,7 @@ describe('AitoPage (backend board)', () => {
         expect(screen.getByText('Imported job')).toBeInTheDocument();
       });
 
-      it('closes the modal and shows an inert placeholder card at once', async () => {
+      it('shows an inert placeholder card at once and closes the drawer once the import lands', async () => {
         let release: (v: AitoProject) => void = () => {};
         vi.spyOn(api, 'createAitoProject').mockImplementation(
           () => new Promise((resolve) => { release = resolve; }),
@@ -1491,8 +1523,11 @@ describe('AitoPage (backend board)', () => {
         const user = userEvent.setup();
         await startImport(user);
 
-        expect(screen.queryByText('Import a quote')).not.toBeInTheDocument();
-        expect(screen.getByText('Imported job')).toBeInTheDocument();
+        // Still open while the POST is in flight: a refusal must not lose the
+        // picked quote (see the 409 case below).
+        expect(screen.getByRole('dialog', { name: /import a quote/i })).toBeInTheDocument();
+        const quoteColumn = screen.getByRole('heading', { name: 'Quote' }).closest('.rounded-xl') as HTMLElement;
+        expect(within(quoteColumn).getByText('Imported job')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /drag/i })).not.toBeInTheDocument();
 
         const created = makeProject({ id: 43, description: 'Imported job', quote_number: 'DEV26-9001' });
@@ -1500,6 +1535,7 @@ describe('AitoPage (backend board)', () => {
         release(created);
 
         await waitFor(() => expect(screen.getByRole('button', { name: /drag/i })).toBeInTheDocument());
+        expect(screen.queryByRole('dialog', { name: /import a quote/i })).not.toBeInTheDocument();
       });
 
       it('removes the placeholder and toasts that the quote already has a project on a 409', async () => {
@@ -1508,10 +1544,16 @@ describe('AitoPage (backend board)', () => {
         const user = userEvent.setup();
         await startImport(user);
 
-        await waitFor(() => expect(screen.queryByText('Imported job')).not.toBeInTheDocument());
+        // Scoped to the board: the drawer, which stays open, still holds the
+        // description in its textarea.
+        const quoteColumn = screen.getByRole('heading', { name: 'Quote' }).closest('.rounded-xl') as HTMLElement;
+        await waitFor(() => expect(within(quoteColumn).queryByText('Imported job')).not.toBeInTheDocument());
         expect(await screen.findByText('This quote already has a project')).toBeInTheDocument();
         // Not the generic failure message — the 409 branch, specifically.
         expect(screen.queryByText('Could not create the project. Please try again.')).not.toBeInTheDocument();
+        // The drawer stays up with the quote still picked.
+        const drawer = screen.getByRole('dialog', { name: /import a quote/i });
+        expect(within(drawer).getByText('Printing')).toBeInTheDocument();
       });
 
       it('lands the placeholder in Waiting, not Quote, when the imported quote is already sent', async () => {
@@ -1598,23 +1640,18 @@ describe('AitoPage (backend board)', () => {
         expect(within(scanColumn).queryByText('Imported job')).not.toBeInTheDocument();
       });
 
-      it('keeps a reopened drawer non-importable while the first import is still in flight', async () => {
+      it('keeps the drawer non-importable while the first import is still in flight', async () => {
         // `submitting={importMutation.isPending}` exists for exactly this
-        // window: the drawer closes at mutate time, so the only way to a
-        // duplicate create is reopening it before the POST settles.
+        // window: the drawer stays open until the POST settles, so a second
+        // press must not create a duplicate.
         const createSpy = vi
           .spyOn(api, 'createAitoProject')
           .mockImplementation(() => new Promise(() => {})); // never resolves
         renderPage([]);
         const user = userEvent.setup();
-        await startImport(user); // closes the drawer with the POST still pending
+        await startImport(user); // the POST stays pending
 
-        await user.click(await screen.findByRole('button', { name: /^import$/i }));
-        const drawer = (await screen.findByRole('dialog', { name: /import a quote/i })) as HTMLElement;
-        // Scoped to the drawer: the placeholder card on the board behind it
-        // already displays the same quote number.
-        await user.click(await within(drawer).findByText('DEV26-9001'));
-        await within(drawer).findByText('Printing');
+        const drawer = screen.getByRole('dialog', { name: /import a quote/i });
         const importButton = within(drawer).getByRole('button', { name: /^import$/i });
         // aria-disabled, not disabled — the click must still land so the
         // checklist can explain itself, but it must not submit.
@@ -2109,9 +2146,7 @@ describe('follow-ups strip', () => {
     // board" label -- ViewToggleButton keeps both, aria-hidden'ing the one
     // that does not apply -- no longer reads (0) against it.
     expect(await screen.findByText('Vieux boitier')).toBeInTheDocument();
-    // By name as well as state: the done grid's own "All" outcome pill is
-    // pressed too (DoneGrid), so `pressed` alone no longer picks one button.
-    const backToBoard = screen.getByRole('button', { name: /back to board/i, pressed: true });
+    const backToBoard = screen.getByRole('button', { name: /back to board/i });
     expect(backToBoard).not.toHaveTextContent(/show done \(0\)/i);
     expect(backToBoard).toHaveTextContent(/show done \(1\)/i);
 
@@ -2238,7 +2273,7 @@ describe('print backlog badge', () => {
     );
     render(<AitoPage />);
     const badge = await screen.findByTestId('aito-print-backlog');
-    expect(badge).toHaveTextContent('4.0 h to print');
+    expect(badge).toHaveTextContent('4 h to print');
     expect(badge).toHaveTextContent('≈ 0.3 d on 2 printers');
   });
   // Duplicate belongs to the panel, but only the page can act on it: it closes

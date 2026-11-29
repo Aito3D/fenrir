@@ -8,6 +8,11 @@ import { ToastProvider } from '../../contexts/ToastContext';
 import { api } from '../../api/client';
 import type { AitoProject, AitoInvoicePreview } from '../../api/client';
 
+const auth = vi.hoisted(() => ({ canUpdate: true }));
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ hasPermission: (p: string) => p !== 'aito:update' || auth.canUpdate }),
+}));
+
 function makeProject(overrides: Partial<AitoProject> = {}): AitoProject {
   return {
     id: 7,
@@ -77,10 +82,20 @@ describe('canCreateInvoice', () => {
 });
 
 describe('CreateInvoiceButton', () => {
-  beforeEach(() => vi.restoreAllMocks());
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    auth.canUpdate = true;
+  });
 
   it('renders nothing at all outside Finish', () => {
     renderButton(makeProject({ column: 'print' }));
+
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('renders nothing without aito:update (the invoice POST would 403)', () => {
+    auth.canUpdate = false;
+    renderButton(makeProject());
 
     expect(screen.queryByRole('button')).toBeNull();
   });

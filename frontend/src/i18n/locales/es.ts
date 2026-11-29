@@ -1114,6 +1114,14 @@ export default {
     backlogDays_one: '≈ {{days}} d en {{count}} impresora',
     backlogDays_other: '≈ {{days}} d en {{count}} impresoras',
     backlogTitle: 'Tiempo de impresión pendiente de los trabajos aceptados, dividido por tus impresoras y las horas diarias de la calculadora',
+    backlogFormula: '{{hours}} h ÷ ({{printers}} × {{perPrinter}} h) ≈ {{days}} días',
+    dnd: {
+      instructions: "Para reordenar una tarjeta, pulsa Espacio o Intro en su asa, muévela con las flechas y pulsa de nuevo Espacio o Intro para soltarla, o Escape para cancelar.",
+      pickedUp: "{{client}} levantada en {{column}}.",
+      over: "{{client}} sobre la posición {{position}} de {{column}}.",
+      dropped: "{{client}} soltada en la posición {{position}} de {{column}}.",
+      cancelled: "Movimiento cancelado. {{client}} vuelve a su sitio.",
+    },
     allDone_one: 'Nada en producción: {{count}} proyecto terminado está en «Ver terminados»',
     allDone_other: 'Nada en producción: {{count}} proyectos terminados están en «Ver terminados»',
     columns: {

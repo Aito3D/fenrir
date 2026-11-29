@@ -22,6 +22,7 @@ export function RetainerPrintButton({
       fetchPdf={() => api.getAitoRetainerPdf(projectId, retainerId)}
       label={t('aito.printRetainer')}
       failureMessage={t('aito.retainerPrintFailed')}
+      filename={retainerId}
       variant={variant}
     />
   );

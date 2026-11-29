@@ -233,7 +233,7 @@ export function Import3mfPanel({ file, onAdd, onClose, pollMs = 1500 }: Import3m
         {rows.map(({ plate, importable, main, title, draft, printer, filament, candidates, askPrinter, askFilament, ticked: on }) => (
           <li
             key={plate.index}
-            className={`flex items-start gap-3 border-b border-bambu-dark-tertiary px-3 py-2.5 text-sm ${importable ? '' : 'opacity-50'}`}
+            className={`flex flex-wrap items-start gap-3 border-b border-bambu-dark-tertiary px-3 py-2.5 text-sm sm:flex-nowrap ${importable ? '' : 'opacity-50'}`}
           >
             <input
               type="checkbox"
@@ -253,7 +253,7 @@ export function Import3mfPanel({ file, onAdd, onClose, pollMs = 1500 }: Import3m
               <div className="mt-0.5 whitespace-pre-line text-xs text-bambu-gray">{objectLines(plate.objects)}</div>
             </div>
             {importable && (
-              <div className="flex w-52 flex-shrink-0 flex-col gap-1 text-xs">
+              <div className="flex w-full flex-shrink-0 flex-col gap-1 text-xs sm:w-52">
                 {askPrinter ? (
                   <select
                     aria-label={t('aito.import3mf.choosePrinter')}
@@ -299,7 +299,7 @@ export function Import3mfPanel({ file, onAdd, onClose, pollMs = 1500 }: Import3m
               </div>
             )}
             {importable && (
-              <div className="w-28 flex-shrink-0 text-right text-xs tabular-nums">
+              <div className="ml-auto w-28 flex-shrink-0 text-right text-xs tabular-nums sm:ml-0">
                 <div className="text-bambu-gray">
                   {formatDuration(plate.print_time_seconds)} · {plate.weight_g} g
                 </div>

@@ -31,7 +31,8 @@ type AitoDialogShellProps = (StandardHeader | CustomHeader) & {
   closing: boolean;
   requestClose: () => void;
   dialogRef: RefObject<HTMLDivElement | null>;
-  /** A mutation in flight: Escape is ignored until it settles. */
+  /** A mutation in flight: Escape and a backdrop click are ignored until it
+   *  settles. Pass the same flag to `useDismissableDialog`'s `busy`. */
   busy?: boolean;
   /** Sets `aria-busy="true"` on the dialog (initial data still loading). */
   ariaBusy?: boolean;
@@ -51,13 +52,11 @@ type AitoDialogShellProps = (StandardHeader | CustomHeader) & {
  *  z-[110], not z-50: the panel's own backdrop is z-50, so a lower overlay
  *  renders behind the panel that opened the dialog.
  *
- *  The panel's own window-level Escape listener (useDismissableDialog, in
- *  ProjectDetailPanel) is still mounted while a dialog is open, so one Escape
- *  would otherwise fire both: the dialog closes AND the panel closes back to
- *  the board. Stopping propagation here — in a React onKeyDown, before the
- *  event reaches window — keeps it from reaching that listener. Focus is
- *  inside the dialog on mount (`dialogRef.focus()`), so this fires; a
- *  combobox inside stops its own Escape first while its list is open. */
+ *  Escape: useDismissableDialog only hands it to the top dialog, so the
+ *  panel underneath stays open. The onKeyDown below also stops it here while
+ *  focus is inside (so `busy` applies even to a caller that has not passed it
+ *  to the hook); a combobox inside stops its own Escape first while its list
+ *  is open. */
 export function AitoDialogShell(props: AitoDialogShellProps) {
   const { t } = useTranslation();
   const { label, testId, closing, requestClose, dialogRef, busy = false, ariaBusy = false } = props;
@@ -83,6 +82,7 @@ export function AitoDialogShell(props: AitoDialogShellProps) {
         <button
           type="button"
           onClick={requestClose}
+          disabled={busy}
           aria-label={t('common.close')}
           className={`grid h-8 w-8 place-items-center rounded-md text-bambu-gray transition-colors hover:bg-bambu-dark-tertiary hover:text-white ${focusRingCls}`}
         >
@@ -97,7 +97,9 @@ export function AitoDialogShell(props: AitoDialogShellProps) {
       className={`fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[110] ${
         closing ? 'animate-overlay-out pointer-events-none' : 'animate-overlay-in'
       }`}
-      onClick={requestClose}
+      onClick={() => {
+        if (!closing && !busy) requestClose();
+      }}
       onKeyDown={(e) => {
         if (e.key !== 'Escape') return;
         e.stopPropagation();

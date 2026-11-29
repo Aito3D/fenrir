@@ -114,25 +114,6 @@ export function findColumn(board: Board, id: string | number): ColumnId | undefi
   return COLUMN_IDS.find((col) => board[col].some((p) => p.id === id));
 }
 
-/** Trello-style live relocation during dragOver, so the destination column opens
- *  a slot under the pointer. Returns `board` unchanged when nothing applies. */
-export function applyCrossColumnMove(board: Board, activeId: number, overId: string | number): Board {
-  const from = findColumn(board, activeId);
-  const to = findColumn(board, overId);
-  if (!from || !to || from === to) return board;
-
-  const moving = board[from].find((p) => p.id === activeId);
-  if (!moving) return board;
-
-  const overIndex = board[to].findIndex((p) => p.id === overId);
-  const insertAt = overIndex >= 0 ? overIndex : board[to].length;
-  return {
-    ...board,
-    [from]: board[from].filter((p) => p.id !== activeId),
-    [to]: [...board[to].slice(0, insertAt), moving, ...board[to].slice(insertAt)],
-  };
-}
-
 export type MoveTarget =
   | { kind: 'move'; board: Board; column: ColumnId; position: number }
   | { kind: 'noop' }
@@ -144,16 +125,9 @@ export type MoveTarget =
  *  - `resync` — the board and the drag disagree; refetch rather than guess
  *  - `move`   — carries the reordered board plus the column/position to persist
  *
- *  `originColumn` is the column the card started the drag in. A cross-column
- *  relocation was already applied live by dragOver, so its index in the
- *  destination can legitimately equal its old index — that is still a real move.
+ *  Within the card's own column only: no drop ever leaves it (allowedColumns).
  */
-export function computeMoveTarget(
-  board: Board,
-  activeId: number,
-  overId: string | number,
-  originColumn: ColumnId | null,
-): MoveTarget {
+export function computeMoveTarget(board: Board, activeId: number, overId: string | number): MoveTarget {
   const column = findColumn(board, activeId);
   if (!column) return { kind: 'resync' };
 
@@ -161,31 +135,15 @@ export function computeMoveTarget(
   const oldIndex = items.findIndex((p) => p.id === activeId);
   const overIndex = items.findIndex((p) => p.id === overId);
   const newIndex = overIndex >= 0 ? overIndex : items.length - 1;
-  const movedColumns = originColumn !== null && originColumn !== column;
 
-  if (!movedColumns && (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex)) {
-    return { kind: 'noop' };
-  }
-
-  const reordered =
-    oldIndex >= 0 && newIndex >= 0 && oldIndex !== newIndex ? arrayMove(items, oldIndex, newIndex) : items;
-  const position = reordered.findIndex((p) => p.id === activeId);
-  if (position < 0) return { kind: 'resync' };
+  if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return { kind: 'noop' };
 
   return {
     kind: 'move',
-    board: reordered === items ? board : { ...board, [column]: reordered },
+    board: { ...board, [column]: arrayMove(items, oldIndex, newIndex) },
     column,
-    position,
+    position: newIndex,
   };
-}
-
-/** Flatten the board back into the server's shape with contiguous positions,
- *  for the optimistic React Query cache write. */
-export function toOptimisticProjects(board: Board): AitoProject[] {
-  return COLUMN_IDS.flatMap((col) =>
-    board[col].map((project, index) => ({ ...project, column: col, position: index })),
-  );
 }
 
 /** Which columns this card may be dropped into: always, and only, its own.
@@ -199,9 +157,8 @@ export function toOptimisticProjects(board: Board): AitoProject[] {
  *  return.
  *
  *  Kept as a function returning a list, rather than collapsed into the caller,
- *  because `useBoardDrag` gates every drop on this — the server enforces the
- *  same rules with a 409, and this is what stops dnd-kit relocating the card
- *  visually before that refusal arrives. */
+ *  because `useBoardDrag` gates every drop on this and dims the other columns
+ *  from it mid-drag. */
 export function allowedColumns(project: AitoProject): ColumnId[] {
   return [project.column];
 }

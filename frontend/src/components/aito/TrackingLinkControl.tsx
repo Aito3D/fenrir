@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Check, Copy, ExternalLink } from 'lucide-react';
 import { api } from '../../api/client';
@@ -29,10 +29,8 @@ import { CopiedLabel } from './linkActions';
 export function TrackingLinkControl({ project }: { project: AitoProject }) {
   const { t } = useTranslation();
   const { showToast } = useToast();
-  const queryClient = useQueryClient();
   const [copied, flashCopied] = useCopiedFlash();
   const configured = project.tracking_configured;
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['aito-projects'] });
   // Read-only and separate from the link endpoint, which mints a token.
   const { data: viewed } = useQuery({
     queryKey: ['aito-tracking-views', project.id],
@@ -62,7 +60,8 @@ export function TrackingLinkControl({ project }: { project: AitoProject }) {
       } else {
         showToast(attempted ? t('aito.trackingCopyFailed') : t('common.errorLoading'), 'error');
       }
-      invalidate();
+      // No board invalidation: minting the token changes no field the board
+      // row carries (`tracking_configured` follows the external URL setting).
     },
     onError: () => showToast(t('common.errorLoading'), 'error'),
   });
@@ -82,7 +81,6 @@ export function TrackingLinkControl({ project }: { project: AitoProject }) {
         const { tracking_url } = await api.getAitoTrackingLink(project.id);
         return tracking_url;
       }),
-    onSuccess: invalidate,
     onError: () => showToast(t('common.errorLoading'), 'error'),
   });
 

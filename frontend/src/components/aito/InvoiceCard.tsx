@@ -35,7 +35,14 @@ export function InvoiceCard({ project, canUpdate }: { project: AitoProject; canU
   const depositsQuery = useAitoInvoiceDeposits(project, canUpdate && !!invoice && invoice.balance > 0);
   const [applying, setApplying] = useState(false);
   const deposits = depositsQuery.data;
-  const canApply = !!deposits?.invoice && deposits.invoice.balance > 0 && deposits.deposits.some((d) => d.applicable > 0);
+  // The live invoice's balance first: once it is paid the deposits query is
+  // disabled but keeps its cached (unpaid) data.
+  const canApply =
+    !!invoice &&
+    invoice.balance > 0 &&
+    !!deposits?.invoice &&
+    deposits.invoice.balance > 0 &&
+    deposits.deposits.some((d) => d.applicable > 0);
   if (!invoice) return null;
 
   const statusKey = invoiceStatusLabelKey(invoice.status);
@@ -84,7 +91,7 @@ export function InvoiceCard({ project, canUpdate }: { project: AitoProject; canU
             </button>
           ) : undefined
         }
-        print={<InvoicePrintButton projectId={project.id} invoiceId={invoice.id} variant="icon" />}
+        print={<InvoicePrintButton projectId={project.id} invoiceId={invoice.id} invoiceNumber={invoice.number} variant="icon" />}
         download={
           <InvoiceDownloadButton
             projectId={project.id}

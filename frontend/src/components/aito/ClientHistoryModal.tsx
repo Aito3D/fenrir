@@ -197,6 +197,7 @@ export function ClientHistoryModal({
                   currency={currency}
                   onOpen={onOpenCard}
                   onRepeat={repeatHandler(item.card.id)}
+                  repeating={repeatSource?.id === item.card.id}
                 />
               ),
             )}
@@ -204,7 +205,16 @@ export function ClientHistoryModal({
         )}
       </div>
       {repeatSource && onRepeat && (
-        <RepeatRunner key={repeatSource.id} project={repeatSource} onDone={onRepeat} onCancel={() => setRepeatSource(null)} />
+        <RepeatRunner
+          key={repeatSource.id}
+          project={repeatSource}
+          // Cleared once done too, so clicking the same row again repeats again.
+          onDone={() => {
+            setRepeatSource(null);
+            onRepeat();
+          }}
+          onCancel={() => setRepeatSource(null)}
+        />
       )}
     </AitoDialogShell>
   );
@@ -243,6 +253,7 @@ function TimelineRow({
   currency,
   onOpen,
   onRepeat,
+  repeating = false,
 }: {
   card: AitoClientHistoryCard;
   current: boolean;
@@ -250,6 +261,8 @@ function TimelineRow({
   currency: string;
   onOpen?: (id: number) => void;
   onRepeat?: () => void;
+  /** A repeat of this row is under way (its tasks may still be loading). */
+  repeating?: boolean;
 }) {
   const { t } = useTranslation();
   const declined = card.quote_status === 'declined';
@@ -319,11 +332,17 @@ function TimelineRow({
         <button
           type="button"
           onClick={onRepeat}
+          disabled={repeating}
+          aria-busy={repeating || undefined}
           title={t('aito.duplicateProject')}
           aria-label={t('aito.duplicateProject')}
           className={`mt-2 shrink-0 rounded-lg p-1.5 text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white ${focusRingCls}`}
         >
-          <CopyPlus className="h-4 w-4" aria-hidden="true" />
+          {repeating ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <CopyPlus className="h-4 w-4" aria-hidden="true" />
+          )}
         </button>
       )}
     </li>

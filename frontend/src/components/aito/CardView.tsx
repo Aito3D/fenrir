@@ -536,23 +536,23 @@ export const CardView = memo(function CardView({
                     either way. */}
                 {(project.quote_sync_state === 'error' || project.quote_sync_state === 'locked') && (
                   <span
-                    aria-label={
-                      project.quote_sync_state === 'error'
-                        ? t('aito.syncError')
-                        : project.quote_invoiced
-                          ? t('aito.quoteLocked')
-                          : t('aito.syncBlockedLabel')
-                    }
                     title={project.quote_sync_error || undefined}
                     // inline-flex so the glyph centres on the quote number's
                     // line instead of sitting on its baseline a notch too high.
                     className="inline-flex items-center flex-shrink-0 text-bambu-gray"
                   >
                     {project.quote_sync_state === 'error' ? (
-                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
                     ) : (
-                      <Lock className="w-3.5 h-3.5" />
+                      <Lock className="w-3.5 h-3.5" aria-hidden="true" />
                     )}
+                    <span className="sr-only">
+                      {project.quote_sync_state === 'error'
+                        ? t('aito.syncError')
+                        : project.quote_invoiced
+                          ? t('aito.quoteLocked')
+                          : t('aito.syncBlockedLabel')}
+                    </span>
                   </span>
                 )}
               </div>

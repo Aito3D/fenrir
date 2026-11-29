@@ -59,6 +59,8 @@ export function ManualPaymentModal({ project, onRecord, document, hint, onClose,
       queryClient.invalidateQueries({ queryKey: ['aito-projects'] });
       queryClient.invalidateQueries({ queryKey: ['aito-invoice', project.id] });
       queryClient.invalidateQueries({ queryKey: ['aito-events', project.id] });
+      queryClient.invalidateQueries({ queryKey: ['aito-retainers', project.id] });
+      queryClient.invalidateQueries({ queryKey: ['aito-invoice-deposits', project.id] });
       // The payment may have just cleared the debt the rating was 'Bad' for.
       queryClient.invalidateQueries({ queryKey: ['aito-client-rating', project.client_id ?? ''] });
     },
@@ -78,7 +80,12 @@ export function ManualPaymentModal({ project, onRecord, document, hint, onClose,
     },
   });
 
+  // Done (or leaving): the confirm stays dead through the exit animation, so
+  // Enter cannot record the payment twice.
+  const locked = mutation.isPending || mutation.isSuccess || closing;
+
   const submit = () => {
+    if (locked) return;
     setError(null);
     const parsed = parseAmount(amount);
     if (parsed === null) {
@@ -169,7 +176,7 @@ export function ManualPaymentModal({ project, onRecord, document, hint, onClose,
             <Button variant="secondary" onClick={requestClose} className="flex-1" disabled={mutation.isPending}>
               {t('common.cancel')}
             </Button>
-            <Button onClick={submit} className="flex-1" disabled={mutation.isPending}>
+            <Button onClick={submit} className="flex-1" disabled={locked}>
               {mutation.isPending ? (
                 <>
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />

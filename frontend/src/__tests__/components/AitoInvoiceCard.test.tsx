@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
-import { render } from '../utils';
+import { createTestQueryClient, render } from '../utils';
 import { InvoiceCard } from '../../components/aito/InvoiceCard';
 import { api } from '../../api/client';
 import type { AitoInvoice, AitoProject } from '../../api/client';
@@ -280,6 +281,25 @@ describe('InvoiceCard', () => {
 
       await waitFor(() => expect(spy).toHaveBeenCalled());
       expect(screen.queryByTestId('apply-deposit')).toBeNull();
+    });
+
+    it('hides the icon once the invoice is paid, despite the cached deposits', async () => {
+      // Paid disables the deposits query, which keeps its last (owing) data.
+      vi.spyOn(api, 'getAitoInvoice')
+        .mockResolvedValueOnce(OWING)
+        .mockResolvedValue({ ...OWING, balance: 0, status: 'paid' });
+      vi.spyOn(api, 'getAitoInvoiceDeposits').mockResolvedValue(depositsFor(ONE));
+      const queryClient = createTestQueryClient();
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <InvoiceCard project={project} canUpdate />
+        </QueryClientProvider>,
+      );
+      await screen.findByTestId('apply-deposit');
+      await act(() => queryClient.invalidateQueries({ queryKey: ['aito-invoice', 12] }));
+
+      await waitFor(() => expect(screen.queryByTestId('apply-deposit')).toBeNull());
     });
   });
 });

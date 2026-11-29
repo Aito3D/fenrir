@@ -12,8 +12,7 @@ import { usePrintBlob } from './usePrintBlob';
  *
  *  Renders icon-only, as one cell of the Quote/Invoice action group — see
  *  `quoteActionGroup.ts` for why that row carries no visible labels. `label`
- *  is still required: it supplies aria-label, the tooltip, and the fallback
- *  download's filename.
+ *  is still required: it supplies aria-label and the tooltip.
  */
 export function PdfPrintButton({
   fetchPdf,
@@ -23,20 +22,21 @@ export function PdfPrintButton({
    *  QUOTE could not be fetched when they clicked Print on an invoice sends
    *  them to look at the wrong document. */
   failureMessage,
+  filename,
   variant = 'cell',
 }: {
   fetchPdf: () => Promise<Blob>;
   label: string;
+  /** The fallback download's name without `.pdf` (the document number). */
+  filename: string;
   failureMessage: string;
   variant?: ActionVariant;
 }) {
   // A blob URL is not "download.pdf" on its own — the browser has no path to
-  // read a name from — so the fallback anchor needs one supplied. Derived
-  // from `label` ("Print quote" -> "quote.pdf") rather than hardcoded: this
-  // component is shared between the quote and invoice buttons, and a
-  // filename that always says "quote" on an invoice download would be a
-  // second, quieter version of the bug this fix closes.
-  const downloadFilename = `${(label.replace(/^print\s+/i, '').trim() || 'document').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pdf`;
+  // read a name from — so the fallback anchor needs one supplied. The
+  // document number, cleaned like PdfDownloadButton's: not the translated
+  // label, which strips to nothing in ja/zh.
+  const downloadFilename = `${filename.trim().replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '') || 'document'}.pdf`;
 
   const { print, busy } = usePrintBlob({ failureMessage, downloadFilename });
 

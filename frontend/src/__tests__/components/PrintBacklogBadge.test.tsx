@@ -17,7 +17,7 @@ describe('PrintBacklogBadge', () => {
   });
   it('uses the singular for one printer', () => {
     render(<PrintBacklogBadge minutes={480} printerCount={1} dailyHours={[8]} />);
-    expect(screen.getByTestId('aito-print-backlog')).toHaveTextContent('≈ 1.0 d on 1 printer');
+    expect(screen.getByTestId('aito-print-backlog')).toHaveTextContent('≈ 1 d on 1 printer');
   });
   it('shows hours only when the printer count is unknown, with no fabricated capacity', () => {
     render(<PrintBacklogBadge minutes={2280} dailyHours={[8]} />);
@@ -30,6 +30,17 @@ describe('PrintBacklogBadge', () => {
     render(<PrintBacklogBadge minutes={2280} printerCount={2} dailyHours={[8, 9]} />);
     const badge = screen.getByTestId('aito-print-backlog');
     expect(badge).toHaveAttribute('title', expect.stringContaining('38 h ÷ (2 × 8.5 h)'));
+  });
+  it('formats the figures in the UI language', async () => {
+    const { default: i18n } = await import('../../i18n');
+    await i18n.changeLanguage('fr');
+    try {
+      render(<PrintBacklogBadge minutes={2280} printerCount={2} dailyHours={[8, 9]} />);
+      const badge = screen.getByTestId('aito-print-backlog');
+      expect(badge).toHaveAttribute('title', expect.stringContaining('38 h ÷ (2 × 8,5 h) ≈ 2,2 j'));
+    } finally {
+      await i18n.changeLanguage('en');
+    }
   });
   it('shows "< 0.1" instead of a rounded-to-zero days figure for tiny backlogs', () => {
     render(<PrintBacklogBadge minutes={20} printerCount={3} dailyHours={[8]} />);

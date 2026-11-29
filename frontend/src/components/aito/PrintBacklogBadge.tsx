@@ -11,9 +11,10 @@ export function PrintBacklogBadge({
   printerCount?: number;
   dailyHours: number[];
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (minutes <= 0) return null;
-  const hours = formatBacklogHours(minutes);
+  const nf = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 });
+  const hours = nf.format(Number(formatBacklogHours(minutes)));
   // Capacity (and therefore the days estimate) needs a real printer count.
   // `undefined` means the printers query hasn't resolved yet, or errored
   // (e.g. a 403 for a role without printers:read) — either way, showing a
@@ -26,10 +27,9 @@ export function PrintBacklogBadge({
     const printers = Math.max(1, printerCount);
     const capacity = dailyCapacityHours(printerCount, dailyHours);
     const rawDays = minutes / 60 / capacity;
-    const days = rawDays < 0.1 ? '< 0.1' : rawDays.toFixed(1);
-    const perPrinter = capacity / printers;
-    const perPrinterStr = Number.isInteger(perPrinter) ? String(perPrinter) : perPrinter.toFixed(1);
-    title = `${t('aito.backlogTitle')} — ${hours} h ÷ (${printers} × ${perPrinterStr} h) ≈ ${days} d`;
+    const days = rawDays < 0.1 ? `< ${nf.format(0.1)}` : nf.format(rawDays);
+    const perPrinter = nf.format(capacity / printers);
+    title = `${t('aito.backlogTitle')} — ${t('aito.backlogFormula', { hours, printers, perPrinter, days })}`;
     daysLabel = t('aito.backlogDays', { days, count: printers });
     shortLabel = t('aito.backlogShort', { hours, days });
   }

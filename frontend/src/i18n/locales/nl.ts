@@ -11392,6 +11392,14 @@ export default {
     backlogDays_one: '≈ {{days}} dg op {{count}} printer',
     backlogDays_other: '≈ {{days}} dg op {{count}} printers',
     backlogTitle: 'Resterende afdruktijd voor geaccepteerde opdrachten, verdeeld over je printers en de dagelijkse uren van de rekentool',
+    backlogFormula: '{{hours}} u ÷ ({{printers}} × {{perPrinter}} u) ≈ {{days}} dg',
+    dnd: {
+      instructions: "Om een kaart te verplaatsen, druk op Spatie of Enter op de greep, verplaats hem met de pijltjestoetsen en druk opnieuw op Spatie of Enter om hem neer te zetten, of op Escape om te annuleren.",
+      pickedUp: "{{client}} opgepakt in {{column}}.",
+      over: "{{client}} boven positie {{position}} van {{column}}.",
+      dropped: "{{client}} neergezet op positie {{position}} van {{column}}.",
+      cancelled: "Verplaatsen geannuleerd. {{client}} staat weer op zijn plek.",
+    },
     allDone_one: 'Niets in productie — {{count}} voltooid project staat bij Voltooide tonen',
     allDone_other: 'Niets in productie — {{count}} voltooide projecten staan bij Voltooide tonen',
     columns: {

@@ -24,7 +24,7 @@ describe('PdfPrintButton — blocked popup fallback', () => {
         throw new Error('not supported');
       },
     } as unknown as Window);
-    render(<PdfPrintButton fetchPdf={fetchPdf} label="Print quote" failureMessage="Could not fetch the PDF" />);
+    render(<PdfPrintButton fetchPdf={fetchPdf} filename="quote" label="Print quote" failureMessage="Could not fetch the PDF" />);
     return fetchPdf;
   };
 
@@ -83,7 +83,7 @@ describe('PdfPrintButton — blocked popup fallback', () => {
     expect(clickedDownload).toBe('quote.pdf');
   });
 
-  it('derives the download filename from the label so an invoice download is never named "quote"', async () => {
+  it('names the download from the filename prop, not the translated label (which strips to nothing in ja)', async () => {
     vi.spyOn(window, 'open').mockReturnValue(null);
     let clickedDownload = '';
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
@@ -99,9 +99,9 @@ describe('PdfPrintButton — blocked popup fallback', () => {
       },
     } as unknown as Window);
     const user = userEvent.setup();
-    render(<PdfPrintButton fetchPdf={fetchPdf} label="Print invoice" failureMessage="fetch failed" />);
+    render(<PdfPrintButton fetchPdf={fetchPdf} label="請求書を印刷" filename="FA 26/001" failureMessage="fetch failed" />);
 
-    await user.click(screen.getByRole('button', { name: /print invoice/i }));
+    await user.click(screen.getByRole('button', { name: '請求書を印刷' }));
     let iframe: HTMLIFrameElement | null = null;
     await waitFor(() => {
       iframe = document.querySelector('iframe');
@@ -109,7 +109,7 @@ describe('PdfPrintButton — blocked popup fallback', () => {
     });
     fireEvent.load(iframe as HTMLIFrameElement);
 
-    await waitFor(() => expect(clickedDownload).toBe('invoice.pdf'));
+    await waitFor(() => expect(clickedDownload).toBe('FA-26-001.pdf'));
   });
 
   it('still schedules the 60s revoke backstop after a blocked popup, exactly once', async () => {
@@ -128,7 +128,7 @@ describe('PdfPrintButton — blocked popup fallback', () => {
         },
       } as unknown as Window);
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-      render(<PdfPrintButton fetchPdf={fetchPdf} label="Print quote" failureMessage="fetch failed" />);
+      render(<PdfPrintButton fetchPdf={fetchPdf} filename="quote" label="Print quote" failureMessage="fetch failed" />);
 
       await user.click(screen.getByRole('button', { name: /print quote/i }));
       let iframe: HTMLIFrameElement | null = null;
@@ -167,7 +167,7 @@ describe('PdfPrintButton — blocked popup fallback', () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
       const { unmount } = render(
-        <PdfPrintButton fetchPdf={fetchPdf} label="Print quote" failureMessage="Could not fetch the PDF" />
+        <PdfPrintButton fetchPdf={fetchPdf} filename="quote" label="Print quote" failureMessage="Could not fetch the PDF" />
       );
 
       await user.click(screen.getByRole('button', { name: /print quote/i }));
@@ -207,7 +207,7 @@ describe('PdfPrintButton — blocked popup fallback', () => {
     const revoke = vi.fn();
     globalThis.URL.revokeObjectURL = revoke;
     const user = userEvent.setup();
-    render(<PdfPrintButton fetchPdf={fetchPdf} label="Print quote" failureMessage="Could not fetch the PDF" />);
+    render(<PdfPrintButton fetchPdf={fetchPdf} filename="quote" label="Print quote" failureMessage="Could not fetch the PDF" />);
     vi.spyOn(document.body, 'appendChild').mockImplementation(() => {
       throw new Error('append blocked');
     });

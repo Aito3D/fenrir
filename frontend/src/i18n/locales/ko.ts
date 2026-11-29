@@ -1114,6 +1114,14 @@ export default {
     backlogDays_one: '≈ {{days}}일 (프린터 {{count}}대)',
     backlogDays_other: '≈ {{days}}일 (프린터 {{count}}대)',
     backlogTitle: '수락된 작업의 남은 인쇄 시간을 프린터 수와 계산기의 일일 가동 시간으로 나눈 값',
+    backlogFormula: '{{hours}}시간 ÷ ({{printers}} × {{perPrinter}}시간) ≈ {{days}}일',
+    dnd: {
+      instructions: "카드 순서를 바꾸려면 손잡이에서 스페이스 또는 Enter를 누르고 화살표 키로 옮긴 뒤 다시 스페이스 또는 Enter를 눌러 놓으세요. 취소하려면 Esc를 누르세요.",
+      pickedUp: "{{column}}에서 {{client}}을(를) 집었습니다.",
+      over: "{{client}}이(가) {{column}}의 {{position}}번째 위치에 있습니다.",
+      dropped: "{{client}}을(를) {{column}}의 {{position}}번째 위치에 놓았습니다.",
+      cancelled: "이동이 취소되었습니다. {{client}}이(가) 원래 위치로 돌아갔습니다.",
+    },
     allDone_one: '진행 중인 작업이 없습니다 — 완료된 프로젝트 {{count}}개는 ‘완료 항목 보기’에 있습니다',
     allDone_other: '진행 중인 작업이 없습니다 — 완료된 프로젝트 {{count}}개는 ‘완료 항목 보기’에 있습니다',
     columns: {

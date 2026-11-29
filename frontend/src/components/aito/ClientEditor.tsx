@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AtSign, Building2, Cloud, User, UserRoundPen } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import type { AitoClientEdit, AitoProject, ZohoContactDetail, ZohoContactPerson } from '../../api/client';
@@ -26,6 +26,7 @@ import {
 } from '../../utils/clientDraft';
 import type { SocialNetwork } from '../../utils/clientDraft';
 import { useAitoZohoStatus } from '../../hooks/useAitoZohoStatus';
+import { latestProjectVersion } from '../../hooks/useOptimisticBoardMutation';
 
 export interface ClientEditorProps {
   project: AitoProject;
@@ -44,6 +45,10 @@ export interface ClientEditorProps {
   /** Hands the card to ANOTHER Zoho contact (the transfer modal) instead of
    *  editing this one. Omitted, the sheet offers no switch. */
   onChangeClient?: () => void;
+  /** Told once the operator has changed something (true) and when the sheet
+   *  goes away (false), so the panel's backdrop does not drop the edit. Must
+   *  be stable. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 interface Draft {
@@ -173,8 +178,17 @@ const fieldLabelCls = `${eyebrowCls} mb-1 block font-medium text-bambu-gray`;
  *  a Books refusal comes back as an error with the draft still on screen —
  *  the editor closes only through `onSaved`. Escape and an outside press
  *  close it through `onCancel`, the same two exits the date picker has. */
-export function ClientEditor({ project, onSaved, onCancel, triggerRef, closing = false, onChangeClient }: ClientEditorProps) {
+export function ClientEditor({
+  project,
+  onSaved,
+  onCancel,
+  triggerRef,
+  closing = false,
+  onChangeClient,
+  onDirtyChange,
+}: ClientEditorProps) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const isCompany = project.client_is_company === true;
   const rootRef = useRef<HTMLFormElement>(null);
   const firstFieldRef = useRef<HTMLInputElement>(null);
@@ -217,6 +231,16 @@ export function ClientEditor({ project, onSaved, onCancel, triggerRef, closing =
   // The version this edit is BASED ON, captured once on open — see
   // useProjectPatchMutation's doc for why it is not re-read at save time.
   const versionRef = useRef(project.version);
+  // Set by the first real change: from then on an outside press no longer
+  // abandons the sheet (only Cancel / Escape do), so a stray click cannot
+  // throw away a typed contact.
+  const touchedRef = useRef(false);
+  const markTouched = () => {
+    if (touchedRef.current) return;
+    touchedRef.current = true;
+    onDirtyChange?.(true);
+  };
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   // Prefill exactly once, from whichever source resolves first: the Zoho
   // contact when it can be read, the card snapshot otherwise. Never re-run
@@ -249,6 +273,7 @@ export function ClientEditor({ project, onSaved, onCancel, triggerRef, closing =
       const target = event.target as Node;
       if (rootRef.current?.contains(target)) return;
       if (triggerRef?.current?.contains(target)) return;
+      if (touchedRef.current) return;
       onCancel();
     };
     document.addEventListener('pointerdown', onDown);
@@ -259,7 +284,14 @@ export function ClientEditor({ project, onSaved, onCancel, triggerRef, closing =
     mutationFn: (body: AitoClientEdit) => api.editAitoClient(project.id, body),
     onSuccess: (updated) => onSaved(updated),
     onError: (e: unknown) => {
-      if (e instanceof ApiError && e.code === 'version_conflict') setError(t('aito.editConflict'));
+      if (e instanceof ApiError && e.code === 'version_conflict') {
+        setError(t('aito.editConflict'));
+        // The message promises a refreshed board: refetch it, then base the
+        // retry on the version it brings, or every retry 409s again.
+        void queryClient.invalidateQueries({ queryKey: ['aito-projects'] }).then(() => {
+          versionRef.current = latestProjectVersion(queryClient, project.id, versionRef.current);
+        });
+      }
       else if (e instanceof ApiError && e.code === 'contact_person_gone') setError(t('aito.contactGone'));
       else setError(e instanceof Error && e.message ? e.message : t('aito.clientEditFailed'));
     },
@@ -270,6 +302,7 @@ export function ClientEditor({ project, onSaved, onCancel, triggerRef, closing =
   // a correction typed here must survive a later switch, the same rule the
   // Zoho-vs-snapshot prefill above follows for the initial load.
   const selectPerson = (person: ZohoContactPerson) => {
+    markTouched();
     setDraft((prev) => (prev ? applyPersonToDraft(prev, person, editedRef.current) : prev));
   };
 
@@ -385,7 +418,11 @@ export function ClientEditor({ project, onSaved, onCancel, triggerRef, closing =
     mutation.mutate(body);
   };
 
-  const update = (patch: Partial<Draft>) => setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+  const update = (patch: Partial<Draft>) => {
+    // A blur that only re-cases an unchanged name is not an edit.
+    if (Object.entries(patch).some(([key, value]) => draft[key as keyof Draft] !== value)) markTouched();
+    setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
   const fieldCls = `${inputCls} disabled:opacity-40`;
 
   return (

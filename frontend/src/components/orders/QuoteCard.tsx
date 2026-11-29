@@ -134,7 +134,7 @@ export function QuoteCard({ row, open, onToggle, onEdit, fresh, onFlashed, child
             <div data-testid="quote-actions" className="flex flex-wrap items-center gap-2 border-b border-bambu-dark-tertiary px-4 py-2">
               {edit}
               <span className="inline-flex items-center">
-                <PdfPrintButton variant="icon" fetchPdf={fetchPdf} label={t('aito.printQuote')} failureMessage={t('aito.printFailed')} />
+                <PdfPrintButton variant="icon" fetchPdf={fetchPdf} label={t('aito.printQuote')} failureMessage={t('aito.printFailed')} filename={row.number} />
                 <PdfDownloadButton variant="icon" fetchPdf={fetchPdf} label={t('aito.downloadQuote')} filename={row.number} failureMessage={t('aito.printFailed')} />
                 {row.zoho_url && (
                   <a href={row.zoho_url} target="_blank" rel="noopener noreferrer" aria-label={t('aito.quoteOpenInZoho')} title={t('aito.quoteOpenInZoho')} className={DOC_ICON_BUTTON_CLS}>

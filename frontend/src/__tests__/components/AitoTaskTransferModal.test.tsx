@@ -184,6 +184,20 @@ describe('TaskTransferModal — move', () => {
     ]);
   });
 
+  it('a target the search hides no longer counts: Move disables', async () => {
+    mockTransfer(board[1]);
+    const user = userEvent.setup();
+    render(<TaskTransferModal project={source} tasks={tasks} mode="move" onClose={vi.fn()} onDone={vi.fn()} />);
+    await user.click(taskBox('Aile avant'));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    const rows = await screen.findAllByTestId('merge-candidate');
+    await user.click(rows[1]); // Engrenage
+    const move = screen.getByRole('button', { name: 'Move' });
+    expect(move).toBeEnabled();
+    await user.type(screen.getByRole('searchbox'), 'pacific');
+    expect(move).toBeDisabled();
+  });
+
   it('allows moving every task and says the card will be left empty', async () => {
     mockTransfer();
     const user = userEvent.setup();

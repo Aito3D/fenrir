@@ -1,24 +1,15 @@
 /**
- * Regression coverage for the cross-column drag lock (Task 9, finding 1):
- * `BoardColumn`'s `dropDisabled` only disables the COLUMN's own droppable —
- * it opens a slot in an empty column, but every card inside a column is its
- * own `useSortable` droppable and stays collidable no matter which column
- * it lives in. `handleDragOver` in `AitoPage.tsx` resolves `over.id` through
- * `findColumn`, which matches a card id just as happily as a column id, so
- * dragging a locked card onto an existing card in a disallowed column used
- * to live-relocate it locally with no `allowedColumns` check anywhere on
- * that path — only a completely empty target column was actually blocked.
+ * Regression coverage for the drag lock: a card may only be reordered inside
+ * its own column (`allowedColumns`). `BoardColumn`'s `dropDisabled` only
+ * disables the COLUMN's own droppable; every card is its own `useSortable`
+ * droppable, so the drop gate in useBoardDrag's `onDragEnd` resolves
+ * `over.id` through `findColumn`, card ids included.
  *
  * `AitoBoardColumnDrag.test.tsx` documents why a real pointer drag cannot be
- * dispatched and observed in jsdom (no global `PointerEvent`). The gate this
- * file covers lives in `AitoPage.tsx`'s `onDragStart`/`onDragOver`/
- * `onDragEnd` callbacks, which dnd-kit's `DndContext` invokes internally in
- * response to a real drag — so `@dnd-kit/core`'s `DndContext` is mocked here
- * to capture exactly those callbacks and expose them to the test, which then
- * calls them directly with synthetic `{ active, over }` event shapes (the
- * same shape dnd-kit hands them at runtime). This drives AitoPage's actual
- * production closures — `board`, `allowedDropColumns`, `applyCrossColumnMove`
- * — with no dnd-kit sensor/collision-detection involved.
+ * dispatched and observed in jsdom (no global `PointerEvent`), so
+ * `@dnd-kit/core`'s `DndContext` is mocked here to capture the
+ * `onDragStart`/`onDragEnd` callbacks and the test calls them directly with
+ * synthetic `{ active, over }` event shapes.
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -30,7 +21,6 @@ import { AitoPage } from '../../pages/AitoPage';
 
 interface CapturedHandlers {
   onDragStart?: (e: { active: { id: number } }) => void;
-  onDragOver?: (e: { active: { id: number }; over: { id: number | string } | null }) => void;
   onDragEnd?: (e: { active: { id: number }; over: { id: number | string } | null }) => void;
 }
 
@@ -46,11 +36,9 @@ vi.mock('@dnd-kit/core', async (importOriginal) => {
     DndContext: (props: {
       children: React.ReactNode;
       onDragStart?: CapturedHandlers['onDragStart'];
-      onDragOver?: CapturedHandlers['onDragOver'];
       onDragEnd?: CapturedHandlers['onDragEnd'];
     }) => {
       mockCapturedHandlers.onDragStart = props.onDragStart;
-      mockCapturedHandlers.onDragOver = props.onDragOver;
       mockCapturedHandlers.onDragEnd = props.onDragEnd;
       return props.children;
     },
@@ -181,7 +169,6 @@ function findColumnContainer(labelText: string): HTMLElement {
 
 beforeEach(() => {
   mockCapturedHandlers.onDragStart = undefined;
-  mockCapturedHandlers.onDragOver = undefined;
   mockCapturedHandlers.onDragEnd = undefined;
 
   server.use(
@@ -190,45 +177,7 @@ beforeEach(() => {
   );
 });
 
-describe('AitoPage — cross-column drag lock (over a card, not just an empty column)', () => {
-  it('does not relocate a locked card dragged over a CARD that lives in a disallowed column', async () => {
-    render(<AitoPage />);
-    await screen.findByText('Support GoPro');
-
-    act(() => {
-      mockCapturedHandlers.onDragStart?.({ active: { id: 12 } });
-    });
-    // over.id here is a CARD id (34), not the 'waiting' column id — this is
-    // exactly the path `dropDisabled` on the column droppable cannot cover.
-    act(() => {
-      mockCapturedHandlers.onDragOver?.({ active: { id: 12 }, over: { id: 34 } });
-    });
-
-    const quoteColumn = findColumnContainer('Quote');
-    const waitingColumn = findColumnContainer('Waiting');
-
-    expect(within(quoteColumn).getByText('Support GoPro')).toBeInTheDocument();
-    expect(within(waitingColumn).queryByText('Support GoPro')).not.toBeInTheDocument();
-  });
-
-  it('does not relocate a locked card dragged over a disallowed column\'s own (empty-area) id either', async () => {
-    render(<AitoPage />);
-    await screen.findByText('Support GoPro');
-
-    act(() => {
-      mockCapturedHandlers.onDragStart?.({ active: { id: 12 } });
-    });
-    act(() => {
-      mockCapturedHandlers.onDragOver?.({ active: { id: 12 }, over: { id: 'waiting' } });
-    });
-
-    const quoteColumn = findColumnContainer('Quote');
-    const waitingColumn = findColumnContainer('Waiting');
-
-    expect(within(quoteColumn).getByText('Support GoPro')).toBeInTheDocument();
-    expect(within(waitingColumn).queryByText('Support GoPro')).not.toBeInTheDocument();
-  });
-
+describe('AitoPage — drag lock (a card only reorders inside its own column)', () => {
   // A locked card IS grabbable — the grip came back so the Quote column can be
   // re-prioritised while its cards wait on acceptance (see
   // AitoBoardColumnDrag.test.tsx). This is that path end to end: the lock gate
@@ -285,12 +234,9 @@ describe('AitoPage — cross-column drag lock (over a card, not just an empty co
     expect(moveRequestBody).toEqual({ id: '12', body: { column: 'devis', position: 1, today: localToday } });
   });
 
-  it('does not PATCH a move when a locked card is dropped onto a card in a disallowed column, even without a prior dragOver', async () => {
-    // dnd-kit can deliver a drop whose final `over` never appeared in a
-    // dragOver call (e.g. a very fast drag). handleDragEnd has its own
-    // `computeMoveTarget` call, independent of handleDragOver's — this pins
-    // that the lock guard covers that path too, not just the live-relocate
-    // one covered above.
+  it('does not PATCH a move when a locked card is dropped onto a card in a disallowed column', async () => {
+    // over.id is a CARD id (34), not the 'waiting' column id — exactly the
+    // path `dropDisabled` on the column droppable cannot cover.
     let moveRequestBody: unknown = null;
     server.use(
       http.patch('/api/v1/aito/:id/move', async ({ request, params }) => {

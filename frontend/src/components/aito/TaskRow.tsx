@@ -33,7 +33,8 @@ export interface TaskRowProps {
   /** Whether the row's body is showing the edit form (`TaskStepFields`,
    *  Task 11) instead of the read-only `TaskStepList`. Owned by the caller. */
   editing: boolean;
-  onToggleEdit: () => void;
+  /** Absent: no pencil (the user may not edit tasks). */
+  onToggleEdit?: () => void;
   /** Called when focus leaves this row, so a debounced save can flush early
    *  rather than waiting out its timer. Optional: the create modal holds its
    *  tasks locally and has nothing to flush. */
@@ -263,7 +264,8 @@ export function TaskRow({
             loses the slot to the newest one — and that row needs the pencil
             or it is a dead header line with no way back into its own form. */}
         {dragHandle}
-        {(steps.length > 0 || !editing) &&
+        {onToggleEdit &&
+          (steps.length > 0 || !editing) &&
           lockable(
             <button
               type="button"

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Loader2, Trash2, Undo2 } from 'lucide-react';
 import { ArchiveGrid } from './archives/ArchiveGrid';
@@ -19,18 +19,21 @@ import { useRestoreProject } from './useRestoreProject';
  *
  *  Its own component for the reason `DoneCard` is: the restore mutation is
  *  per-project, and this is the one-per-project layer. */
-function TrashCard({
+const TrashCard = memo(function TrashCard({
   project,
-  onExpand,
+  onExpandCard,
   canUpdate,
 }: {
   project: AitoProject;
-  onExpand: () => void;
+  onExpandCard: (id: number) => void;
   /** POST /{project_id}/restore enforces Permission.AITO_UPDATE — see
    *  AitoPage's own doc. */
   canUpdate: boolean;
 }) {
   const { t } = useTranslation();
+  // Stable for the memo here and CardView's: an inline closure per grid
+  // render would re-render every card in the archive.
+  const onExpand = useCallback(() => onExpandCard(project.id), [onExpandCard, project.id]);
   const restore = useRestoreProject();
 
   return (
@@ -55,7 +58,7 @@ function TrashCard({
       }
     />
   );
-}
+});
 
 /** A soft delete is the last write the row took. */
 const deletedAt = (project: AitoProject) => project.updated_at;
@@ -156,7 +159,7 @@ export function TrashGrid({
         projects={visible}
         groupOf={groupOf ?? undefined}
         renderCard={(project) => (
-          <TrashCard project={project} onExpand={() => onExpandCard(project.id)} canUpdate={canUpdate} />
+          <TrashCard project={project} onExpandCard={onExpandCard} canUpdate={canUpdate} />
         )}
       />
     </>

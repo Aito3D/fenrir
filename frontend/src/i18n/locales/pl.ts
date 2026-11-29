@@ -11396,6 +11396,14 @@ export default {
     backlogDays_one: '≈ {{days}} d na {{count}} drukarce',
     backlogDays_other: '≈ {{days}} d na drukarkach: {{count}}',
     backlogTitle: 'Czas druku pozostały dla zaakceptowanych zleceń, podzielony przez liczbę drukarek i dzienne godziny kalkulatora',
+    backlogFormula: '{{hours}} h ÷ ({{printers}} × {{perPrinter}} h) ≈ {{days}} dn.',
+    dnd: {
+      instructions: "Aby zmienić kolejność karty, naciśnij Spację lub Enter na jej uchwycie, przesuń ją strzałkami, a następnie ponownie naciśnij Spację lub Enter, aby ją upuścić, lub Escape, aby anulować.",
+      pickedUp: "Podniesiono {{client}} w kolumnie {{column}}.",
+      over: "{{client}} nad pozycją {{position}} w kolumnie {{column}}.",
+      dropped: "Upuszczono {{client}} na pozycji {{position}} w kolumnie {{column}}.",
+      cancelled: "Przenoszenie anulowane. {{client}} wraca na swoje miejsce.",
+    },
     allDone_one: 'Nic w produkcji — {{count}} zakończony projekt jest w widoku Pokaż gotowe',
     allDone_other: 'Nic w produkcji — zakończonych projektów w widoku Pokaż gotowe: {{count}}',
     columns: {

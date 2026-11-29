@@ -80,8 +80,8 @@ describe('documents', () => {
   });
   it('invoice due is its balance, rounded up', () => {
     const inv: AitoInvoice = { id: 'i1', number: 'FA-1', date: '', due_date: '', total: 48000, balance: 22999.5, currency_code: 'XPF', status: 'sent', url: '', invoice_count: 1 };
-    expect(invoiceDocument(inv)).toEqual({ kind: 'invoice', id: 'i1', number: 'FA-1', due: 23000, currency: 'XPF' });
-    expect(invoiceDocument({ ...inv, balance: 0 }).due).toBeNull();
+    expect(invoiceDocument(inv, 'EUR')).toEqual({ kind: 'invoice', id: 'i1', number: 'FA-1', due: 23000, currency: 'XPF' });
+    expect(invoiceDocument({ ...inv, balance: 0 }, 'EUR').due).toBeNull();
   });
 });
 

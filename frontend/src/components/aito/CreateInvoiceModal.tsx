@@ -42,6 +42,9 @@ export function CreateInvoiceModal({ projectId, onClose }: { projectId: number; 
     },
   });
 
+  // Done (or leaving): no second invoice from a click during the exit animation.
+  const locked = mutation.isPending || mutation.isSuccess || closing;
+
   const { data, isPending, isError, error } = useQuery({
     queryKey: ['aito-invoice-preview', projectId],
     queryFn: () => api.getAitoInvoicePreview(projectId),
@@ -152,7 +155,11 @@ export function CreateInvoiceModal({ projectId, onClose }: { projectId: number; 
             <Button variant="secondary" onClick={requestClose} className="flex-1" disabled={mutation.isPending}>
               {t('common.cancel')}
             </Button>
-            <Button onClick={() => mutation.mutate()} className="flex-1" disabled={!data || mutation.isPending}>
+            <Button
+              onClick={() => !locked && mutation.mutate()}
+              className="flex-1"
+              disabled={!data || locked}
+            >
               {mutation.isPending ? (
                 <>
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />

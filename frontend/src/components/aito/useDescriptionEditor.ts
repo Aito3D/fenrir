@@ -23,9 +23,9 @@ interface DescriptionEditorOptions {
 
 /** The Product description card's editor: the draft, the edit session and its
  *  captured version, the clamp/expand measurement, the save indicator, and
- *  the AI regenerate action. Called by ProjectDetailPanel at the exact point
- *  its body used to declare all of this, so hook order and effect order are
- *  unchanged and every piece of state lives as long as the panel does. */
+ *  the AI regenerate action. Owned by DescriptionCard, which is mounted for
+ *  the panel's whole life, so every piece of state lives as long as the panel
+ *  does while a keystroke re-renders only the card. */
 export function useDescriptionEditor({
   project,
   tasks,

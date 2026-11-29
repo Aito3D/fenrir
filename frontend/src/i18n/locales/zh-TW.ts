@@ -1114,6 +1114,14 @@ export default {
     backlogDays_one: '≈ {{days}} 天（{{count}} 台印表機）',
     backlogDays_other: '≈ {{days}} 天（{{count}} 台印表機）',
     backlogTitle: '已接受作業的剩餘列印時間，除以印表機數量和計算器的每日工時',
+    backlogFormula: '{{hours}} 小時 ÷ ({{printers}} × {{perPrinter}} 小時) ≈ {{days}} 天',
+    dnd: {
+      instructions: "若要重新排序卡片，請在其拖曳把手上按空白鍵或 Enter，用方向鍵移動，再按一次空白鍵或 Enter 放下，或按 Esc 取消。",
+      pickedUp: "已拿起{{column}}中的{{client}}。",
+      over: "{{client}}位於{{column}}的第 {{position}} 個位置上方。",
+      dropped: "已將{{client}}放到{{column}}的第 {{position}} 個位置。",
+      cancelled: "已取消移動。{{client}}已回到原位。",
+    },
     allDone_one: '沒有進行中的專案 — {{count}} 個已完成的專案在「檢視已完成」中',
     allDone_other: '沒有進行中的專案 — {{count}} 個已完成的專案在「檢視已完成」中',
     columns: {

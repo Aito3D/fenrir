@@ -6,7 +6,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter, useNavigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { useAitoViewParams } from '../../hooks/useAitoViewParams';
 
@@ -74,6 +74,23 @@ describe('useAitoViewParams', () => {
     act(() => result.current.setView('done'));
     expect(params().get('card')).toBe('41');
     expect(params().get('view')).toBe('done');
+  });
+
+  it('follows a navigation to a plain /aito while an archive is open, instead of writing the archive back', () => {
+    // The sidebar's "Aito" link while on ?view=done: same route, so the hook
+    // stays mounted and must take the URL's word for it.
+    const { result } = renderHook(
+      () => ({ params: useAitoViewParams(), navigate: useNavigate() }),
+      { wrapper },
+    );
+    act(() => result.current.params.setView('done'));
+    act(() => result.current.params.setFilter('declined'));
+    expect(params().get('view')).toBe('done');
+
+    act(() => result.current.navigate('/aito'));
+    expect(result.current.params.view).toBe('board');
+    expect(result.current.params.filter).toBe('all');
+    expect(window.location.search).toBe('');
   });
 
   it('remembers the sort for the next visit, and lets the URL override it', () => {

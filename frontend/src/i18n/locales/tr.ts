@@ -1114,6 +1114,14 @@ export default {
     backlogDays_one: '≈ {{count}} yazıcıda {{days}} gün',
     backlogDays_other: '≈ {{count}} yazıcıda {{days}} gün',
     backlogTitle: 'Kabul edilen işlerde kalan baskı süresi, yazıcı sayınıza ve hesaplayıcının günlük saatlerine bölünmüş',
+    backlogFormula: '{{hours}} sa ÷ ({{printers}} × {{perPrinter}} sa) ≈ {{days}} gün',
+    dnd: {
+      instructions: "Bir kartı yeniden sıralamak için tutamacında Boşluk veya Enter tuşuna basın, ok tuşlarıyla taşıyın, ardından bırakmak için yeniden Boşluk veya Enter, iptal etmek için Escape tuşuna basın.",
+      pickedUp: "{{client}}, {{column}} sütununda alındı.",
+      over: "{{client}}, {{column}} sütununun {{position}}. konumunun üzerinde.",
+      dropped: "{{client}}, {{column}} sütununun {{position}}. konumuna bırakıldı.",
+      cancelled: "Taşıma iptal edildi. {{client}} eski yerine döndü.",
+    },
     allDone_one: 'Üretimde bir şey yok — {{count}} tamamlanmış proje “Tamamlananları göster” bölümünde',
     allDone_other: 'Üretimde bir şey yok — {{count}} tamamlanmış proje “Tamamlananları göster” bölümünde',
     columns: {

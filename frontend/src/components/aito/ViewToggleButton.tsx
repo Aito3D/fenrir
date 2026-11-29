@@ -75,7 +75,7 @@ export function ViewToggleButton({
   if (iconOnly) {
     const name = active ? t('aito.backToBoard') : label;
     return (
-      <Button variant="secondary" onClick={onToggle} aria-pressed={active} aria-label={name} title={name} className={`px-2.5 ${className}`} {...rest}>
+      <Button variant="secondary" onClick={onToggle} aria-label={name} title={name} className={`px-2.5 ${className}`} {...rest}>
         <span className="grid">
           <span aria-hidden="true" className={`${LAYER} ${active ? LAYER_OUT_LEFT : LAYER_IN}`}>
             <Icon className="w-4 h-4" />
@@ -92,7 +92,7 @@ export function ViewToggleButton({
   // the label leaves the icon centred rather than trailing a margin.
   const name = active ? t('aito.backToBoard') : label;
   return (
-    <Button variant="secondary" onClick={onToggle} aria-pressed={active} title={name} className={className} {...rest}>
+    <Button variant="secondary" onClick={onToggle} title={name} className={className} {...rest}>
       <span className="grid">
         <span aria-hidden={active} className={`${LAYER} ${active ? LAYER_OUT_LEFT : LAYER_IN}`}>
           <Icon className="w-4 h-4" />

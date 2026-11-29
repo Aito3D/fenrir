@@ -19,10 +19,13 @@ export function InvoicePrintButton({
    *  the operator never saw. The server still owns the candidate set; this
    *  only says which of them. */
   invoiceId,
+  invoiceNumber,
   variant = 'cell',
 }: {
   projectId: number;
   invoiceId: string;
+  /** Names the fallback download; the id stands in when absent. */
+  invoiceNumber?: string | null;
   variant?: ActionVariant;
 }) {
   const { t } = useTranslation();
@@ -32,6 +35,7 @@ export function InvoicePrintButton({
       fetchPdf={() => api.getAitoInvoicePdf(projectId, invoiceId)}
       label={t('aito.printInvoice')}
       failureMessage={t('aito.invoicePrintFailed')}
+      filename={invoiceNumber || invoiceId}
       variant={variant}
     />
   );

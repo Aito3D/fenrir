@@ -212,7 +212,7 @@ export function BillingCard({
           {invoice && (
             <PaymentBlock
               project={project}
-              document={invoiceDocument(invoice)}
+              document={invoiceDocument(invoice, currency)}
               link={project.invoice_payment_link ?? null}
               terminal={terminalFor(project, 'invoice')}
               canUpdate={canUpdate}

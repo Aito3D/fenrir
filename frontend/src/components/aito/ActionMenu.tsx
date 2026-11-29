@@ -1,4 +1,4 @@
-import { Fragment, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { Fragment, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { useDismissableDialog } from '../../hooks/useDismissableDialog';
 
@@ -44,6 +44,27 @@ export function ActionMenu({
     return placement === 'below' ? { top: rect.bottom + 6, right } : { bottom: window.innerHeight - rect.top + 8, right };
   });
 
+  // Arrow keys / Home / End step between the rows (the hook hands focus back
+  // to the trigger on close).
+  const moveFocus = (e: KeyboardEvent<HTMLDivElement>) => {
+    const rows = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    if (rows.length === 0) return;
+    const at = rows.indexOf(document.activeElement as HTMLElement);
+    const next =
+      e.key === 'ArrowDown'
+        ? (at + 1) % rows.length
+        : e.key === 'ArrowUp'
+          ? (at <= 0 ? rows.length : at) - 1
+          : e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? rows.length - 1
+              : null;
+    if (next === null) return;
+    e.preventDefault();
+    rows[next].focus();
+  };
+
   return (
     <div className="fixed inset-0 z-50">
       <div
@@ -56,6 +77,7 @@ export function ActionMenu({
         role="menu"
         aria-label={label}
         tabIndex={-1}
+        onKeyDown={moveFocus}
         style={position}
         className={`absolute min-w-[13.5rem] rounded-xl border border-bambu-dark-tertiary bg-bambu-dark-secondary p-1.5 shadow-2xl focus:outline-none ${
           placement === 'below' ? 'origin-top-right' : 'origin-bottom-right'

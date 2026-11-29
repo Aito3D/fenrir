@@ -19,6 +19,9 @@ export interface UseDismissableDialogOptions {
    *  something else first (e.g. stepping back out of a sub-form) supply this
    *  instead of forcing that distinction into the shared hook. */
   onEscape?: (requestClose: () => void) => void;
+  /** A request in flight: Escape does nothing until it settles (pass the same
+   *  flag to the backdrop, see AitoDialogShell's `busy`). */
+  busy?: boolean;
 }
 
 export interface UseDismissableDialogResult {
@@ -33,8 +36,58 @@ export interface UseDismissableDialogResult {
   dialogRef: RefObject<HTMLDivElement | null>;
 }
 
+interface OpenDialog {
+  dialogRef: RefObject<HTMLDivElement | null>;
+  onEscape: () => void;
+}
+
+/** Every mounted dialog, innermost last. One window listener serves them all
+ *  and hands Escape (and the Tab wrap) to the top one only, so a dialog
+ *  stacked over the panel closes alone, even when focus has fallen to body
+ *  (a confirm button that disabled itself) and no React handler inside it
+ *  sees the key. A React handler inside the top dialog that stops
+ *  propagation (a combobox closing its list) still keeps the key, since
+ *  React's root listener runs before window's. */
+const openDialogs: OpenDialog[] = [];
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function onWindowKey(e: KeyboardEvent) {
+  const top = openDialogs[openDialogs.length - 1];
+  if (!top) return;
+  if (e.key === 'Escape') {
+    top.onEscape();
+    return;
+  }
+  const root = top.dialogRef.current;
+  if (e.key !== 'Tab' || !root) return;
+  const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE));
+  const active = document.activeElement;
+  const first = items[0] ?? root;
+  const last = items[items.length - 1] ?? root;
+  // Focus dropped to body (a button disabled itself): pull it back in. Focus
+  // elsewhere (a portaled popup) is left to the browser.
+  if (!active || active === document.body) {
+    e.preventDefault();
+    first.focus();
+  } else if (e.shiftKey && (active === first || active === root)) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
+/** How many dialogs are open (the card panel counts as one). */
+export function openDialogCount(): number {
+  return openDialogs.length;
+}
+
 /** The Escape/focus/close-animation triad every Aito drawer and panel needs:
- *  a window-level Escape listener, taking focus on mount, and (optionally)
+ *  Escape (top dialog only, see `openDialogs`), taking focus on mount and
+ *  handing it back to the opener on unmount, a Tab wrap, and (optionally)
  *  deferring the unmount past an exit animation. Shared by NewProjectDrawer,
  *  ImportQuoteDrawer and ProjectDetailPanel, which used to hand-roll this
  *  three times and had quietly drifted from each other.
@@ -54,7 +107,7 @@ export interface UseDismissableDialogResult {
  *  once on mount. */
 export function useDismissableDialog(
   onClose: () => void,
-  { animationMs, onEscape }: UseDismissableDialogOptions = {},
+  { animationMs, onEscape, busy = false }: UseDismissableDialogOptions = {},
 ): UseDismissableDialogResult {
   const dialogRef = useRef<HTMLDivElement>(null);
   const [closing, setClosing] = useState(false);
@@ -71,6 +124,8 @@ export function useDismissableDialog(
 
   const onEscapeRef = useRef(onEscape);
   onEscapeRef.current = onEscape;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
   // Deferred unmount: the exit animation owns the close, this just makes sure
   // `onClose` still fires once it has had time to play.
@@ -81,14 +136,32 @@ export function useDismissableDialog(
   }, [closing, animationMs]);
 
   useEffect(() => {
-    if (!dialogRef.current?.contains(document.activeElement)) dialogRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (onEscapeRef.current) onEscapeRef.current(() => requestCloseRef.current());
-      else requestCloseRef.current();
+    const opener = document.activeElement;
+    const node = dialogRef.current;
+    if (!node?.contains(document.activeElement)) node?.focus();
+    const entry: OpenDialog = {
+      dialogRef,
+      onEscape: () => {
+        if (busyRef.current) return;
+        if (onEscapeRef.current) onEscapeRef.current(() => requestCloseRef.current());
+        else requestCloseRef.current();
+      },
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // Children's effects run before their parent's: a dialog mounted in the
+    // same commit as one nested inside it slots in below that one.
+    const below = openDialogs.findIndex((d) => !!d.dialogRef.current && !!node?.contains(d.dialogRef.current));
+    if (below === -1) openDialogs.push(entry);
+    else openDialogs.splice(below, 0, entry);
+    if (openDialogs.length === 1) window.addEventListener('keydown', onWindowKey);
+    return () => {
+      openDialogs.splice(openDialogs.indexOf(entry), 1);
+      if (openDialogs.length === 0) window.removeEventListener('keydown', onWindowKey);
+      // Hand focus back to whatever opened us, unless it has already moved on
+      // (a dialog opened in our place took it).
+      const now = document.activeElement;
+      const lost = !now || now === document.body || !!node?.contains(now);
+      if (lost && opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
     // Mount-once: freshness comes from the refs above, not from re-running this.
   }, []);
 

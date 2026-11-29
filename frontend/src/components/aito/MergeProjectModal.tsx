@@ -8,7 +8,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { AitoDialogShell } from './AitoDialogShell';
 import { AitoDialogFooter } from './AitoDialogFooter';
 import { CandidatePicker } from './CandidatePicker';
-import { mergeCandidates } from './mergeCandidates';
+import { matchesCandidate, mergeCandidates } from './mergeCandidates';
 
 /** A beat past .animate-modal-out's 150ms — the margin ClientHistoryModal gives. */
 const MODAL_OUT_MS = 170;
@@ -25,7 +25,6 @@ export function MergeProjectModal({ project, onClose }: { project: AitoProject; 
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
-  const { closing, requestClose, dialogRef } = useDismissableDialog(onClose, { animationMs: MODAL_OUT_MS });
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +33,10 @@ export function MergeProjectModal({ project, onClose }: { project: AitoProject; 
   // toast's task count and the dialog's busy flag.
   const board = useQuery({ queryKey: ['aito-projects'], queryFn: api.getAitoProjects });
   const candidates = useMemo(() => mergeCandidates(board.data ?? [], project), [board.data, project]);
-  const selected = candidates.find((p) => p.id === selectedId) ?? null;
+  // Only a pick still in the filtered list counts: Confirm must never merge a
+  // card the search has hidden.
+  const needle = query.trim().toLowerCase();
+  const selected = candidates.find((p) => p.id === selectedId && matchesCandidate(p, needle)) ?? null;
 
   const merge = useMutation({
     mutationFn: (sourceId: number) => api.mergeAitoProject(project.id, sourceId),
@@ -50,6 +52,10 @@ export function MergeProjectModal({ project, onClose }: { project: AitoProject; 
     onError: (err) => {
       setError(err instanceof ApiError ? err.message : t('aito.mergeError'));
     },
+  });
+  const { closing, requestClose, dialogRef } = useDismissableDialog(onClose, {
+    animationMs: MODAL_OUT_MS,
+    busy: merge.isPending,
   });
 
   return (
