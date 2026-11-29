@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useDismissableDialog } from '../../hooks/useDismissableDialog';
 import { useQuery } from '@tanstack/react-query';
 import {
   FolderOpen,
@@ -34,6 +35,7 @@ interface NewFolderModalProps {
 }
 
 export function NewFolderModal({ parentId, onClose, onSave, isLoading, t }: NewFolderModalProps) {
+  const { dialogRef } = useDismissableDialog(onClose);
   const [name, setName] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -43,7 +45,7 @@ export function NewFolderModal({ parentId, onClose, onSave, isLoading, t }: NewF
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 animate-overlay-in">
-      <div className="bg-bambu-dark-secondary rounded-lg w-full max-w-sm border border-bambu-dark-tertiary animate-modal-in">
+      <div ref={dialogRef} role="dialog" aria-modal="true" tabIndex={-1} className="bg-bambu-dark-secondary rounded-lg w-full max-w-sm border border-bambu-dark-tertiary outline-none animate-modal-in">
         <div className="p-4 border-b border-bambu-dark-tertiary">
           <h2 className="text-lg font-semibold text-white">{t('fileManager.newFolder')}</h2>
         </div>
@@ -85,6 +87,7 @@ interface ExternalFolderModalProps {
 }
 
 export function ExternalFolderModal({ onClose, onSave, isLoading, t }: ExternalFolderModalProps) {
+  const { dialogRef } = useDismissableDialog(onClose);
   const [name, setName] = useState('');
   const [path, setPath] = useState('');
   const [readonly, setReadonly] = useState(true);
@@ -102,7 +105,7 @@ export function ExternalFolderModal({ onClose, onSave, isLoading, t }: ExternalF
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 animate-overlay-in">
-      <div className="bg-bambu-dark-secondary rounded-lg w-full max-w-md border border-bambu-dark-tertiary animate-modal-in">
+      <div ref={dialogRef} role="dialog" aria-modal="true" tabIndex={-1} className="bg-bambu-dark-secondary rounded-lg w-full max-w-md border border-bambu-dark-tertiary outline-none animate-modal-in">
         <div className="p-4 border-b border-bambu-dark-tertiary">
           <h2 className="text-lg font-semibold text-white flex items-center gap-2">
             <FolderSymlink className="w-5 h-5 text-bambu-green" />
@@ -197,6 +200,7 @@ interface RenameModalProps {
 }
 
 export function RenameModal({ type, currentName, onClose, onSave, isLoading, t }: RenameModalProps) {
+  const { dialogRef } = useDismissableDialog(onClose);
   // For files, separate the extension so users can only edit the base name
   // Handle compound extensions like .gcode.3mf
   const fileExtension = type === 'file' ? (currentName.match(/(\.gcode\.3mf|\.3mf|\.gcode)$/i)?.[1] ?? '') : '';
@@ -219,7 +223,7 @@ export function RenameModal({ type, currentName, onClose, onSave, isLoading, t }
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 animate-overlay-in">
-      <div className="bg-bambu-dark-secondary rounded-lg w-full max-w-sm border border-bambu-dark-tertiary animate-modal-in">
+      <div ref={dialogRef} role="dialog" aria-modal="true" tabIndex={-1} className="bg-bambu-dark-secondary rounded-lg w-full max-w-sm border border-bambu-dark-tertiary outline-none animate-modal-in">
         <div className="p-4 border-b border-bambu-dark-tertiary">
           <h2 className="text-lg font-semibold text-white">{type === 'file' ? t('fileManager.renameFile') : t('fileManager.renameFolder')}</h2>
         </div>
@@ -336,11 +340,13 @@ interface MoveFilesModalProps {
 }
 
 export function MoveFilesModal({ folders, selectedFiles, currentFolderId, onClose, onMove, isLoading, t }: MoveFilesModalProps) {
-  const [targetFolder, setTargetFolder] = useState<number | null>(null);
+  const { dialogRef } = useDismissableDialog(onClose);
+  // undefined until a target is picked: a null start meant "root", one click from moving everything there.
+  const [targetFolder, setTargetFolder] = useState<number | null | undefined>(undefined);
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 animate-overlay-in">
-      <div className="bg-bambu-dark-secondary rounded-lg w-full max-w-sm border border-bambu-dark-tertiary animate-modal-in">
+      <div ref={dialogRef} role="dialog" aria-modal="true" tabIndex={-1} className="bg-bambu-dark-secondary rounded-lg w-full max-w-sm border border-bambu-dark-tertiary outline-none animate-modal-in">
         <div className="p-4 border-b border-bambu-dark-tertiary">
           <h2 className="text-lg font-semibold text-white">{t('fileManager.moveFiles', { count: selectedFiles.length })}</h2>
         </div>
@@ -357,7 +363,10 @@ export function MoveFilesModal({ folders, selectedFiles, currentFolderId, onClos
             <Button type="button" variant="secondary" onClick={onClose}>
               {t('common.cancel')}
             </Button>
-            <Button onClick={() => onMove(targetFolder)} disabled={isLoading}>
+            <Button
+              onClick={() => targetFolder !== undefined && onMove(targetFolder)}
+              disabled={isLoading || targetFolder === undefined || targetFolder === currentFolderId}
+            >
               {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : t('common.move')}
             </Button>
           </div>
@@ -379,13 +388,14 @@ interface MoveFolderModalProps {
 }
 
 export function MoveFolderModal({ folders, folder, onClose, onMove, isLoading, t }: MoveFolderModalProps) {
+  const { dialogRef } = useDismissableDialog(onClose);
   const [targetFolder, setTargetFolder] = useState<number | null | undefined>(undefined);
   const disabledIds = useMemo(() => moveDisallowedFolderIds(folders, folder.id), [folders, folder.id]);
   const canMove = targetFolder !== undefined && isValidFolderMove(folders, folder, targetFolder);
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="bg-bambu-dark-secondary rounded-lg w-full max-w-sm border border-bambu-dark-tertiary">
+      <div ref={dialogRef} role="dialog" aria-modal="true" tabIndex={-1} className="bg-bambu-dark-secondary rounded-lg w-full max-w-sm border border-bambu-dark-tertiary outline-none">
         <div className="p-4 border-b border-bambu-dark-tertiary">
           <h2 className="text-lg font-semibold text-white truncate">{t('fileManager.moveFolderTo', { name: folder.name })}</h2>
         </div>
@@ -424,15 +434,11 @@ interface LinkFolderModalProps {
 }
 
 export function LinkFolderModal({ folder, onClose, onLink, isLoading, t }: LinkFolderModalProps) {
-  const [linkType, setLinkType] = useState<'project' | 'archive'>('project');
+  const { dialogRef } = useDismissableDialog(onClose);
+  const [linkType, setLinkType] = useState<'project' | 'archive'>(folder.archive_id ? 'archive' : 'project');
   const [selectedId, setSelectedId] = useState<number | null>(
     folder.project_id || folder.archive_id || null
   );
-
-  // Initialize linkType based on existing link
-  useState(() => {
-    if (folder.archive_id) setLinkType('archive');
-  });
 
   // Archived projects are left out, bar the one this folder is already linked
   // to -- dropping that one would leave the folder looking unlinked while the
@@ -474,7 +480,7 @@ export function LinkFolderModal({ folder, onClose, onLink, isLoading, t }: LinkF
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 animate-overlay-in">
-      <div className="bg-bambu-dark-secondary rounded-lg w-full max-w-md border border-bambu-dark-tertiary animate-modal-in">
+      <div ref={dialogRef} role="dialog" aria-modal="true" tabIndex={-1} className="bg-bambu-dark-secondary rounded-lg w-full max-w-md border border-bambu-dark-tertiary outline-none animate-modal-in">
         <div className="p-4 border-b border-bambu-dark-tertiary flex items-center justify-between">
           <h2 className="text-lg font-semibold text-white flex items-center gap-2">
             <Link2 className="w-5 h-5 text-bambu-green" />

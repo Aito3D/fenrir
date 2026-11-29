@@ -6948,6 +6948,8 @@ export default {
     selectAll: '全选',
     deselectAll: '取消全选',
     loadMoreFailed: '无法加载更多文件',
+    moreActions: '更多',
+    downloadFailed: '下载失败：{{error}}',
     selected: '已选择 {{count}} 个',
     adding: '添加中...',
     loadingFiles: '加载文件中...',

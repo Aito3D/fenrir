@@ -5252,6 +5252,8 @@ errors: {
     selectAll: 'Markera alla',
     deselectAll: 'Avmarkera alla',
     loadMoreFailed: 'Kunde inte läsa in fler filer',
+    moreActions: 'Mer',
+    downloadFailed: 'Nedladdningen misslyckades: {{error}}',
     selected: '{{count}} valda',
     adding: 'Lägger till...',
     loadingFiles: 'Laddar filer...',

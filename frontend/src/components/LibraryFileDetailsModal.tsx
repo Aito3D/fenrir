@@ -180,7 +180,8 @@ export function LibraryFileDetailsModal({ file, canEdit, onClose }: LibraryFileD
   return (
     <div
       className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 animate-overlay-in"
-      onClick={onClose}
+      // A stray click outside (e.g. the end of a text selection) must not throw away unsaved edits.
+      onClick={hasChanges ? undefined : onClose}
     >
       <div
         className="bg-bambu-dark-secondary rounded-xl border border-bambu-dark-tertiary w-full max-w-lg max-h-[90vh] flex flex-col animate-modal-in"

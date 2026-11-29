@@ -6785,6 +6785,8 @@ export default {
     selectAll: "Вибрати усі",
     deselectAll: "Зняти вибір із усіх",
     loadMoreFailed: 'Не вдалося завантажити більше файлів',
+    moreActions: 'Ще',
+    downloadFailed: 'Не вдалося завантажити: {{error}}',
     selected: "Вибрано: {{count}}",
     adding: "Додавання...",
     loadingFiles: "Завантаження файлів...",

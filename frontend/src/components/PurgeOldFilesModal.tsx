@@ -60,7 +60,9 @@ export function PurgeOldFilesModal({ onClose }: PurgeOldFilesModalProps) {
   const preview = previewQuery.data;
   const count = preview?.count ?? 0;
   const totalBytes = preview?.total_bytes ?? 0;
-  const canConfirm = count > 0 && !purgeMutation.isPending;
+  // Only the settings the preview was computed for: a confirm during the debounce would purge an unseen set.
+  const canConfirm =
+    count > 0 && days === debouncedDays && !previewQuery.isFetching && !purgeMutation.isPending;
 
   return (
     <ScrollableModalOverlay className="bg-black/50 animate-overlay-in">
@@ -95,8 +97,8 @@ export function PurgeOldFilesModal({ onClose }: PurgeOldFilesModalProps) {
                 type="number"
                 min={1}
                 max={3650}
-                value={days}
-                onChange={(e) => setDays(Math.max(1, Math.min(3650, parseInt(e.target.value || '0', 10) || 0)))}
+                value={days || ''}
+                onChange={(e) => setDays(Math.min(3650, Math.max(0, parseInt(e.target.value, 10) || 0)))}
                 className="w-24 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm px-2 py-1 text-gray-900 dark:text-gray-100"
               />
               <span className="text-sm text-gray-600 dark:text-gray-400">{t('libraryPurge.days')}</span>

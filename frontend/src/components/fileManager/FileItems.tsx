@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
   Trash2,
   Download,
@@ -117,7 +117,7 @@ interface FileCardProps {
 // unioned: upstream's onOpenInSlicer/canSlice/onPreview and the fork's
 // onOpenInCalculator/onManageTags/onHistory all belong here. Taking either
 // side's list alone leaves the other's buttons wired to undefined.
-export function FileCard({ file, isSelected, isHighlighted, onSelect, onDelete, onDownload, onPrint, onSlice, onOpenInSlicer, onRunPipeline, useSlicerApi, desktopSlicer, canSlice, onPreview, onOpenInCalculator, onRename, onDetails, onGenerateThumbnail, onManageTags, onTagClick, onHistory, onMoveToProject, thumbnailVersion, hasPermission, canModify, authEnabled, showModified, t, calcConfig = null, currencyCode = 'USD' }: FileCardProps) {
+export const FileCard = memo(function FileCard({ file, isSelected, isHighlighted, onSelect, onDelete, onDownload, onPrint, onSlice, onOpenInSlicer, onRunPipeline, useSlicerApi, desktopSlicer, canSlice, onPreview, onOpenInCalculator, onRename, onDetails, onGenerateThumbnail, onManageTags, onTagClick, onHistory, onMoveToProject, thumbnailVersion, hasPermission, canModify, authEnabled, showModified, t, calcConfig = null, currencyCode = 'USD' }: FileCardProps) {
   // Viewport coordinates rather than a flag, because the menu is rendered by
   // `ContextMenu` at `position: fixed` and anchored to the button (#2846). The
   // card it belongs to is only ~270px tall for a bare STL, which is shorter
@@ -305,7 +305,7 @@ export function FileCard({ file, isSelected, isHighlighted, onSelect, onDelete, 
         </h3>
         <div className="flex items-center gap-3 mt-1 text-xs text-bambu-gray">
           <span>{formatFileSize(file.file_size)}</span>
-          {file.print_time_seconds && (
+          {file.print_time_seconds != null && file.print_time_seconds > 0 && (
             <span className="flex items-center gap-1">
               <Clock className="w-3 h-3" />
               {formatDuration(file.print_time_seconds)}
@@ -444,6 +444,8 @@ export function FileCard({ file, isSelected, isHighlighted, onSelect, onDelete, 
             const rect = e.currentTarget.getBoundingClientRect();
             setMenuAnchor({ x: rect.left, y: rect.bottom + 4 });
           }}
+          aria-label={t('common.actions')}
+          aria-haspopup="menu"
           className="p-1.5 rounded bg-bambu-dark-secondary/90 hover:bg-bambu-dark-tertiary"
         >
           <MoreVertical className="w-4 h-4 text-bambu-gray" />
@@ -453,17 +455,28 @@ export function FileCard({ file, isSelected, isHighlighted, onSelect, onDelete, 
         )}
       </div>
 
-      {/* Selection checkbox - hover-revealed with a mouse, always there without one (#2865) */}
-      <div className={`absolute top-2 left-2 w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
+      {/* Selection checkbox - hover-revealed with a mouse, always there without one (#2865).
+          A real button so the keyboard can select too; focus reveals it. */}
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={isSelected}
+        aria-label={file.filename}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(file.id);
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+        className={`absolute top-2 left-2 w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
         isSelected
           ? 'bg-bambu-green border-bambu-green'
           : 'border-white/30 bg-black/30 can-hover:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
       }`}>
         {isSelected && <div className="w-2 h-2 bg-white rounded-sm" />}
-      </div>
+      </button>
     </div>
   );
-}
+});
 
 // Per-file icon strip: Print, Slice, Run with pipeline, Preview, Download,
 // Details, Rename, Generate thumbnail, Delete. The list row and the columns view render

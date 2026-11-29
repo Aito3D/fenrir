@@ -21,7 +21,7 @@ import type {
 import { ContextMenu, type ContextMenuItem } from '../ContextMenu';
 import { formatDate } from '../../utils/date';
 import { FOLDER_DRAG_TYPE, FILES_DRAG_TYPE } from '../../utils/libraryFolders';
-import { type TFunction } from './fileTypes';
+import { activateOnKey, type TFunction } from './fileTypes';
 
 // Folder drag and drop (#3305). The page owns the dragged folder (so drop
 // targets can decide validity during dragover, when the payload is not yet
@@ -286,6 +286,10 @@ export function FolderTreeItem({ folder, selectedFolderId, onSelect, onDelete, o
         } ${isOver ? FOLDER_DROP_TARGET_CLASS : ''}`}
         style={{ paddingLeft: `${8 + depth * 12}px` }}
         onClick={() => onSelect(folder.id)}
+        role="button"
+        tabIndex={0}
+        aria-current={selectedFolderId === folder.id ? 'true' : undefined}
+        onKeyDown={activateOnKey(() => onSelect(folder.id))}
         draggable={canDrag || undefined}
         onDragStart={canDrag ? (e) => folderDrag?.onDragStart(folder, e) : undefined}
         onDragEnd={canDrag ? folderDrag?.onDragEnd : undefined}
@@ -297,6 +301,8 @@ export function FolderTreeItem({ folder, selectedFolderId, onSelect, onDelete, o
               e.stopPropagation();
               setExpanded(!expanded);
             }}
+            aria-label={`${expanded ? t('common.collapse') : t('common.expand')} ${folder.name}`}
+            aria-expanded={expanded}
             className="p-0.5 hover:bg-bambu-dark-tertiary rounded"
           >
             <ChevronRight className={`w-3.5 h-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`} />

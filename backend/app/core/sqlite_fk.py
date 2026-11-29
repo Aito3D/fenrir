@@ -63,6 +63,8 @@ APPLIED: frozenset[tuple[str, str]] = frozenset(
         # library deletes run release_queue_references first, which keeps the rows
         # (finished plates count towards a batch); the rule then finds nothing.
         ("library_file_tags", "file_id"),
+        # A pruned tag's id is reused by the next tag, which would inherit these rows.
+        ("library_file_tags", "tag_id"),
         ("pipeline_runs", "sliced_library_file_id"),
         ("pipeline_runs", "source_library_file_id"),
         ("print_archives", "library_file_id"),

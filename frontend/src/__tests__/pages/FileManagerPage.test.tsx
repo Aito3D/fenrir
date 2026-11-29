@@ -1064,6 +1064,21 @@ describe('FileManagerPage', () => {
       await waitFor(() => expect(screen.queryByText('1 selected')).not.toBeInTheDocument());
     });
 
+    it('drops the selection when a search could hide the ticked files', async () => {
+      const user = userEvent.setup();
+      render(<FileManagerPage />);
+      await waitFor(() => expect(screen.getByText('Benchy')).toBeInTheDocument());
+
+      await descendToBrackets(user);
+      const level = within(screen.getByTestId('columns-level-folder-1'));
+      await user.click(await level.findByText('Spacer'));
+      expect(await screen.findByText('1 selected')).toBeInTheDocument();
+
+      // A bulk Delete would otherwise act on a file the search no longer shows.
+      await user.type(screen.getByRole('textbox', { name: 'Search files...' }), 'zzz');
+      await waitFor(() => expect(screen.queryByText('1 selected')).not.toBeInTheDocument());
+    });
+
     it('lists only the files in no folder beside the root column, like every other level', async () => {
       const user = userEvent.setup();
       render(<FileManagerPage />);
@@ -1664,43 +1679,63 @@ describe('FileManagerPage', () => {
     });
   });
 
+  describe('load failure', () => {
+    it('says the list failed to load and offers a retry, instead of "No files yet"', async () => {
+      const user = userEvent.setup();
+      let fail = true;
+      server.use(
+        http.get('/api/v1/library/files', ({ request }) =>
+          fail ? HttpResponse.json({ detail: 'boom' }, { status: 500 }) : HttpResponse.json(filesForRequest(request))
+        )
+      );
+      render(<FileManagerPage />);
+
+      const retry = await screen.findByRole('button', { name: 'Retry' }, { timeout: 5000 });
+      expect(screen.getByText('Error loading data')).toBeInTheDocument();
+      expect(screen.queryByText('No files yet')).not.toBeInTheDocument();
+
+      fail = false;
+      await user.click(retry);
+      expect(await screen.findByText('Benchy')).toBeInTheDocument();
+    });
+  });
+
   describe('STL thumbnail generation', () => {
     it('Refresh prices re-reads the calculator settings and the files, then says so', async () => {
       const user = userEvent.setup();
       let defaultsReads = 0;
       server.use(http.get('/api/v1/calculator/defaults', () => { defaultsReads += 1; return HttpResponse.json({ id: 1, electricity_tariff: 0.2, labor_rate_per_hour: 30, consumables_packaging_flat: 1, failure_rate_pct: 5, prototype_rate_pct: 0, ads_rate_pct: 0, filament_markup_pct: 0, global_markup_pct: 50, tax_pct: 0, default_difficulty_pct: 100, default_margin_over_cost_pct: 50, stuff_markup_pct: 0 }); }));
       render(<FileManagerPage />);
-      const button = await screen.findByTestId('refresh-prices');
       await waitFor(() => expect(defaultsReads).toBeGreaterThan(0));
       const before = defaultsReads;
-      await user.click(button);
+      await user.click(await screen.findByTestId('file-manager-more'));
+      await user.click(screen.getByText('Refresh prices'));
       await waitFor(() => expect(defaultsReads).toBeGreaterThan(before));
       // The toast waits for four refetches, which a loaded full-suite run can stretch past the default second.
       expect(await screen.findByText('Prices updated with the current calculator settings', {}, { timeout: 5000 })).toBeInTheDocument();
     });
 
-    it('shows Generate Thumbnails button', async () => {
+    it('shows Generate Thumbnails in the More menu', async () => {
       render(<FileManagerPage />);
 
-      await waitFor(() => {
-        expect(screen.getByText('Generate Thumbnails')).toBeInTheDocument();
-      });
+      await userEvent.click(await screen.findByTestId('file-manager-more'));
+      expect(screen.getByText('Generate Thumbnails')).toBeInTheDocument();
     });
 
-    it('Generate Thumbnails button has correct title', async () => {
+    it('Generate Thumbnails entry has correct title', async () => {
       render(<FileManagerPage />);
 
-      await waitFor(() => {
-        const button = screen.getByTitle('Generate thumbnails for STL and PDF files missing them');
-        expect(button).toBeInTheDocument();
-      });
+      await userEvent.click(await screen.findByTestId('file-manager-more'));
+      expect(screen.getByTitle('Generate thumbnails for STL and PDF files missing them')).toBeInTheDocument();
     });
 
     it('can click Generate Thumbnails button', async () => {
       const user = userEvent.setup();
 
+      let generateCalls = 0;
       server.use(
         http.post('/api/v1/library/generate-stl-thumbnails', () => {
+          generateCalls += 1;
           return HttpResponse.json({
             processed: 1,
             succeeded: 1,
@@ -1712,17 +1747,10 @@ describe('FileManagerPage', () => {
 
       render(<FileManagerPage />);
 
-      await waitFor(() => {
-        expect(screen.getByText('Generate Thumbnails')).toBeInTheDocument();
-      });
+      await user.click(await screen.findByTestId('file-manager-more'));
+      await user.click(screen.getByText('Generate Thumbnails'));
 
-      const button = screen.getByText('Generate Thumbnails');
-      await user.click(button);
-
-      // Button should work without error
-      await waitFor(() => {
-        expect(screen.getByText('Generate Thumbnails')).toBeInTheDocument();
-      });
+      await waitFor(() => expect(generateCalls).toBe(1));
     });
 
     it('shows STL file without thumbnail in file list', async () => {
@@ -2884,6 +2912,31 @@ describe('FileManagerPage', () => {
       expect(screen.queryByText('part-100.stl')).not.toBeInTheDocument();
       expect(screen.getByText('100 of 250 files')).toBeInTheDocument();
       expect(offsets).toEqual(['0']);
+    });
+
+    it('Select all ticks every matching file, not just the loaded page', async () => {
+      const user = userEvent.setup();
+      server.use(pagedFilesHandler(manyFiles));
+      render(<FileManagerPage />);
+      await waitFor(() => expect(screen.getByText('100 of 250 files')).toBeInTheDocument());
+
+      await user.click(screen.getByRole('button', { name: 'Select All' }));
+
+      expect(await screen.findByText('250 selected')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Deselect All' })).toBeInTheDocument();
+    });
+
+    it('selects a file from the keyboard through its checkbox', async () => {
+      const user = userEvent.setup();
+      server.use(pagedFilesHandler(manyFiles));
+      render(<FileManagerPage />);
+      const box = await screen.findByRole('checkbox', { name: 'part-000.stl' });
+
+      box.focus();
+      await user.keyboard(' ');
+
+      expect(box).toHaveAttribute('aria-checked', 'true');
+      expect(await screen.findByText('1 selected')).toBeInTheDocument();
     });
 
     it('fetches the next page when the sentinel comes into view', async () => {

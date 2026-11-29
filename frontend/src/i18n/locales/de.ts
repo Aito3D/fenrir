@@ -6961,6 +6961,8 @@ export default {
     selectAll: 'Alle auswählen',
     deselectAll: 'Auswahl aufheben',
     loadMoreFailed: 'Weitere Dateien konnten nicht geladen werden',
+    moreActions: 'Mehr',
+    downloadFailed: 'Download fehlgeschlagen: {{error}}',
     selected: '{{count}} ausgewählt',
     adding: 'Hinzufügen...',
     loadingFiles: 'Dateien werden geladen...',

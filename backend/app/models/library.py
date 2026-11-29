@@ -322,7 +322,7 @@ class LibraryFileTag(Base):
 
 
 async def prune_empty_library_tags(db: AsyncSession) -> None:
-    """Delete tags with no active (non-trashed) file and no project associations.
+    """Delete tags with no file (trashed ones count, so a restore keeps its tags) and no project.
 
     Called after any operation that can leave a tag with file_count=0:
     file deletion (soft or hard), bulk-delete, folder delete, tag bulk-assign
@@ -331,10 +331,7 @@ async def prune_empty_library_tags(db: AsyncSession) -> None:
     from backend.app.models.project_tag import ProjectTag
 
     active_tag_ids = (
-        select(LibraryFileTag.tag_id)
-        .join(LibraryFile, LibraryFile.id == LibraryFileTag.file_id)
-        .where(LibraryFile.deleted_at.is_(None))
-        .distinct()
+        select(LibraryFileTag.tag_id).join(LibraryFile, LibraryFile.id == LibraryFileTag.file_id).distinct()
     )
     # Fenrir: tags carried by a project are in use even with no file behind
     # them (projects as a PDM share this catalogue).

@@ -143,9 +143,9 @@ describe('FileManagerPage - External Folders', () => {
     it('shows Link External button', async () => {
       render(<FileManagerPage />);
 
-      await waitFor(() => {
-        expect(screen.getByText('Link External')).toBeInTheDocument();
-      });
+      // Link External sits in the header's More menu.
+      await userEvent.click(await screen.findByTestId('file-manager-more'));
+      expect(screen.getByText('Link External')).toBeInTheDocument();
     });
 
     it('shows external folder in sidebar', async () => {
@@ -182,9 +182,9 @@ describe('FileManagerPage - External Folders', () => {
       const user = userEvent.setup();
       render(<FileManagerPage />);
 
-      await waitFor(() => {
-        expect(screen.getByText('Link External')).toBeInTheDocument();
-      });
+      // Link External sits in the header's More menu.
+      await userEvent.click(await screen.findByTestId('file-manager-more'));
+      expect(screen.getByText('Link External')).toBeInTheDocument();
 
       await user.click(screen.getByText('Link External'));
 
@@ -197,9 +197,9 @@ describe('FileManagerPage - External Folders', () => {
       const user = userEvent.setup();
       render(<FileManagerPage />);
 
-      await waitFor(() => {
-        expect(screen.getByText('Link External')).toBeInTheDocument();
-      });
+      // Link External sits in the header's More menu.
+      await userEvent.click(await screen.findByTestId('file-manager-more'));
+      expect(screen.getByText('Link External')).toBeInTheDocument();
 
       await user.click(screen.getByText('Link External'));
 
@@ -213,9 +213,9 @@ describe('FileManagerPage - External Folders', () => {
       const user = userEvent.setup();
       render(<FileManagerPage />);
 
-      await waitFor(() => {
-        expect(screen.getByText('Link External')).toBeInTheDocument();
-      });
+      // Link External sits in the header's More menu.
+      await userEvent.click(await screen.findByTestId('file-manager-more'));
+      expect(screen.getByText('Link External')).toBeInTheDocument();
 
       await user.click(screen.getByText('Link External'));
 
@@ -229,9 +229,9 @@ describe('FileManagerPage - External Folders', () => {
       const user = userEvent.setup();
       render(<FileManagerPage />);
 
-      await waitFor(() => {
-        expect(screen.getByText('Link External')).toBeInTheDocument();
-      });
+      // Link External sits in the header's More menu.
+      await userEvent.click(await screen.findByTestId('file-manager-more'));
+      expect(screen.getByText('Link External')).toBeInTheDocument();
 
       await user.click(screen.getByText('Link External'));
 
@@ -261,6 +261,7 @@ describe('FileManagerPage - External Folders', () => {
       const user = userEvent.setup();
       render(<FileManagerPage />);
 
+      await user.click(await screen.findByTestId('file-manager-more'));
       await user.click(await screen.findByText('Link External'));
       await user.type(await screen.findByPlaceholderText('e.g., NAS Prints'), 'New Share');
       await user.type(screen.getByPlaceholderText('/mnt/nas/3d-prints'), '/mnt/new');

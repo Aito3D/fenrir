@@ -389,7 +389,6 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
     },
     onSuccess: () => {
       showToast(t('printerFiles.toast.filesDeleted', { count: filesToDelete.length }));
-      queryClient.invalidateQueries({ queryKey: ['printerFiles', printerId] });
       setSelectedFiles(new Set());
       selectionAnchorRef.current = null;
       setFilesToDelete([]);
@@ -397,10 +396,13 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
     onError: (error: Error) => {
       showToast(t('printerFiles.toast.deleteFailed', { error: error.message }), 'error');
     },
+    // Some files may be gone even when a later one failed.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['printerFiles', printerId] }),
   });
 
   const navigateToFolder = (path: string) => {
     setCurrentPath(path);
+    setSearchQuery('');
     setSelectedFiles(new Set());
     selectionAnchorRef.current = null;
   };
@@ -410,6 +412,7 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
     const parts = currentPath.split('/').filter(Boolean);
     parts.pop();
     setCurrentPath(parts.length ? '/' + parts.join('/') : '/');
+    setSearchQuery('');
     setSelectedFiles(new Set());
     selectionAnchorRef.current = null;
   };
@@ -805,6 +808,8 @@ export function FileManagerModal({ printerId, printerName, onClose }: FileManage
             deleteMutation.mutate(filesToDelete);
           }}
           onCancel={() => setFilesToDelete([])}
+          isLoading={deleteMutation.isPending}
+          isolateEscape
         />
       )}
 
