@@ -1114,6 +1114,14 @@ export default {
     backlogDays_one: '≈ {{days}} T auf {{count}} Drucker',
     backlogDays_other: '≈ {{days}} T auf {{count}} Druckern',
     backlogTitle: 'Verbleibende Druckzeit angenommener Aufträge, geteilt durch Ihre Drucker und die Tagesstunden des Rechners',
+    backlogFormula: '{{hours}} h ÷ ({{printers}} × {{perPrinter}} h) ≈ {{days}} T',
+    dnd: {
+      instructions: "Um eine Karte neu anzuordnen, drücken Sie Leertaste oder Eingabe auf ihrem Griff, verschieben Sie sie mit den Pfeiltasten und drücken Sie erneut Leertaste oder Eingabe zum Ablegen oder Escape zum Abbrechen.",
+      pickedUp: "{{client}} in {{column}} aufgenommen.",
+      over: "{{client}} über Position {{position}} von {{column}}.",
+      dropped: "{{client}} an Position {{position}} von {{column}} abgelegt.",
+      cancelled: "Verschieben abgebrochen. {{client}} ist wieder an seinem Platz.",
+    },
     allDone_one: 'Nichts in Arbeit — {{count}} abgeschlossenes Projekt liegt unter „Erledigte anzeigen“',
     allDone_other: 'Nichts in Arbeit — {{count}} abgeschlossene Projekte liegen unter „Erledigte anzeigen“',
     columns: {

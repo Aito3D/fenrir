@@ -33,6 +33,7 @@ export function QuotePrintButton({
       fetchPdf={() => api.getAitoQuotePdf(project.id)}
       label={t('aito.printQuote')}
       failureMessage={t('aito.printFailed')}
+      filename={project.quote_number || 'quote'}
       variant={variant}
     />
   );

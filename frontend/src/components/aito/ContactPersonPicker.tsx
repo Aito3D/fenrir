@@ -256,6 +256,7 @@ function AddContactForm({ contactId, compact, onCancel, onCreated }: AddContactF
   const canSubmit = hasFirst && reachable && fields.errorsClear && !mutation.isPending;
 
   const submit = () => {
+    if (mutation.isPending) return; // Enter path: no duplicate Zoho contact
     fields.revealErrors();
     if (!hasFirst || !reachable || phoneError || emailError) return;
     setError(null);

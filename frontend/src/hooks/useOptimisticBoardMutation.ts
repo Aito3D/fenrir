@@ -92,13 +92,15 @@ export function useOptimisticBoardMutation<TData, TVars>(
     scope: { id: 'aito-board' },
     mutationFn: options.mutationFn,
     onMutate: async (vars) => {
-      // First, and synchronously: after the await below, the DOM this may want
-      // to measure is a render away from being stale.
+      // Counted before the await: a refetch settling during cancelQueries must
+      // already see this write pending. onSettled balances it on every path.
+      boardSync.begin();
+      // Synchronously too: after the await below, the DOM this may want to
+      // measure is a render away from being stale.
       options.onMutate?.(vars);
       await queryClient.cancelQueries({ queryKey: ['aito-projects'] });
       const previous = queryClient.getQueryData<AitoProject[]>(['aito-projects']);
       queryClient.setQueryData<AitoProject[]>(['aito-projects'], options.transform(previous, vars));
-      boardSync.begin();
       return { previous };
     },
     onError: (error, vars, context) => {

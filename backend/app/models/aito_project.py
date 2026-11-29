@@ -23,7 +23,7 @@ class AitoProject(Base):
     board_column: Mapped[str] = mapped_column(String(20), index=True)  # devis|waiting|scan|model|print|finish|done
     position: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)  # active|deleted
-    client_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    client_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     client_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     client_phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     client_email: Mapped[str | None] = mapped_column(String(200), nullable=True)

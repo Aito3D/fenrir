@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileText } from 'lucide-react';
 import type { AitoProject } from '../../api/client';
+import { useAuth } from '../../contexts/AuthContext';
 import { CreateInvoiceModal } from './CreateInvoiceModal';
 import { canCreateInvoice } from './canCreateInvoice';
 import { focusRingCls } from '../formStyles';
@@ -31,8 +32,9 @@ import { focusRingCls } from '../formStyles';
 export function CreateInvoiceButton({ project, variant = 'pill' }: { project: AitoProject; variant?: 'pill' | 'icon' }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const canUpdate = useAuth().hasPermission('aito:update');
 
-  if (!canCreateInvoice(project)) return null;
+  if (!canUpdate || !canCreateInvoice(project)) return null;
 
   return (
     <>

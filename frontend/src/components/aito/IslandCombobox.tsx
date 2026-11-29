@@ -67,6 +67,9 @@ export function IslandCombobox({ value, services, onSelect, invalid, onBlur, id 
   };
 
   const inputId = id ?? 'aito-shipping-island';
+  const listId = `${inputId}-list`;
+  const optionId = (key: string) => `${inputId}-option-${key}`;
+  const active = editing && highlighted >= 0 ? flat[highlighted] : undefined;
 
   return (
     <div>
@@ -81,6 +84,8 @@ export function IslandCombobox({ value, services, onSelect, invalid, onBlur, id 
           autoComplete="new-password"
           aria-expanded={editing}
           aria-autocomplete="list"
+          aria-controls={editing ? listId : undefined}
+          aria-activedescendant={active ? optionId(active.key) : undefined}
           aria-invalid={invalid ? true : undefined}
           value={editing ? query : selectedLabel}
           onFocus={(e) => {
@@ -116,6 +121,7 @@ export function IslandCombobox({ value, services, onSelect, invalid, onBlur, id 
         />
         {editing && (
           <div
+            id={listId}
             role="listbox"
             onMouseDown={(e) => e.preventDefault()}
             className="absolute z-50 left-0 right-0 mt-1 max-h-64 overflow-y-auto rounded-lg border border-bambu-dark-tertiary bg-bambu-dark-secondary shadow-lg animate-slide-up scrollbar-hide"
@@ -133,6 +139,7 @@ export function IslandCombobox({ value, services, onSelect, invalid, onBlur, id 
                   return (
                     <button
                       key={island.key}
+                      id={optionId(island.key)}
                       type="button"
                       role="option"
                       aria-selected={index === highlighted}

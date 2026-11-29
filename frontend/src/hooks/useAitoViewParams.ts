@@ -54,6 +54,23 @@ export function useAitoViewParams(): {
   );
   const [sort, setSortState] = useState<DoneSort>(() => parseSort(searchParams.get('sort')) ?? readDoneSort());
 
+  // A navigation that changes `?view=` from outside — the sidebar's plain
+  // `/aito` while an archive is open, Back/Forward — wins over the local
+  // state; otherwise the mirror below would write the old view straight back.
+  // Our own writes arrive here already equal to `view`, so they change nothing.
+  // Local state rather than reading the URL each render: changeView commits
+  // inside a view transition's flushSync, which a router navigation does not
+  // honour.
+  const urlView = parseView(searchParams.get('view'));
+  const [seenUrlView, setSeenUrlView] = useState(urlView);
+  if (urlView !== seenUrlView) {
+    setSeenUrlView(urlView);
+    if (urlView !== view) {
+      setViewState(urlView);
+      setFilter(urlView === 'done' ? parseFilter(searchParams.get('filter')) : 'all');
+    }
+  }
+
   const setView = useCallback((next: AitoView) => {
     setViewState(next);
     if (next !== 'done') setFilter('all');

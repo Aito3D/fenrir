@@ -90,7 +90,11 @@ describe('ClientCombobox', () => {
     const onReset = vi.fn();
     const user = userEvent.setup();
     const { rerender } = render(<ClientCombobox {...props} />);
-    expect(screen.getByRole('button', { name: /default client/i })).toHaveClass('opacity-0');
+    // Hidden: out of the tab order and the accessibility tree.
+    const hidden = screen.getByTitle(/default client/i);
+    expect(hidden).toHaveClass('opacity-0');
+    expect(hidden).toHaveAttribute('tabindex', '-1');
+    expect(hidden).toHaveAttribute('aria-hidden', 'true');
     rerender(<ClientCombobox {...props} showReset onReset={onReset} />);
     await user.click(screen.getByRole('button', { name: /default client/i }));
     expect(onReset).toHaveBeenCalled();

@@ -631,8 +631,9 @@ export function NewProjectDrawer({ onClose, onCreate, seed }: NewProjectDrawerPr
           </button>
         </div>
 
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_288px]">
-          <div className="flex flex-col gap-3 overflow-y-auto border-r border-bambu-dark-tertiary p-4 scrollbar-hide">
+        {/* Phones: one scrolling column, the rail stacked under the form. */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto scrollbar-hide md:grid-cols-[minmax(0,1fr)_288px]">
+          <div className="flex flex-col gap-3 border-b border-bambu-dark-tertiary p-4 scrollbar-hide md:overflow-y-auto md:border-b-0 md:border-r">
             <Section
               index={1}
               testId="drawer-section-work"
@@ -804,7 +805,7 @@ export function NewProjectDrawer({ onClose, onCreate, seed }: NewProjectDrawerPr
             </Section>
           </div>
 
-          <div className="flex flex-col gap-4 overflow-y-auto bg-bambu-dark p-4 scrollbar-hide">
+          <div className="flex flex-col gap-4 md:overflow-y-auto bg-bambu-dark p-4 scrollbar-hide">
             <div>
               <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-bambu-gray">
                 {t('aito.railSummary')}

@@ -1114,6 +1114,14 @@ export default {
     backlogDays_one: '≈ {{days}} 日（プリンター {{count}} 台）',
     backlogDays_other: '≈ {{days}} 日（プリンター {{count}} 台）',
     backlogTitle: '受注済み案件の残り印刷時間を、プリンター台数と計算機の1日あたり稼働時間で割った値',
+    backlogFormula: '{{hours}} 時間 ÷ ({{printers}} × {{perPrinter}} 時間) ≈ {{days}} 日',
+    dnd: {
+      instructions: "カードを並べ替えるには、ハンドルでスペースまたはEnterを押し、矢印キーで移動してから、もう一度スペースまたはEnterで配置します。Escでキャンセルします。",
+      pickedUp: "{{column}}の{{client}}を持ち上げました。",
+      over: "{{client}}は{{column}}の{{position}}番目の位置にあります。",
+      dropped: "{{client}}を{{column}}の{{position}}番目に配置しました。",
+      cancelled: "移動をキャンセルしました。{{client}}は元の位置に戻りました。",
+    },
     allDone_one: '進行中の案件はありません — 完了した案件 {{count}} 件は「完了を表示」にあります',
     allDone_other: '進行中の案件はありません — 完了した案件 {{count}} 件は「完了を表示」にあります',
     columns: {

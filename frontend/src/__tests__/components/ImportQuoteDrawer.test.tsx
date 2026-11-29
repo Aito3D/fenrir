@@ -81,7 +81,7 @@ beforeEach(() => {
 describe('ImportQuoteDrawer', () => {
   it('focuses the search input on mount, not the panel', async () => {
     render(<ImportQuoteDrawer onClose={vi.fn()} onImport={vi.fn()} />);
-    expect(await screen.findByRole('searchbox')).toHaveFocus();
+    expect(await screen.findByRole('combobox')).toHaveFocus();
   });
 
   it('shows the parsed tasks and pre-fills the description', async () => {
@@ -170,7 +170,7 @@ describe('ImportQuoteDrawer', () => {
     // ...and clicking it selects nothing: the picker stays in list mode (no
     // "Change" card) and no preview tasks ever load.
     await user.click(row);
-    expect(screen.getByRole('searchbox')).toBeInTheDocument();
+    expect(screen.getByRole('combobox')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /change/i })).not.toBeInTheDocument();
     expect(screen.queryByText('Helice grise')).not.toBeInTheDocument();
   });
@@ -294,12 +294,12 @@ describe('ImportQuoteDrawer', () => {
   it('Change returns to the list with the search text intact', async () => {
     const user = userEvent.setup();
     render(<ImportQuoteDrawer onClose={vi.fn()} onImport={vi.fn()} />);
-    await user.type(await screen.findByRole('searchbox'), '2462');
+    await user.type(await screen.findByRole('combobox'), '2462');
     await pickTheQuote(user);
     await screen.findByRole('textbox', { name: /description/i });
 
     await user.click(screen.getByRole('button', { name: /change/i }));
-    expect(await screen.findByRole('searchbox')).toHaveValue('2462');
+    expect(await screen.findByRole('combobox')).toHaveValue('2462');
   });
 
   it('✕ plays the drawer exit, then calls onClose', async () => {
@@ -322,6 +322,6 @@ describe('ImportQuoteDrawer', () => {
     render(<ImportQuoteDrawer onClose={vi.fn()} onImport={vi.fn()} />);
     expect(await screen.findByText(/isn’t connected yet/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /connect zoho books/i })).toBeInTheDocument();
-    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 });

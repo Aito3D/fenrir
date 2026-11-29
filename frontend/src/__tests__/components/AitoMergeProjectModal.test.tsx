@@ -60,6 +60,19 @@ describe('MergeProjectModal', () => {
     expect(screen.getByText('No card matches.')).toBeInTheDocument();
   });
 
+  it('a pick the search hides no longer counts: Merge disables, and comes back with it', async () => {
+    mockBoard();
+    const user = userEvent.setup();
+    render(<MergeProjectModal project={target} onClose={vi.fn()} />);
+    const rows = await screen.findAllByTestId('merge-candidate');
+    await user.click(rows[1]); // Engrenage (ACME)
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeEnabled();
+    await user.type(screen.getByRole('searchbox'), 'pacific');
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeDisabled();
+    await user.clear(screen.getByRole('searchbox'));
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeEnabled();
+  });
+
   it('merges the picked card into this one and closes', async () => {
     const merges = mockBoard();
     const user = userEvent.setup();

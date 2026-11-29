@@ -40,7 +40,7 @@ describe('QuoteResultList', () => {
     render(<QuoteResultList selected={null} onSelect={vi.fn()} onClear={vi.fn()} />);
     await screen.findByText('DEV26-2461');
 
-    await user.type(screen.getByRole('searchbox'), '2462');
+    await user.type(screen.getByRole('combobox'), '2462');
     await waitFor(() => expect(screen.queryByText('DEV26-2461')).not.toBeInTheDocument());
     expect(screen.getByText('DEV26-2462')).toBeInTheDocument();
     // One empty-q fetch on mount plus one for the settled term — not one per keystroke.
@@ -53,7 +53,7 @@ describe('QuoteResultList', () => {
     render(<QuoteResultList selected={null} onSelect={onSelect} onClear={vi.fn()} />);
     await screen.findByText('DEV26-2461');
 
-    await user.click(screen.getByRole('searchbox'));
+    await user.click(screen.getByRole('combobox'));
     await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'e2' }));
   });
@@ -76,7 +76,7 @@ describe('QuoteResultList', () => {
 
     // Keyboard path first (a mouse click below would move the highlight):
     // Enter on the highlighted blocked row is refused.
-    await user.click(screen.getByRole('searchbox'));
+    await user.click(screen.getByRole('combobox'));
     await user.keyboard('{ArrowDown}{Enter}');
     expect(onSelect).not.toHaveBeenCalled();
 
@@ -96,7 +96,7 @@ describe('QuoteResultList', () => {
     render(<QuoteResultList selected={quotes[0]} onSelect={vi.fn()} onClear={onClear} />);
 
     expect(screen.getByText(/DEV26-2461/)).toBeInTheDocument();
-    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /change/i }));
     expect(onClear).toHaveBeenCalled();

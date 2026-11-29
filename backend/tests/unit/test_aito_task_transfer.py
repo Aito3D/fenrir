@@ -254,3 +254,57 @@ async def test_a_trashed_card_on_either_side_is_a_404(async_client):
     assert (await _transfer(async_client, source["id"], [ids[0]], live_target["id"])).status_code == 404
     assert (await _transfer(async_client, source["id"], [ids[0]], None)).status_code == 404
     assert await _tasks(async_client, live_target["id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_a_target_trashed_after_the_checks_is_a_409_and_moves_nothing(async_client, monkeypatch):
+    """A concurrent merge or trash landing between the target check and the
+    first write: the claim on the live rows refuses, like merge_project's."""
+    from sqlalchemy import update
+
+    from backend.app.api.routes import aito as aito_routes
+    from backend.app.models.aito_project import AitoProject
+
+    source = await _create_with_tasks(async_client, TASKS)
+    target = await _create_with_tasks(async_client, [{"title": "T", "scan_cost": 1}])
+    ids = [t["id"] for t in await _tasks(async_client, source["id"])]
+    original = aito_routes._get_active_project_or_404
+
+    async def trash_target_after_check(db, project_id):
+        project = await original(db, project_id)
+        if project_id == target["id"]:
+            await db.execute(update(AitoProject).where(AitoProject.id == project_id).values(status="deleted"))
+        return project
+
+    monkeypatch.setattr(aito_routes, "_get_active_project_or_404", trash_target_after_check)
+    resp = await _transfer(async_client, source["id"], [ids[0]], target["id"])
+    assert resp.status_code == 409, resp.text
+    monkeypatch.setattr(aito_routes, "_get_active_project_or_404", original)
+    assert [t["id"] for t in await _tasks(async_client, source["id"])] == ids
+
+
+@pytest.mark.asyncio
+async def test_task_edits_are_refused_while_the_invoice_is_being_raised(async_client, monkeypatch):
+    """`create_invoice` bills the lines Books holds over 10s+ of calls; an edit
+    landing in between must 409 even though quote_invoiced is still False."""
+    from backend.app.api.routes import aito as aito_routes
+
+    source = await _create_with_tasks(async_client, TASKS)
+    task_id = (await _tasks(async_client, source["id"]))[0]["id"]
+    monkeypatch.setattr(aito_routes, "_invoicing", {source["id"]})
+
+    resp = await async_client.patch(f"/api/v1/aito/tasks/{task_id}", json={"scan_cost": 1})
+    assert resp.status_code == 409, resp.text
+    # Done ticks are progress, not content: they still pass, as on an invoiced card.
+    resp = await async_client.patch(f"/api/v1/aito/tasks/{task_id}", json={"scan_done": False})
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_a_huge_task_quantity_is_a_422_not_a_500(async_client):
+    source = await _create_with_tasks(async_client, TASKS)
+    task_id = (await _tasks(async_client, source["id"]))[0]["id"]
+    resp = await async_client.patch(f"/api/v1/aito/tasks/{task_id}", json={"scan_quantity": 2**63})
+    assert resp.status_code == 422, resp.text
+    resp = await async_client.post(f"/api/v1/aito/{source['id']}/tasks", json={"impression_quantity": 100_001})
+    assert resp.status_code == 422, resp.text

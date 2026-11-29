@@ -2562,6 +2562,50 @@ describe('ProjectDetailPanel activity rail', () => {
   });
 });
 
+describe('ProjectDetailPanel read-only and unsaved drafts', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('gives a read-only user plain text: no description editor, no regenerate, no shipping add', () => {
+    render(<ProjectDetailPanel canCreate={false} canUpdate={false} canDelete={false} project={project} onClose={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /edit description/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /regenerate/i })).not.toBeInTheDocument();
+    expect(screen.getByTestId('panel-description')).toHaveTextContent(project.description);
+    expect(screen.queryByRole('button', { name: /add shipping/i })).not.toBeInTheDocument();
+  });
+
+  it('saves a description being typed when the backdrop closes the panel', async () => {
+    const spy = vi.spyOn(api, 'updateAitoProject').mockResolvedValue({ ...project, description: 'Typed' });
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    const { container } = render(
+      <ProjectDetailPanel canCreate canUpdate canDelete project={project} onClose={onClose} onDelete={vi.fn()} />,
+    );
+    await user.click(screen.getByRole('button', { name: /edit description/i }));
+    const box = screen.getAllByRole('textbox').find((el) => el.tagName === 'TEXTAREA')!;
+    await user.clear(box);
+    await user.type(box, 'Typed');
+    const backdrop = container.querySelector('[role="dialog"]')!.parentElement!;
+    fireEvent.mouseDown(backdrop);
+    expect(onClose).toHaveBeenCalled();
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(12, expect.objectContaining({ description: 'Typed' })));
+  });
+
+  it('keeps the panel open on a backdrop press while a shipping draft is open', async () => {
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    const { container } = render(
+      <ProjectDetailPanel canCreate canUpdate canDelete project={project} onClose={onClose} onDelete={vi.fn()} />,
+    );
+    await user.click(screen.getByRole('button', { name: /add shipping/i }));
+    const backdrop = container.querySelector('[role="dialog"]')!.parentElement!;
+    fireEvent.mouseDown(backdrop);
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /cancel/i }));
+    fireEvent.mouseDown(backdrop);
+    expect(onClose).toHaveBeenCalled();
+  });
+});
+
 describe('ProjectDetailPanel footer', () => {
   it('has no close button — outside-click and Escape are the ways out', () => {
     show();
@@ -4493,9 +4537,16 @@ describe('ProjectDetailPanel footer: constant height and a status caption', () =
   });
 
   it('shows no caption while Done renders', () => {
-    showWith({ column: 'finish', quote_status: null, client_contacted_at: '2026-09-01T00:00:00' }, false);
-    expect(within(screen.getByTestId('panel-footer')).getByRole('button')).toBeInTheDocument();
+    showWith({ column: 'finish', quote_status: null, client_contacted_at: '2026-09-01T00:00:00' });
+    expect(within(screen.getByTestId('panel-footer')).getAllByRole('button').length).toBeGreaterThan(0);
     expect(caption()).not.toBeInTheDocument();
+  });
+
+  // The Done move is a column PATCH behind AITO_UPDATE: a reader gets the caption, not a hold that 403s.
+  it('offers no Done hold to a read-only user', () => {
+    showWith({ column: 'finish', quote_status: null, client_contacted_at: '2026-09-01T00:00:00' }, false);
+    expect(within(screen.getByTestId('panel-footer')).queryByRole('button')).not.toBeInTheDocument();
+    expect(caption()).toBeInTheDocument();
   });
 });
 

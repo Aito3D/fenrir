@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { DndContext, DragOverlay, MeasuringStrategy, closestCorners, type DropAnimation } from '@dnd-kit/core';
+import { DndContext, DragOverlay, closestCorners, type Announcements, type DropAnimation, type UniqueIdentifier } from '@dnd-kit/core';
 import { AlertTriangle, Archive, BarChart3, FileInput, Kanban, Loader2, Plus, Trash2 } from 'lucide-react';
 import { Button } from '../components/Button';
 import { useAuth } from '../contexts/AuthContext';
@@ -23,7 +23,7 @@ import { clientFieldsFromDraft } from '../utils/clientDraft';
 import type { ClientDraft } from '../utils/clientDraft';
 import type { TaskDraft } from '../utils/taskDraft';
 import type { ShippingDraft } from '../utils/shippingDraft';
-import { matchesSearch } from '../utils/aitoSearch';
+import { isPendingQuery, matchesSearch } from '../utils/aitoSearch';
 import { useProjectCodes } from '../components/projects/aito/useProjectCodes';
 import { FollowupStrip } from '../components/aito/FollowupStrip';
 import { followups, type FollowupKey } from '../utils/aitoFollowups';
@@ -49,6 +49,7 @@ import { placeholderProject } from '../utils/aitoOptimistic';
 import { toTaskLike } from '../utils/aitoBoardRules';
 import { PrintBacklogBadge } from '../components/aito/PrintBacklogBadge';
 import { printBacklog } from '../utils/aitoBacklog';
+import { findColumn } from '../utils/aitoBoard';
 import { MobileBoard } from '../components/aito/MobileBoard';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useIsTablet } from '../hooks/useIsTablet';
@@ -194,7 +195,7 @@ export function AitoPage() {
     () => (followup && !isMobile ? new Set(buckets[followup].ids) : null),
     [buckets, followup, isMobile],
   );
-  const filtering = search.trim().length > 0 || followupIds !== null;
+  const filtering = !isPendingQuery(search) || followupIds !== null;
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const { open: openCard, close: closeCard } = useCardMorph(setExpandedId);
   // `?card=41` (an inbox row's link, or the card menu's "Copy link"). Acted
@@ -329,6 +330,36 @@ export function AitoPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `visible` is rebuilt each render; its real deps are `search`, `followupIds` and `projectCodes`, all listed
     [board, search, followupIds, projectCodes],
   );
+  // Screen-reader narration for the desktop drag, in the UI language and
+  // naming the card's client and column (dnd-kit's defaults are English ids).
+  // A drop only ever lands in the card's own column, so anything else is
+  // announced as no target, and a drop there as a cancel.
+  const dragFacts = (activeId: UniqueIdentifier, overId?: UniqueIdentifier) => {
+    const column = findColumn(board, activeId);
+    const project = column ? board[column].find((p) => p.id === activeId) : undefined;
+    const meta = COLUMNS.find((c) => c.id === column);
+    const overIndex = column && overId !== undefined && findColumn(board, overId) === column
+      ? board[column].findIndex((p) => p.id === overId)
+      : null;
+    return {
+      client: project?.client_name ?? t('aito.noClient'),
+      column: meta ? t(meta.labelKey) : '',
+      position: overIndex === null ? null : overIndex >= 0 ? overIndex + 1 : board[column!].length,
+    };
+  };
+  const dragAnnouncements: Announcements = {
+    onDragStart: ({ active }) => t('aito.dnd.pickedUp', dragFacts(active.id)),
+    onDragOver: ({ active, over }) => {
+      const facts = dragFacts(active.id, over?.id);
+      return facts.position === null ? undefined : t('aito.dnd.over', facts);
+    },
+    onDragEnd: ({ active, over }) => {
+      const facts = dragFacts(active.id, over?.id);
+      return t(facts.position === null ? 'aito.dnd.cancelled' : 'aito.dnd.dropped', facts);
+    },
+    onDragCancel: ({ active }) => t('aito.dnd.cancelled', dragFacts(active.id)),
+  };
+
   const inProduction = ACTIVE_COLUMN_IDS.reduce((sum, id) => sum + board[id].length, 0);
 
   // Leaving the board takes the follow-up filter with it.
@@ -375,8 +406,12 @@ export function AitoPage() {
   // moves when the data lands; the spinner this replaced shared the page's
   // height with the columns and shoved them to the bottom until it left.
   // The status pill only appears after a grace period (see the hook).
-  const pending = aitoQuery.isPending;
-  const loadingStatus = useBoardLoadingStatus(pending && view === 'board');
+  // A failed FIRST fetch counts too: the columns stay dimmed behind the error
+  // block rather than reading as six empty columns. A failed background
+  // refetch keeps the board it already has.
+  const loadFailed = aitoQuery.isError && !aitoQuery.data;
+  const pending = aitoQuery.isPending || loadFailed;
+  const loadingStatus = useBoardLoadingStatus(aitoQuery.isPending && view === 'board');
   const mobileBoard = isMobile && view === 'board';
   const tabletBoard = !isMobile && isTablet && view === 'board';
 
@@ -668,7 +703,7 @@ export function AitoPage() {
       )}
 
       {/* Error state */}
-      {aitoQuery.isError && (
+      {loadFailed && (
         <div className="text-center py-8 animate-rise">
           <AlertTriangle className="w-10 h-10 text-red-400 mx-auto mb-3" />
           <p className="text-white font-medium">{t('aito.loadFailed')}</p>
@@ -682,7 +717,7 @@ export function AitoPage() {
           whole point. A query that matched nothing is not an empty board, and
           a shop whose work is all finished is not a shop with no work. */}
       {/* Not on the phone board: it says "no results" per page itself. */}
-      {!mobileBoard && !tabletBoard && !aitoQuery.isPending && !aitoQuery.isError && view === 'board' && visibleCount === 0 && (
+      {!mobileBoard && !tabletBoard && !pending && view === 'board' && visibleCount === 0 && (
         <div className="text-center py-8 animate-rise">
           <Kanban className="w-10 h-10 text-bambu-gray mx-auto mb-3" />
           {filtering ? (
@@ -801,12 +836,10 @@ export function AitoPage() {
         <DndContext
           sensors={sensors}
           collisionDetection={closestCorners}
-          // `Always`, not the default drag-start-only measuring: a card can
-          // relocate across columns live mid-drag (see the rules engine), which
-          // changes droppable rects while the drag is still in progress —
-          // measuring only at drag-start would collision-detect against stale
-          // rects for the rest of the gesture.
-          measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+          accessibility={{
+            announcements: dragAnnouncements,
+            screenReaderInstructions: { draggable: t('aito.dnd.instructions') },
+          }}
           {...dndHandlers}
         >
           {/* min-h-0 is what lets this shrink inside the flex column: without it
@@ -866,8 +899,9 @@ export function AitoPage() {
         <ImportQuoteDrawer
           onClose={() => setShowImport(false)}
           onImport={({ description, preview }) => {
-            // Closed here, not in onSuccess — same reasoning as createProject.
-            setShowImport(false);
+            // Closed only once the import lands: a refusal (409, quote already
+            // imported) leaves the drawer open with the picked quote, so it is
+            // not lost. The placeholder card still appears behind it at once.
             importMutation.mutate({
               description,
               preview,
@@ -894,7 +928,7 @@ export function AitoPage() {
                 // real one.
                 tasks: preview.tasks.map(toTaskLike),
               }),
-            });
+            }, { onSuccess: () => setShowImport(false) });
           }}
           submitting={importMutation.isPending}
         />
@@ -927,10 +961,10 @@ export function AitoPage() {
           // The panel has already written the seed into the drawer's own
           // storage by the time this fires; all that is left is to get out of
           // the way and mount the drawer, which reads it. Closed without the
-          // card morph (`toCard: false` is the default here): the panel is
-          // not returning to its card, it is handing over to another surface.
+          // card morph (`toCard: false`): the panel is not returning to its
+          // card, it is handing over to another surface.
           onDuplicate={() => {
-            closeCard(expandedProject.id);
+            closeCard(expandedProject.id, { toCard: false });
             setShowModal(true);
           }}
           onDelete={

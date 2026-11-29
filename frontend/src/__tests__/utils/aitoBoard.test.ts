@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  applyCrossColumnMove,
   buildBoard,
   computeMoveTarget,
   emptyBoard,
@@ -8,7 +7,6 @@ import {
   flagRank,
   overdueRank,
   shipsToClient,
-  toOptimisticProjects,
 } from '../../utils/aitoBoard';
 import type { AitoFlag, AitoProject } from '../../api/client';
 
@@ -151,35 +149,15 @@ describe('findColumn', () => {
   });
 });
 
-describe('applyCrossColumnMove', () => {
-  it('inserts the card at the hovered card index', () => {
-    const board = buildBoard([card(1, 'devis', 0), card(2, 'print', 0), card(3, 'print', 1)]);
-    const next = applyCrossColumnMove(board, 1, 3);
-    expect(next.devis.map((p) => p.id)).toEqual([]);
-    expect(next.print.map((p) => p.id)).toEqual([2, 1, 3]);
-  });
-
-  it('appends when hovering the column itself rather than a card', () => {
-    const board = buildBoard([card(1, 'devis', 0), card(2, 'print', 0)]);
-    const next = applyCrossColumnMove(board, 1, 'print');
-    expect(next.print.map((p) => p.id)).toEqual([2, 1]);
-  });
-
-  it('returns the same board reference when the move is within one column', () => {
-    const board = buildBoard([card(1, 'devis', 0), card(2, 'devis', 1)]);
-    expect(applyCrossColumnMove(board, 1, 2)).toBe(board);
-  });
-});
-
 describe('computeMoveTarget', () => {
   it('reports a no-op when a card is released in its own slot', () => {
     const board = buildBoard([card(1, 'devis', 0), card(2, 'devis', 1)]);
-    expect(computeMoveTarget(board, 1, 1, 'devis')).toEqual({ kind: 'noop' });
+    expect(computeMoveTarget(board, 1, 1)).toEqual({ kind: 'noop' });
   });
 
   it('reorders within a column and reports the new position', () => {
     const board = buildBoard([card(1, 'devis', 0), card(2, 'devis', 1), card(3, 'devis', 2)]);
-    const result = computeMoveTarget(board, 1, 3, 'devis');
+    const result = computeMoveTarget(board, 1, 3);
     expect(result.kind).toBe('move');
     if (result.kind !== 'move') return;
     expect(result.column).toBe('devis');
@@ -187,19 +165,8 @@ describe('computeMoveTarget', () => {
     expect(result.board.devis.map((p) => p.id)).toEqual([2, 3, 1]);
   });
 
-  it('still reports a move when the destination index matches the source index', () => {
-    // dragOver already relocated card 1 into print at index 0; it sat at index 0
-    // of devis before. Index is unchanged but the column is not, so this must persist.
-    const board = buildBoard([card(1, 'print', 0), card(2, 'devis', 0)]);
-    const result = computeMoveTarget(board, 1, 1, 'devis');
-    expect(result.kind).toBe('move');
-    if (result.kind !== 'move') return;
-    expect(result.column).toBe('print');
-    expect(result.position).toBe(0);
-  });
-
   it('asks for a resync when the active card is on no column', () => {
-    expect(computeMoveTarget(emptyBoard(), 42, 'devis', 'devis')).toEqual({ kind: 'resync' });
+    expect(computeMoveTarget(emptyBoard(), 42, 'devis')).toEqual({ kind: 'resync' });
   });
 
   it('round-trips through the server when the column holds an urgent card', () => {
@@ -231,7 +198,7 @@ describe('computeMoveTarget', () => {
     expect(board.devis.map((p) => p.id)).toEqual([2, 1, 3, 4]);
 
     // Drag card 4 up onto the slot card 1 occupies on screen (display index 1).
-    const result = computeMoveTarget(board, 4, 1, 'devis');
+    const result = computeMoveTarget(board, 4, 1);
     expect(result.kind).toBe('move');
     if (result.kind !== 'move') return;
     expect(result.position).toBe(1);
@@ -240,18 +207,6 @@ describe('computeMoveTarget', () => {
     // What the server stores must redisplay as what the drag showed.
     const refetched = buildBoard(serverMove(stored, 4, result.column, result.position));
     expect(refetched.devis.map((p) => p.id)).toEqual([2, 4, 1, 3]);
-  });
-});
-
-describe('toOptimisticProjects', () => {
-  it('renumbers positions contiguously from zero and rewrites the column', () => {
-    const board = buildBoard([card(1, 'devis', 5), card(2, 'devis', 9), card(3, 'print', 4)]);
-    const flat = toOptimisticProjects(board);
-    expect(flat).toEqual([
-      expect.objectContaining({ id: 1, column: 'devis', position: 0 }),
-      expect.objectContaining({ id: 2, column: 'devis', position: 1 }),
-      expect.objectContaining({ id: 3, column: 'print', position: 0 }),
-    ]);
   });
 });
 

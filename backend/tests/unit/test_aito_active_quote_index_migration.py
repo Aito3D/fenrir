@@ -277,3 +277,18 @@ async def test_a_concurrent_restore_race_on_the_index_is_a_409_not_a_500(migrate
         await aito_routes.restore_project(project_id=first.id, db=migrated_session, current_user=None)
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == aito_routes._DUPLICATE_QUOTE_DETAIL
+
+
+def test_the_race_matcher_knows_both_sqlite_and_postgres_messages():
+    from backend.app.api.routes.aito import _is_duplicate_active_quote_error
+
+    def err(message):
+        return IntegrityError("INSERT", {}, Exception(message))
+
+    assert _is_duplicate_active_quote_error(err("UNIQUE constraint failed: aito_projects.quote_id"))
+    assert _is_duplicate_active_quote_error(
+        err('duplicate key value violates unique constraint "uq_aito_project_active_quote"')
+    )
+    assert not _is_duplicate_active_quote_error(
+        err('duplicate key value violates unique constraint "aito_events_zoho_comment_id_key"')
+    )

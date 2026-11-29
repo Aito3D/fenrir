@@ -112,6 +112,10 @@ export interface TaskEditorProps {
    *  is the normal flow. The detail panel passes `project.quote_invoiced`;
    *  the create drawer has no invoice and passes nothing. */
   locked?: boolean;
+  /** False hides every edit pencil and never opens a form: PATCH
+   *  /tasks/{task_id} enforces AITO_UPDATE. Absent, not disabled — the same
+   *  treatment as `canCreate`/`canDelete`. Ticks are gated by `canTick`. */
+  canEdit?: boolean;
   /** The Aito order these tasks belong to — passed straight to each `TaskRow`
    *  (see its own prop doc). The detail panel passes it; the drawer doesn't. */
   orderId?: number;
@@ -137,6 +141,7 @@ export function TaskEditor({
   canDelete = true,
   onReorder,
   locked = false,
+  canEdit = true,
   orderId,
 }: TaskEditorProps) {
   const { t } = useTranslation();
@@ -204,6 +209,7 @@ export function TaskEditor({
   // body), never a form whose every field would have to be disabled.
   const isEditing = (task: TaskDraft) =>
     !locked &&
+    canEdit &&
     (effectiveEditingKey === rowKey(task) || (effectiveEditingKey === null && taskSteps(task).length === 0));
 
   // A stepless row is auto-edited by `isEditing` above, not by holding
@@ -293,7 +299,7 @@ export function TaskEditor({
                 // without it would only get a 403 from DELETE /tasks/{task_id}.
                 onRemove: value.length > minRows && !pending && canDelete ? () => onRemove(index) : undefined,
                 editing: isEditing(task),
-                onToggleEdit: () => {
+                onToggleEdit: !canEdit ? undefined : () => {
                   if (collapsed) {
                     // Pencil on a collapsed row: open it AND force edit ON —
                     // a plain toggle could flip an already-editing key OFF

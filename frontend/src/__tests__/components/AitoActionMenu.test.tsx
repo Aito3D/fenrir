@@ -36,6 +36,24 @@ describe('ActionMenu', () => {
     expect(screen.getByRole('menuitem', { name: /Show done/ })).toHaveTextContent('153');
   });
 
+  it('arrow keys, Home and End move between the rows, wrapping', () => {
+    setup();
+    const menu = screen.getByRole('menu', { name: 'More options' });
+    const [done, trash] = screen.getAllByRole('menuitem');
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(done).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(trash).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(done).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'ArrowUp' });
+    expect(trash).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'Home' });
+    expect(done).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'End' });
+    expect(trash).toHaveFocus();
+  });
+
   it('selecting an item runs it and closes', async () => {
     const user = userEvent.setup();
     const { onTrash, onClose } = setup();

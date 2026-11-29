@@ -1114,6 +1114,14 @@ export default {
     backlogDays_one: '≈ {{days}} gg su {{count}} stampante',
     backlogDays_other: '≈ {{days}} gg su {{count}} stampanti',
     backlogTitle: 'Tempo di stampa ancora dovuto sui lavori accettati, diviso per le tue stampanti e le ore giornaliere del calcolatore',
+    backlogFormula: '{{hours}} h ÷ ({{printers}} × {{perPrinter}} h) ≈ {{days}} gg',
+    dnd: {
+      instructions: "Per riordinare una scheda, premi Spazio o Invio sulla sua maniglia, spostala con le frecce, poi premi di nuovo Spazio o Invio per rilasciarla, o Esc per annullare.",
+      pickedUp: "{{client}} presa in {{column}}.",
+      over: "{{client}} sopra la posizione {{position}} di {{column}}.",
+      dropped: "{{client}} rilasciata nella posizione {{position}} di {{column}}.",
+      cancelled: "Spostamento annullato. {{client}} è tornata al suo posto.",
+    },
     allDone_one: 'Niente in produzione — {{count}} progetto completato si trova in «Mostra completati»',
     allDone_other: 'Niente in produzione — {{count}} progetti completati si trovano in «Mostra completati»',
     columns: {

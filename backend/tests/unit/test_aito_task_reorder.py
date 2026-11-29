@@ -87,17 +87,16 @@ async def test_reorder_wakes_the_quote_sync_worker(async_client):
 
 
 @pytest.mark.asyncio
-async def test_reorder_never_touches_an_unmanaged_project(async_client):
-    """An imported legacy card's quote belongs to Zoho, not to this feature:
+async def test_reorder_never_touches_an_unmanaged_project(async_client, db_session):
+    """A legacy card's quote belongs to Zoho, not to this feature:
     reordering its tasks must reorder the LIST but never queue a quote push."""
+    from backend.app.models.aito_project import AitoProject
     from backend.app.services import aito_quote_sync
 
-    seeded = await async_client.post(
-        "/api/v1/aito/import",
-        json={"projects": [{"description": "Legacy", "column": "devis", "position": 0}]},
-    )
-    assert seeded.status_code == 201
-    project_id = seeded.json()[0]["id"]
+    legacy = AitoProject(description="Legacy", board_column="devis", position=0, quote_sync_state="unmanaged")
+    db_session.add(legacy)
+    await db_session.commit()
+    project_id = legacy.id
     for i in range(2):
         r = await async_client.post(f"/api/v1/aito/{project_id}/tasks", json={"scan_cost": 100 + i})
         assert r.status_code == 201

@@ -4,7 +4,7 @@ import { Check, Copy, Pencil, Phone, Plane, Trash2 } from 'lucide-react';
 import { ShippingFields } from './ShippingFields';
 import { HoldButton } from './HoldButton';
 import { SHIPPING_HEADER_CELL, ShippingLabelButton } from './ShippingLabelButton';
-import { CopyableValue } from './ProjectDetailPanel';
+import { CopyableValue } from './CopyableValue';
 import { emptyShippingDraft, islandLabel, isShippingComplete, shippingPayload } from '../../utils/shippingDraft';
 import type { ShippingDraft } from '../../utils/shippingDraft';
 import { formatPhoneDisplay, parsePhone } from '../../utils/clientDraft';
@@ -66,9 +66,17 @@ export function ShippingCard({
   project,
   currency,
   onWrite,
+  canUpdate = true,
+  onDirtyChange,
 }: {
   project: AitoProject;
   currency: string;
+  /** PATCH /{id} enforces AITO_UPDATE: without it the card is read-only —
+   *  no add, edit, remove or LTA field. */
+  canUpdate?: boolean;
+  /** Told when the Add/Edit form opens (true) and closes (false), so the
+   *  panel's backdrop does not drop an open draft. Must be stable. */
+  onDirtyChange?: (dirty: boolean) => void;
   /** Told when this card issues a write, so the panel's close sync knows the
    *  quote owes Books a push. The shipment is a quote LINE (see
    *  aito_quote_export.build_line_items), so attaching or detaching one
@@ -156,6 +164,11 @@ export function ShippingCard({
   // forever.
   const editVersionRef = useRef<number | undefined>(undefined);
 
+  useEffect(() => {
+    onDirtyChange?.(editing);
+  }, [editing, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
   const openAdd = () => {
     const { countryCode, nationalNumber } = parsePhone(project.client_phone ?? '');
     setDraft(
@@ -233,7 +246,7 @@ export function ShippingCard({
 
   if (project.shipping_island === null && !editing) {
     // An invoiced quote is locked: the server refuses a shipment the invoice would not bill.
-    if (project.quote_invoiced) return null;
+    if (project.quote_invoiced || !canUpdate) return null;
     return (
       <button
         type="button"
@@ -268,7 +281,7 @@ export function ShippingCard({
         {!editing && (
           <div className="ml-auto flex items-center gap-0.5">
             <ShippingLabelButton project={project} />
-            <button
+            {canUpdate && <button
               type="button"
               onClick={openEdit}
               aria-label={t('aito.shippingEdit')}
@@ -276,8 +289,8 @@ export function ShippingCard({
               className={SHIPPING_HEADER_CELL}
             >
               <Pencil className="h-3.5 w-3.5" />
-            </button>
-            {!project.quote_invoiced && <HoldButton
+            </button>}
+            {canUpdate && !project.quote_invoiced && <HoldButton
               onHold={remove}
               durationMs={500}
               disabled={shippingMutation.isPending}
@@ -345,6 +358,11 @@ export function ShippingCard({
           </dd>
           <dt className="text-bambu-gray">{t('aito.shippingLta')}</dt>
           <dd className="flex min-w-0 items-center justify-end gap-0.5">
+            {!canUpdate ? (
+              <span data-testid="shipping-lta-readonly" className="min-w-0 truncate text-right text-white">
+                {project.shipping_lta ?? '—'}
+              </span>
+            ) : (
             <input
               type="text"
               value={ltaDraft}
@@ -365,6 +383,7 @@ export function ShippingCard({
               // facts look like a form.
               className={`min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-right text-sm text-white placeholder:text-bambu-gray/60 hover:border-bambu-dark-tertiary focus:border-sky-400/40 disabled:opacity-50 ${focusRingCls}`}
             />
+            )}
             {project.shipping_lta && (
               <button
                 type="button"

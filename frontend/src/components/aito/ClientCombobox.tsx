@@ -70,6 +70,9 @@ export function ClientCombobox({ clientName, onSelect, onCreateNew, onReset, sho
     stopEditing();
   };
 
+  const listShown = open && !contactsQuery.isFetching && !contactsQuery.isError && results.length > 0;
+  const activeContact = listShown ? results[highlightedIndex] : undefined;
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (!open) return;
     if (e.key === 'ArrowDown') {
@@ -105,6 +108,8 @@ export function ClientCombobox({ clientName, onSelect, onCreateNew, onReset, sho
             autoComplete="off"
             aria-expanded={open}
             aria-autocomplete="list"
+            aria-controls={listShown ? 'aito-client-results' : undefined}
+            aria-activedescendant={activeContact ? `aito-client-option-${activeContact.id}` : undefined}
             value={editing ? rawQuery : clientName}
             onFocus={(e) => {
               setEditing(true);
@@ -122,7 +127,6 @@ export function ClientCombobox({ clientName, onSelect, onCreateNew, onReset, sho
           />
           {open && (
             <div
-              role="listbox"
               onMouseDown={(e) => e.preventDefault()}
               className="absolute z-50 left-0 right-0 mt-1 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg shadow-lg max-h-64 overflow-y-auto animate-slide-up scrollbar-hide"
             >
@@ -138,28 +142,33 @@ export function ClientCombobox({ clientName, onSelect, onCreateNew, onReset, sho
               {!contactsQuery.isFetching && !contactsQuery.isError && results.length === 0 && (
                 <div className="px-3 py-2 text-sm text-bambu-gray">{t('aito.noResults')}</div>
               )}
-              {!contactsQuery.isFetching &&
-                !contactsQuery.isError &&
-                results.map((contact, index) => (
-                  <button
-                    key={contact.id}
-                    type="button"
-                    role="option"
-                    aria-selected={index === highlightedIndex}
-                    onMouseEnter={() => setHighlightedIndex(index)}
-                    onClick={() => pick(contact)}
-                    className={`w-full px-3 py-2 text-left transition-colors ${
-                      index === highlightedIndex ? 'bg-bambu-dark-tertiary' : 'hover:bg-bambu-dark-tertiary'
-                    }`}
-                  >
-                    <p className="text-sm text-white truncate">{contact.name}</p>
-                    {(contact.company_name || contact.phone || contact.mobile) && (
-                      <p className="text-xs text-bambu-gray truncate">
-                        {[contact.company_name, contact.mobile || contact.phone].filter(Boolean).join(' · ')}
-                      </p>
-                    )}
-                  </button>
-                ))}
+              {/* The listbox wraps the option rows only; the status rows and
+                  "Create client" sit beside it. */}
+              {listShown && (
+                <div id="aito-client-results" role="listbox" aria-label={t('aito.client')}>
+                  {results.map((contact, index) => (
+                    <button
+                      key={contact.id}
+                      id={`aito-client-option-${contact.id}`}
+                      type="button"
+                      role="option"
+                      aria-selected={index === highlightedIndex}
+                      onMouseEnter={() => setHighlightedIndex(index)}
+                      onClick={() => pick(contact)}
+                      className={`w-full px-3 py-2 text-left transition-colors ${
+                        index === highlightedIndex ? 'bg-bambu-dark-tertiary' : 'hover:bg-bambu-dark-tertiary'
+                      }`}
+                    >
+                      <p className="text-sm text-white truncate">{contact.name}</p>
+                      {(contact.company_name || contact.phone || contact.mobile) && (
+                        <p className="text-xs text-bambu-gray truncate">
+                          {[contact.company_name, contact.mobile || contact.phone].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
               {onCreateNew && (
                 <button
                   type="button"
@@ -182,6 +191,8 @@ export function ClientCombobox({ clientName, onSelect, onCreateNew, onReset, sho
           aria-label={t('aito.resetToDefaultClient')}
           title={t('aito.resetToDefaultClient')}
           onClick={onReset}
+          tabIndex={showReset ? undefined : -1}
+          aria-hidden={showReset ? undefined : true}
           // Space is reserved at all times so revealing the control never
           // shifts the row.
           className={`p-2 rounded-md text-bambu-gray hover:text-white hover:bg-bambu-dark-tertiary transition-opacity ${focusRingCls} ${

@@ -41,6 +41,30 @@ describe('ShippingCard', () => {
     expect(screen.queryByText(/^shipping$/i)).not.toBeInTheDocument();
   });
 
+  // PATCH /{id} enforces AITO_UPDATE: a reader sees the shipment and nothing to change it with.
+  it('is read-only without canUpdate', () => {
+    render(<ShippingCard project={{ ...shipped, shipping_lta: 'LTA-1' } as AitoProject} currency="XPF" canUpdate={false} />);
+    expect(screen.getByText('Jean-Pierre DUPONT')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /edit shipping/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /remove shipping/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByTestId('shipping-lta-readonly')).toHaveTextContent('LTA-1');
+  });
+
+  it('offers no add button without canUpdate', () => {
+    render(<ShippingCard project={unshipped} currency="XPF" canUpdate={false} />);
+    expect(screen.queryByRole('button', { name: /add shipping/i })).not.toBeInTheDocument();
+  });
+
+  it('reports its open draft so the panel keeps it', async () => {
+    const onDirtyChange = vi.fn();
+    render(<ShippingCard project={shipped} currency="XPF" onDirtyChange={onDirtyChange} />);
+    await userEvent.click(screen.getByRole('button', { name: /edit shipping/i }));
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    await userEvent.click(screen.getByRole('button', { name: /cancel/i }));
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+  });
+
   // Add seeds the recipient from the project's client, exactly as the create
   // drawer seeds itself from its client draft — the panel used to open this
   // form blank and make the operator retype a name and a number the panel

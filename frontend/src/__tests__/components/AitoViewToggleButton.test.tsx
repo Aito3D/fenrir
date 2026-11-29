@@ -10,7 +10,6 @@ describe('ViewToggleButton', () => {
     const onToggle = vi.fn();
     const { rerender } = render(<ViewToggleButton iconOnly active={false} onToggle={onToggle} icon={Trash2} label="Trash" />);
     const btn = screen.getByRole('button', { name: 'Trash' });
-    expect(btn).toHaveAttribute('aria-pressed', 'false');
     expect(btn).toHaveAttribute('title', 'Trash');
     expect(btn).not.toHaveTextContent('Trash');
     await userEvent.setup().click(btn);
@@ -18,7 +17,9 @@ describe('ViewToggleButton', () => {
 
     rerender(<ViewToggleButton iconOnly active onToggle={onToggle} icon={Trash2} label="Trash" />);
     const back = screen.getByRole('button', { name: 'Back to board' });
-    expect(back).toHaveAttribute('aria-pressed', 'true');
+    // No aria-pressed: the name itself flips, and a pressed "Back to board"
+    // would read as two states at once.
+    expect(back).not.toHaveAttribute('aria-pressed');
     expect(screen.queryByRole('button', { name: 'Trash' })).not.toBeInTheDocument();
   });
 

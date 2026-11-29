@@ -52,9 +52,10 @@ export function useTerminalPoll(
 }
 
 /** Writes a settled (no longer open) terminal payment into the board cache
- *  and invalidates the three queries that depend on it — the invoice's own
- *  balance, the project's event log, and the board row's own snapshot
- *  fields. Shared by `TerminalPaymentModal` (while it is open) and
+ *  and invalidates the queries that depend on it — the invoice's own
+ *  balance, the project's event log, the board row's own snapshot fields,
+ *  and the retainers / deposits a payment can change. Shared by
+ *  `TerminalPaymentModal` (while it is open) and
  *  `PaymentBlock` (which polls its own charge in flight even with the modal
  *  closed — see its doc), so the two settle paths can never drift apart. */
 export function settleTerminalPaymentInCache(
@@ -67,4 +68,6 @@ export function settleTerminalPaymentInCache(
   queryClient.invalidateQueries({ queryKey: ['aito-projects'] });
   queryClient.invalidateQueries({ queryKey: ['aito-invoice', projectId] });
   queryClient.invalidateQueries({ queryKey: ['aito-events', projectId] });
+  queryClient.invalidateQueries({ queryKey: ['aito-retainers', projectId] });
+  queryClient.invalidateQueries({ queryKey: ['aito-invoice-deposits', projectId] });
 }

@@ -56,7 +56,6 @@ export function TransferClientModal({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
-  const { closing, requestClose, dialogRef } = useDismissableDialog(onClose, { animationMs: MODAL_OUT_MS });
   const [draft, setDraft] = useState<ClientDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The company whose person list answered empty or failed: nothing will be
@@ -95,6 +94,10 @@ export function TransferClientModal({
     onError: (err) => {
       setError(err instanceof ApiError ? err.message : t('aito.transferError'));
     },
+  });
+  const { closing, requestClose, dialogRef } = useDismissableDialog(onClose, {
+    animationMs: MODAL_OUT_MS,
+    busy: transfer.isPending,
   });
 
   // Picking the card's own client would be a server no-op: nothing to confirm.

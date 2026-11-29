@@ -7,7 +7,6 @@ import {
   useSensor,
   useSensors,
   type DragEndEvent,
-  type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
@@ -17,12 +16,10 @@ import { useBoardSync } from './useBoardSync';
 import {
   COLUMN_IDS,
   allowedColumns,
-  applyCrossColumnMove,
   buildBoard,
   computeMoveTarget,
   emptyBoard,
   findColumn,
-  toOptimisticProjects,
   type Board,
   type ColumnId,
 } from '../utils/aitoBoard';
@@ -133,9 +130,9 @@ export function useBoardDrag(projects: AitoProject[] | undefined) {
   );
 
   // animate-rise is an entrance, not a move. Track which ids were on the board
-  // as of the last commit: an id that was already there is relocating, so a
-  // cross-column drag — which remounts the card under a new parent — must not
-  // replay its entrance. A card restored from the trash left the board and
+  // as of the last commit: an id that was already there is relocating (a
+  // server-side column change remounts the card under a new parent) and must
+  // not replay its entrance. A card restored from the trash left the board and
   // comes back, so it correctly animates again. Read-only during render;
   // updated post-commit so StrictMode's double-invoke cannot consume it.
   const presentIds = useRef<Set<number>>(new Set());
@@ -145,16 +142,9 @@ export function useBoardDrag(projects: AitoProject[] | undefined) {
     presentIds.current = new Set(COLUMN_IDS.flatMap((col) => board[col].map((project) => project.id)));
   }, [board]);
 
-  // Tracks the column the card started in so dragEnd can tell a real
-  // cross-column relocation (already applied live by dragOver) apart from a
-  // plain click-drag-release back into the same slot — the latter must not
-  // fire a PATCH.
-  const dragOriginColumnRef = useRef<ColumnId | null>(null);
-
   const handleDragStart = ({ active }: DragStartEvent) => {
     setActiveId(active.id as number);
     const originColumn = findColumn(board, active.id) ?? null;
-    dragOriginColumnRef.current = originColumn;
     const card = originColumn ? board[originColumn].find((p) => p.id === (active.id as number)) ?? null : null;
     setAllowedDropColumns(card ? allowedColumns(card) : null);
   };
@@ -165,8 +155,7 @@ export function useBoardDrag(projects: AitoProject[] | undefined) {
   // sits in. `over.id` can therefore resolve to a card that lives in a
   // disallowed column just as easily as to a column background, so the gate
   // has to live here too, resolving the destination the same way the move
-  // path (computeMoveTarget/applyCrossColumnMove) already does via
-  // `findColumn`. A card's own column is always in `allowedDropColumns`
+  // path (computeMoveTarget) already does via `findColumn`. A card's own column is always in `allowedDropColumns`
   // (allowedColumns() guarantees it), so reordering within it is never
   // blocked by this check.
   const isDropAllowed = (overId: string | number) => {
@@ -175,37 +164,23 @@ export function useBoardDrag(projects: AitoProject[] | undefined) {
     return destination === undefined || allowedDropColumns.includes(destination);
   };
 
-  // Cross-column moves happen live during dragOver so the destination column
-  // opens a slot under the pointer (Trello-style), not only on drop.
-  const handleDragOver = ({ active, over }: DragOverEvent) => {
-    if (!over) return;
-    if (!isDropAllowed(over.id)) return;
-    setBoard((prev) => applyCrossColumnMove(prev, active.id as number, over.id));
-  };
-
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     setActiveId(null);
-    const originColumn = dragOriginColumnRef.current;
-    dragOriginColumnRef.current = null;
 
-    // Dropped outside any droppable: dragOver may already have relocated the
-    // card locally with nothing to persist it, so resync rather than desync.
-    // Skipped while a move is pending — see onSettled for why.
+    // Dropped outside any droppable: nothing moved, so nothing to persist.
     if (!over) {
       setAllowedDropColumns(null);
-      resyncIfIdle(queryClient);
       return;
     }
 
-    // dragOver already refused to relocate a disallowed drop, so the board
-    // still holds the pre-drag layout here — nothing to persist and nothing
-    // to resync. Checked against the CURRENT allowedDropColumns, still in
+    // A disallowed drop: the board still holds the pre-drag layout here —
+    // nothing to persist and nothing to resync. Checked against the CURRENT allowedDropColumns, still in
     // scope until the clear below takes effect on the next render.
     const dropAllowed = isDropAllowed(over.id);
     setAllowedDropColumns(null);
     if (!dropAllowed) return;
 
-    const result = computeMoveTarget(board, active.id as number, over.id, originColumn);
+    const result = computeMoveTarget(board, active.id as number, over.id);
     if (result.kind === 'resync') {
       // Skipped while a move is pending — see onSettled for why.
       resyncIfIdle(queryClient);
@@ -216,9 +191,18 @@ export function useBoardDrag(projects: AitoProject[] | undefined) {
     setBoard(result.board);
 
     // Write the new ordering into the cache synchronously, before mutate(), so
-    // the sync effect can never observe the pre-move layout.
+    // the sync effect can never observe the pre-move layout. Patched onto the
+    // CURRENT cache, and only the reordered column's positions: `board` is the
+    // drag-start snapshot, and flattening it whole would revert every change a
+    // peer landed mid-drag.
     const previous = queryClient.getQueryData<AitoProject[]>(['aito-projects']);
-    queryClient.setQueryData<AitoProject[]>(['aito-projects'], toOptimisticProjects(result.board));
+    const positions = new Map(result.board[result.column].map((p, index) => [p.id, index]));
+    queryClient.setQueryData<AitoProject[]>(['aito-projects'], (prev) =>
+      prev?.map((p) => {
+        const position = positions.get(p.id);
+        return position === undefined ? p : { ...p, column: result.column, position };
+      }),
+    );
 
     begin();
     beginMove();
@@ -230,8 +214,8 @@ export function useBoardDrag(projects: AitoProject[] | undefined) {
     });
   };
 
-  // While dragging, highlight the column currently holding the active card
-  // (dragOver moves it live, so this is always the drop destination).
+  // While dragging, highlight the column holding the active card — its own,
+  // the only column it can be dropped into.
   const dropTarget = activeId !== null ? findColumn(board, activeId) : undefined;
 
   return {
@@ -243,16 +227,10 @@ export function useBoardDrag(projects: AitoProject[] | undefined) {
     sensors,
     dndHandlers: {
       onDragStart: handleDragStart,
-      onDragOver: handleDragOver,
       onDragEnd: handleDragEnd,
       onDragCancel: () => {
         setActiveId(null);
         setAllowedDropColumns(null);
-        dragOriginColumnRef.current = null;
-        // A cancelled drag (e.g. Escape) can leave a cross-column dragOver
-        // relocation applied locally with nothing persisted — resync.
-        // Skipped while a move is pending — see onSettled for why.
-        resyncIfIdle(queryClient);
       },
     },
   };

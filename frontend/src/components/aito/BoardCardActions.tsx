@@ -5,6 +5,7 @@ import { CreateInvoiceButton } from './CreateInvoiceButton';
 import { HoldButton } from './HoldButton';
 import { canMarkDone } from './canMarkDone';
 import type { AitoProject } from '../../api/client';
+import { useAuth } from '../../contexts/AuthContext';
 import { useColumnMoveMutation } from '../../hooks/useColumnMoveMutation';
 import { useContactedMutation } from '../../hooks/useContactedMutation';
 import { useQuoteStatusMutation } from '../../hooks/useQuoteStatusMutation';
@@ -26,6 +27,9 @@ export function BoardCardActions({
   cardRef: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
+  // Every control below fires Permission.AITO_UPDATE; same gate as AitoPage's
+  // canUpdate (true for everyone when auth is disabled).
+  const canUpdate = useAuth().hasPermission('aito:update');
   const placeholder = isPlaceholder(project);
 
   // Owned here rather than threaded down from AitoPage: the hook is
@@ -75,6 +79,8 @@ export function BoardCardActions({
   // `contents` until then, so the wrapper is no box at all in the footer's
   // flex row; it only becomes one to carry the rise.
   const arrivalCls = slotArrivedRef.current ? 'inline-flex animate-rise-sm' : 'contents';
+
+  if (!canUpdate) return null;
 
   return (
     <>

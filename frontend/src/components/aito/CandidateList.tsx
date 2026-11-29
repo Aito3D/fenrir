@@ -42,6 +42,13 @@ export function CandidateList({
       </div>
     );
   }
+  if (board.isError) {
+    return (
+      <p role="alert" className="py-8 text-center text-sm text-red-400">
+        {t('aito.loadFailed')}
+      </p>
+    );
+  }
   if (candidates.length === 0) {
     return <p className="py-8 text-center text-sm text-bambu-gray">{t('aito.mergeEmpty')}</p>;
   }

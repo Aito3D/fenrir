@@ -296,7 +296,7 @@ describe('CardView', () => {
         onExpand={vi.fn()}
       />,
     );
-    expect(screen.getByLabelText(/sync/i)).toBeInTheDocument();
+    expect(screen.getByText('Sync failed')).toBeInTheDocument();
   });
 
   it('shows a lock indicator once the quote is invoiced', () => {
@@ -306,7 +306,7 @@ describe('CardView', () => {
         onExpand={vi.fn()}
       />,
     );
-    expect(screen.getByLabelText('Quote invoiced')).toBeInTheDocument();
+    expect(screen.getByText('Quote invoiced')).toBeInTheDocument();
   });
 
   it('calls the same lock a block when nothing was ever billed', () => {
@@ -327,8 +327,8 @@ describe('CardView', () => {
         onExpand={vi.fn()}
       />,
     );
-    expect(screen.getByLabelText('Sync blocked')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Quote invoiced')).not.toBeInTheDocument();
+    expect(screen.getByText('Sync blocked')).toBeInTheDocument();
+    expect(screen.queryByText('Quote invoiced')).not.toBeInTheDocument();
   });
 
   it('shows neither error nor lock indicator when the sync state is idle', () => {
@@ -338,7 +338,7 @@ describe('CardView', () => {
         onExpand={vi.fn()}
       />,
     );
-    expect(screen.queryByLabelText(/sync|facturé|invoiced|locked/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/sync|facturé|invoiced|locked/i)).not.toBeInTheDocument();
   });
 
   it('does not repeat the quote status the column already states', () => {

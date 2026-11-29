@@ -23,7 +23,10 @@ export function quoteDocument(project: AitoProject, depositPct: number, currency
   };
 }
 
-export function invoiceDocument(invoice: AitoInvoice): PaymentDocument {
+/** `fallbackCurrency` (the app's) stands in when Zoho sent no currency code,
+ *  as InvoiceCard does. */
+export function invoiceDocument(invoice: AitoInvoice, fallbackCurrency: string): PaymentDocument {
   const due = Math.ceil(invoice.balance);
-  return { kind: 'invoice', id: invoice.id, number: invoice.number || invoice.id, due: due > 0 ? due : null, currency: invoice.currency_code };
+  const currency = invoice.currency_code || fallbackCurrency;
+  return { kind: 'invoice', id: invoice.id, number: invoice.number || invoice.id, due: due > 0 ? due : null, currency };
 }

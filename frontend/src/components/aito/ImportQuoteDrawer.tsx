@@ -17,6 +17,7 @@ import { useDismissableDialog } from '../../hooks/useDismissableDialog';
 import type { ZohoQuotePreview } from '../../api/client';
 import { SERVICES, summariseTasks, taskCost, toTaskLike } from '../../utils/aitoBoardRules';
 import { useAitoZohoStatus } from '../../hooks/useAitoZohoStatus';
+import { quoteStatusText } from './quoteStatus';
 
 export interface ImportQuoteDrawerProps {
   onClose: () => void;
@@ -189,8 +190,9 @@ export function ImportQuoteDrawer({ onClose, onImport, submitting = false }: Imp
           </button>
         </div>
 
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_288px]">
-          <div className="flex flex-col gap-4 overflow-y-auto border-r border-bambu-dark-tertiary p-4 scrollbar-hide">
+        {/* Phones: one scrolling column, the rail stacked under the form. */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto scrollbar-hide md:grid-cols-[minmax(0,1fr)_288px]">
+          <div className="flex flex-col gap-4 border-b border-bambu-dark-tertiary p-4 scrollbar-hide md:overflow-y-auto md:border-b-0 md:border-r">
             {zohoNotConfigured ? (
               <div>
                 <label className={labelCls}>{t('aito.quoteSearchLabel')}</label>
@@ -234,7 +236,7 @@ export function ImportQuoteDrawer({ onClose, onImport, submitting = false }: Imp
                     <p className="text-xs text-bambu-gray">
                       {[
                         preview.quote.date ? new Date(preview.quote.date + 'T00:00:00').toLocaleDateString(i18n.language) : '',
-                        preview.quote.status,
+                        preview.quote.status ? quoteStatusText(t, preview.quote.status) : '',
                       ]
                         .filter(Boolean)
                         .join(' · ')}
@@ -335,7 +337,7 @@ export function ImportQuoteDrawer({ onClose, onImport, submitting = false }: Imp
             )}
           </div>
 
-          <div className="flex flex-col gap-4 overflow-y-auto bg-bambu-dark p-4 scrollbar-hide">
+          <div className="flex flex-col gap-4 md:overflow-y-auto bg-bambu-dark p-4 scrollbar-hide">
             <div>
               <label htmlFor="aito-import-description" className={labelCls}>
                 {t('aito.productDescription')}
@@ -359,7 +361,7 @@ export function ImportQuoteDrawer({ onClose, onImport, submitting = false }: Imp
                 <span className="font-semibold text-white">{t('aito.projectTotal')}</span>
                 <Money currency={currency} value={projectTotal} className="flex-shrink-0 font-bold text-bambu-green-light" />
               </div>
-              {preview && projectTotal !== preview.quote.total && (
+              {preview && Math.abs(projectTotal - preview.quote.total) >= 0.005 && (
                 <p data-testid="import-total-mismatch" className="text-xs text-bambu-gray">
                   {t('aito.quoteTotals', {
                     project: projectTotal.toLocaleString(i18n.language),

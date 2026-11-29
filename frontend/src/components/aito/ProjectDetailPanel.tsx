@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, Check, Copy, ExternalLink, Eye, History, Loader2, Lock, Mail, Pencil, Phone, Plane, RefreshCw, Undo2, User } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import { Building2, ExternalLink, Eye, History, Lock, Mail, Pencil, Phone, Plane, Undo2, User } from 'lucide-react';
 import { DuplicateReplaceConfirm } from './DuplicateReplaceConfirm';
 import { PanelMenuModals } from './PanelMenuModals';
-import { useDescriptionEditor } from './useDescriptionEditor';
+import { DescriptionCard } from './DescriptionCard';
+import { CopyableValue } from './CopyableValue';
 import { ForceSyncModal } from './ForceSyncModal';
 import { useCardActions } from './useCardActions';
 import { ProjectActionsMenu } from './ProjectActionsMenu';
@@ -61,21 +61,19 @@ import { useLatestProjectEvent } from '../../hooks/useLatestProjectEvent';
 import { usePanelTab } from '../../hooks/usePanelTab';
 import { useProjectTasks } from '../../hooks/useProjectTasks';
 import { useDuplicateProject } from '../../hooks/useDuplicateProject';
-import { api, type AitoEvent, type AitoProject, type AitoProjectUpdate } from '../../api/client';
+import { api, type AitoEvent, type AitoProject } from '../../api/client';
 import { Money } from '../calculator/shared';
 import { ageAnchor, agingColorCls } from '../../utils/aitoAging';
 import { isFinished, shipsToClient } from '../../utils/aitoBoard';
-import { copyTextToClipboard } from '../../utils/clipboard';
 import { elapsedDays, parseUTCDate } from '../../utils/date';
 import { formatMoney, prioritySurcharge } from '../../utils/pricing';
 import { projectTotal } from '../../utils/taskDraft';
-import { applyDescription, applySyncState } from '../../utils/aitoOptimistic';
+import { applySyncState } from '../../utils/aitoOptimistic';
 import { contactNameStandsOut, formatPhoneDisplay, isSocialNetwork } from '../../utils/clientDraft';
 import { islandLabel } from '../../utils/shippingDraft';
-import { focusRingCls, inputCls } from '../formStyles';
+import { focusRingCls } from '../formStyles';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { useProjectPatchMutation } from './useProjectPatchMutation';
 import { settleProject } from './settleProject';
 import { useAitoZohoStatus } from '../../hooks/useAitoZohoStatus';
 import { useAitoShippingServices } from '../../hooks/useAitoShippingServices';
@@ -115,9 +113,6 @@ interface ProjectDetailPanelProps {
   onOpenCard?: (id: number) => void;
 }
 
-// Owned by the description editor — see useDescriptionEditor's own doc.
-type SaveState = ReturnType<typeof useDescriptionEditor>['descState'];
-
 /** The open flags for the dialogs the Stage card's ⋯ menu opens. Plain state
  *  in the panel (a hook, not a child component), so the flags live exactly as
  *  long as the panel and survive the menu that set them. */
@@ -155,84 +150,6 @@ function useProjectWatch(projectId: number) {
   });
   const watching = watchQuery.data?.watching ?? false;
   return { user, watchAvailable, watching };
-}
-
-/** A contact detail that copies itself.
- *
- *  It used to be a `tel:` / `mailto:` link, which on a desktop workshop machine
- *  is a way to hand the number to whatever application once claimed the
- *  protocol — usually nothing, sometimes something unwanted. What the value is
- *  actually FOR is pasting: into a phone, into a mail client that is already
- *  open, into the shop's own paperwork. So the click copies, and does only
- *  that.
- *
- *  `copyTextToClipboard`, not `navigator.clipboard` directly: Fenrir is
- *  normally reached over plain HTTP on a LAN address, where the async clipboard
- *  API does not exist and the helper's textarea fallback is the only path that
- *  works.
- *
- *  The acknowledgement is a check mark for 1.5s — the same dwell
- *  `SaveIndicator` uses below, so the two transient confirmations in this panel
- *  behave alike. A copy that fails leaves the icon alone rather than raising a
- *  toast, which is what `PrinterInfoModal` does with the same helper: the check
- *  mark IS the claim that it worked, so withholding it is the honest report.
- *
- *  Exported for `ShippingCard`, which needs the identical copy-not-link
- *  behaviour for the shipment's recipient phone — the freight desk calls that
- *  number the same way the workshop calls the client's, and a second copy of
- *  this component would be the one place the two could drift. */
-export function CopyableValue({
-  value,
-  display,
-  label,
-  icon: Icon,
-}: {
-  value: string;
-  /** What to render (and announce) instead of `value` — e.g. the dotted
-   *  `(+689) 87.75.56.69` reading of a phone. The copy still delivers `value`:
-   *  the pretty form is for eyes, the canonical form is for pasting. */
-  display?: string;
-  label: string;
-  /** A leading glyph — `Phone` / `Mail` in the header — purely decorative
-   *  (the accessible name is still the label+value pair below), so it needs
-   *  no `aria-hidden` of its own beyond what lucide's icons already carry. */
-  icon?: LucideIcon;
-}) {
-  const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const shown = display ?? value;
-
-  useEffect(() => {
-    if (!copied) return;
-    const id = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(id);
-  }, [copied]);
-
-  return (
-    <button
-      type="button"
-      // The value alone is the name a screen reader would read; this says what
-      // pressing it does, which is the part that is not obvious.
-      aria-label={`${label}: ${shown} — ${t('common.copy')}`}
-      title={copied ? t('common.copied') : t('common.copy')}
-      onClick={async () => {
-        if (await copyTextToClipboard(value)) setCopied(true);
-      }}
-      className="group inline-flex items-center gap-1.5 max-w-full min-w-0 rounded-md text-bambu-gray-light hover:text-bambu-green transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bambu-green/40"
-    >
-      {Icon && <Icon className="w-3.5 h-3.5 flex-shrink-0" />}
-      <span className="truncate">{shown}</span>
-      {copied ? (
-        <Check className="w-3.5 h-3.5 flex-shrink-0 text-bambu-green animate-tick-in" />
-      ) : (
-        // Hinted rather than announced: the row is a definition list of facts,
-        // and a permanent icon on two of them would read as two buttons in a
-        // list of text. It surfaces when the pointer is on the value it
-        // belongs to.
-        <Copy className="w-3.5 h-3.5 flex-shrink-0 opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60 transition-opacity" />
-      )}
-    </button>
-  );
 }
 
 /** Money done over money quoted, as a ring.
@@ -305,6 +222,41 @@ function ValueRing({
       />
     )}
     </span>
+  );
+}
+
+/** The Normal / Priority / Urgent control. In the masthead from md up; below
+ *  md the masthead has no room, so the Record card carries a second one. */
+function PanelPriority({
+  project,
+  canUpdate,
+  surcharge,
+  currency,
+  testId,
+  className,
+}: {
+  project: AitoProject;
+  canUpdate: boolean;
+  surcharge: number;
+  currency: string;
+  testId: string;
+  className: string;
+}) {
+  const priorityMutation = usePriorityMutation(project);
+  // Same lock as the task editor: an invoiced quote is frozen (the server 409s too).
+  const locked = !canUpdate || project.quote_invoiced;
+  return (
+    // No date suggestion here (spec): the panel saves what is clicked.
+    <fieldset disabled={locked} data-testid={testId} className={`${className} disabled:opacity-60`}>
+      <PriorityControl
+        value={project.priority}
+        onChange={(level) => {
+          if (level !== project.priority) priorityMutation.mutate(level);
+        }}
+        surcharge={surcharge}
+        currency={currency}
+      />
+    </fieldset>
   );
 }
 
@@ -404,9 +356,6 @@ function PanelHeader({
   // it, so the stat survives without `canUpdate` — it is only the empty,
   // "Set a date" version of it that would then be offering nothing.
   const showDue = project.column !== 'done' && (canUpdate || project.due_date !== null);
-  const priorityMutation = usePriorityMutation(project);
-  // Same lock as the task editor: an invoiced quote is frozen (the server 409s too).
-  const priorityLocked = !canUpdate || project.quote_invoiced;
   return (
     <div
       // `relative z-[2]` so the cast shadow below paints ONTO the body rather
@@ -448,7 +397,7 @@ function PanelHeader({
             difference between .025em and .08em is the difference between a
             label and a caption. Shared by all four items on this row so they
             cannot drift apart. */}
-        <div className="flex items-center gap-2 mb-0.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 mb-0.5">
           <span className={`${eyebrowCls} text-bambu-gray`}>{t('aito.projectRef', { id: project.id })}</span>
           {watching && (
             <span
@@ -696,17 +645,14 @@ function PanelHeader({
       )}
       {/* Hidden below md like the age stat: the client name has first claim on the width. */}
       <div className="hidden md:block w-px self-stretch bg-bambu-dark-tertiary" />
-      {/* No date suggestion here (spec): the panel saves what is clicked. */}
-      <fieldset disabled={priorityLocked} data-testid="panel-priority" className="hidden md:flex flex-shrink-0 disabled:opacity-60">
-        <PriorityControl
-          value={project.priority}
-          onChange={(level) => {
-            if (level !== project.priority) priorityMutation.mutate(level);
-          }}
-          surcharge={prioritySurchargeAmount}
-          currency={currency}
-        />
-      </fieldset>
+      <PanelPriority
+        project={project}
+        canUpdate={canUpdate}
+        surcharge={prioritySurchargeAmount}
+        currency={currency}
+        testId="panel-priority"
+        className="hidden md:flex flex-shrink-0"
+      />
       <div className="w-px self-stretch bg-bambu-dark-tertiary" />
 
       <div className="flex items-center gap-3 flex-shrink-0">
@@ -748,9 +694,14 @@ function RecordCard({
   project,
   latestEvent,
   canUpdate,
+  prioritySurchargeAmount,
+  currency,
 }: {
   project: AitoProject;
   latestEvent: AitoEvent | undefined;
+  /** For the below-md priority row (see PanelPriority). */
+  prioritySurchargeAmount: number;
+  currency: string;
   /** Gates the tracking-link row, which mints and revokes a public URL. Same
    *  permission the header row gated it on before it moved down here. */
   canUpdate: boolean;
@@ -843,6 +794,14 @@ function RecordCard({
           hairline, under a label, "copy" and "issue a new one" are obvious.
           `flex-wrap` because the unconfigured state adds a Settings link to
           the row, and this rail is narrower than the header ever was. */}
+      <PanelPriority
+        project={project}
+        canUpdate={canUpdate}
+        surcharge={prioritySurchargeAmount}
+        currency={currency}
+        testId="record-priority"
+        className="md:hidden mt-3 border-t border-bambu-dark-tertiary pt-2.5"
+      />
       {canUpdate && (
         <div
           data-testid="record-tracking"
@@ -859,24 +818,6 @@ function RecordCard({
       )}
     </PanelCard>
   );
-}
-
-function SaveIndicator({ state }: { state: SaveState }) {
-  const { t } = useTranslation();
-  if (state === 'saving') return <Loader2 className="w-3.5 h-3.5 text-bambu-gray animate-spin" />;
-  if (state === 'saved' || state === 'leaving') {
-    return (
-      <span
-        className={`flex items-center gap-1 text-xs text-bambu-green ${
-          state === 'leaving' ? 'animate-fade-out-sm' : 'animate-fade-in'
-        }`}
-      >
-        <Check className="w-3.5 h-3.5" />
-        {t('aito.saved')}
-      </span>
-    );
-  }
-  return null;
 }
 
 /** Everything a card cannot fit: the untruncated description, the timestamps
@@ -937,11 +878,6 @@ export function ProjectDetailPanel({
   const openedOnTabRef = useRef(rightTab);
   const tabSwitchedRef = useRef(false);
   if (rightTab !== openedOnTabRef.current) tabSwitchedRef.current = true;
-
-  // A description edit shows immediately.
-  const updateMutation = useProjectPatchMutation(project, (previous, patch: AitoProjectUpdate) =>
-    patch.description !== undefined ? applyDescription(previous, project.id, patch.description) : previous,
-  );
 
   // The Retry control on a card whose sync failed, and the Force sync control
   // on a locked-but-not-invoiced card (see quoteSync.ts's `canForceSync`).
@@ -1004,17 +940,26 @@ export function ProjectDetailPanel({
   // the pencil then, because the sheet took it from there; programmatic
   // focus after a mouse close shows no ring (focus-visible), so a pointer
   // user sees nothing move. A second request during the exit is a no-op.
+  // The pending timer IS the "already closing" flag: a ref, so the timer is
+  // scheduled outside any state updater (StrictMode runs updaters twice).
   const closeClientEdit = useCallback(() => {
-    setClosingClient((already) => {
-      if (already) return already;
-      sheetOutTimer.current = setTimeout(() => {
-        sheetOutTimer.current = null;
-        setEditingClient(false);
-        setClosingClient(false);
-        clientEditButtonRef.current?.focus();
-      }, SHEET_OUT_MS);
-      return true;
-    });
+    if (sheetOutTimer.current !== null) return;
+    setClosingClient(true);
+    sheetOutTimer.current = setTimeout(() => {
+      sheetOutTimer.current = null;
+      setEditingClient(false);
+      setClosingClient(false);
+      clientEditButtonRef.current?.focus();
+    }, SHEET_OUT_MS);
+  }, []);
+  // Open shipping / contact drafts, reported by those children: a backdrop
+  // press (or Escape) must not unmount them with the operator's typing.
+  const draftsDirtyRef = useRef({ shipping: false, client: false });
+  const setShippingDirty = useCallback((dirty: boolean) => {
+    draftsDirtyRef.current.shipping = dirty;
+  }, []);
+  const setClientDirty = useCallback((dirty: boolean) => {
+    draftsDirtyRef.current.client = dirty;
   }, []);
   const onClientSaved = (updated: AitoProject) => {
     settleProject(queryClient, project.id, updated, { refetchBoard: true });
@@ -1089,42 +1034,19 @@ export function ProjectDetailPanel({
   // rather than let the operator start a charge Heimdall can never process.
   const heimdallConfigured = Boolean(settingsQuery.data?.heimdall_base_url);
 
-  // The description card's editor: draft, edit session, clamp measurement,
-  // save indicator and the regenerate action — see the hook's own doc.
-  const {
-    editingDesc,
-    setEditingDesc,
-    draft,
-    setDraft,
-    descExpanded,
-    setDescExpanded,
-    descOverflows,
-    descRef,
-    descState,
-    beginEditDescription,
-    saveDescription,
-    regenerateMutation,
-  } = useDescriptionEditor({
-    project,
-    tasks,
-    updateMutation,
-    markExternalWrite,
-    onRegenerateError: () => showToast(t('aito.summaryFallback'), 'error'),
-  });
-
-  const editingRef = useRef(false);
-  editingRef.current = editingDesc;
+  // The description card owns its editor (see DescriptionCard); while its
+  // textarea is open this holds the save, which the Escape guard and the
+  // backdrop close below read.
+  const descPendingSaveRef = useRef<(() => void) | null>(null);
 
   // The dialog takes focus on mount (it already carries
   // role/aria-modal/aria-label, so focusing it announces the panel by its
   // client name) and Escape closes it — both via the shared hook, see its
-  // doc. `!editingRef.current` guards the Escape path specifically: the
-  // description textarea's own `onKeyDown` (below) already stops propagation
-  // and aborts the edit instead, so in practice this only matters if focus is
-  // ever elsewhere while `editingDesc` is true. The backdrop's `onMouseDown`
-  // deliberately does NOT share this guard — see its own comment below.
+  // doc. Escape is refused while the description is being edited (its
+  // textarea's own Escape abandons the edit first) or a shipping draft is
+  // open; the contact sheet stops its own Escape.
   const { dialogRef } = useDismissableDialog(() => {
-    if (!editingRef.current) onClose();
+    if (!descPendingSaveRef.current && !draftsDirtyRef.current.shipping) onClose();
   });
 
   // Presence: tell everyone we are looking at this card, for exactly as long
@@ -1143,10 +1065,15 @@ export function ProjectDetailPanel({
     <div
       className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 [view-transition-name:aito-backdrop]"
       onMouseDown={(e) => {
-        // Unguarded, unlike the hook's Escape path above: a backdrop click is
-        // an explicit, deliberate dismissal in a way a stray Escape key isn't,
-        // so it closes even mid-edit rather than silently doing nothing.
-        if (e.target === e.currentTarget) onClose();
+        if (e.target !== e.currentTarget) return;
+        // A backdrop click is a deliberate dismissal, so a description edit
+        // is saved rather than refused — explicitly, because the panel can
+        // unmount before the textarea's blur ever fires. An open shipping or
+        // edited contact draft has no save-on-leave, so it keeps the panel up.
+        const { shipping, client } = draftsDirtyRef.current;
+        if (shipping || client) return;
+        descPendingSaveRef.current?.();
+        onClose();
       }}
     >
       <div
@@ -1202,6 +1129,7 @@ export function ProjectDetailPanel({
               onCancel={closeClientEdit}
               triggerRef={clientEditButtonRef}
               closing={closingClient}
+              onDirtyChange={setClientDirty}
               onChangeClient={
                 canUpdate
                   ? () => {
@@ -1320,85 +1248,13 @@ export function ProjectDetailPanel({
               board row carries it. */}
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)_minmax(0,26rem)] gap-4 lg:gap-6 lg:flex-1 lg:min-h-0">
             <div className="space-y-4 min-w-0 lg:min-h-0 lg:overflow-y-auto scrollbar-hide px-5 py-4">
-              <PanelCard
-                title={t('aito.productDescription')}
-                action={
-                  // Violet marks AI actions across Aito (see AiSummaryPanel).
-                  // Icon-only, so title + aria-label carry the name.
-                  <button
-                    type="button"
-                    onClick={() => regenerateMutation.mutate()}
-                    disabled={
-                      regenerateMutation.isPending || descState === 'saving' || editingDesc || tasks.length === 0
-                    }
-                    title={t('aito.regenerate')}
-                    aria-label={t('aito.regenerate')}
-                    className={`-m-1 inline-flex items-center rounded-md p-1 text-violet-300 transition-colors hover:text-violet-200 disabled:opacity-40 ${focusRingCls}`}
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${regenerateMutation.isPending ? 'animate-spin' : ''}`}
-                      aria-hidden="true"
-                    />
-                  </button>
-                }
-              >
-                <div className="flex items-start justify-between gap-2">
-                  {editingDesc ? (
-                    <textarea
-                      autoFocus
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                      onBlur={saveDescription}
-                      maxLength={10000}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') {
-                          // Stop the panel's window-level Escape handler: the first
-                          // Escape abandons the edit, it does not close the panel.
-                          e.stopPropagation();
-                          setDraft(project.description);
-                          setEditingDesc(false);
-                        }
-                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') saveDescription();
-                      }}
-                      rows={5}
-                      className={`${inputCls} resize-none flex-1`}
-                    />
-                  ) : (
-                    <p
-                      ref={descRef}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={t('aito.editDescription')}
-                      onClick={beginEditDescription}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          beginEditDescription();
-                        }
-                      }}
-                      className={`flex-1 text-sm text-white whitespace-pre-wrap break-words cursor-text rounded-md -m-1 p-1 hover:bg-bambu-dark-tertiary/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bambu-green/40 ${
-                        descExpanded ? '' : 'line-clamp-6'
-                      }`}
-                    >
-                      {project.description}
-                    </p>
-                  )}
-                  <SaveIndicator state={descState} />
-                </div>
-                {/* Only when the clamp actually clipped something; a toggle
-                    on a three-line description would be a control that does
-                    nothing. Its own button, not a click on the text — that
-                    already opens the editor. */}
-                {!editingDesc && descOverflows && (
-                  <button
-                    type="button"
-                    onClick={() => setDescExpanded((v) => !v)}
-                    className={`mt-1.5 text-xs text-bambu-green hover:text-bambu-green/80 ${focusRingCls}`}
-                  >
-                    {descExpanded ? t('aito.descriptionShowLess') : t('aito.descriptionShowMore')}
-                  </button>
-                )}
-              </PanelCard>
+              <DescriptionCard
+                project={project}
+                tasks={tasks}
+                canUpdate={canUpdate}
+                markExternalWrite={markExternalWrite}
+                pendingSaveRef={descPendingSaveRef}
+              />
 
               <PanelCard
                 title={t('aito.stageAndWorkLeft')}
@@ -1480,7 +1336,9 @@ export function ProjectDetailPanel({
                 onRowBlur={(task) => {
                   if (task.id !== null) onRowBlur(task.id);
                 }}
-                canTick={project.quote_status === 'accepted'}
+                // Ticks and edits PATCH the task, which enforces AITO_UPDATE.
+                canTick={canUpdate && project.quote_status === 'accepted'}
+                canEdit={canUpdate}
                 pendingUids={pendingTaskUids}
                 showHeader={false}
                 // POST /{project_id}/tasks enforces AITO_CREATE, DELETE
@@ -1555,8 +1413,16 @@ export function ProjectDetailPanel({
                       project={project}
                       latestEvent={latestEvent}
                       canUpdate={canUpdate}
+                      prioritySurchargeAmount={prioritySurchargeAmount}
+                      currency={currency}
                     />
-                    <ShippingCard project={project} currency={currency} onWrite={markExternalWrite} />
+                    <ShippingCard
+                      project={project}
+                      currency={currency}
+                      onWrite={markExternalWrite}
+                      canUpdate={canUpdate}
+                      onDirtyChange={setShippingDirty}
+                    />
                   </>
                 ) : (
                   <ActivityRail source={aitoEventSource(project.id)} showTitle={false} />
@@ -1614,7 +1480,7 @@ export function ProjectDetailPanel({
               the archive once the modal is out of the way (see AitoPage's
               deferred flights), and a Done that left it open never showed
               the card go. */}
-          {live && <ProjectDoneAction project={project} onDone={onClose} />}
+          {live && canUpdate && <ProjectDoneAction project={project} onDone={onClose} />}
           {/* A trashed card has one action left; the others answer 404 until it is back on the board. */}
           {!live && canUpdate && (
             <HoldButton

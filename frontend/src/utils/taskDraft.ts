@@ -391,12 +391,6 @@ export function taskDraftToTaskCreate(t: TaskDraft): AitoTaskCreate {
   };
 }
 
-/** Sums a task's five cost fields, treating a disabled service (null) as 0.
- *
- *  Delegates to the mirrored rule engine rather than re-adding the fields:
- *  this figure has to agree with `TaskSummary.total` in
- *  backend/app/services/aito_board_rules.py, and going through the mirror is
- *  what puts it under the contract fixture instead of under a comment. */
 /** The commercial rounding for a printing unit price: UP to the next multiple
  *  of 50 (123 -> 150, 201 -> 250, 390 -> 400; exact multiples stay put).
  *  Applied to the CALCULATOR's per-piece figure only — a hand-typed cost is
@@ -406,6 +400,12 @@ export function roundUpTo50(value: number): number {
   return Math.ceil(Math.round(value * 100) / 100 / 50) * 50;
 }
 
+/** Sums a task's five cost fields, treating a disabled service (null) as 0.
+ *
+ *  Delegates to the mirrored rule engine rather than re-adding the fields:
+ *  this figure has to agree with `TaskSummary.total` in
+ *  backend/app/services/aito_board_rules.py, and going through the mirror is
+ *  what puts it under the contract fixture instead of under a comment. */
 export function taskTotal(task: TaskDraft): number {
   return summariseTasks([task]).total;
 }

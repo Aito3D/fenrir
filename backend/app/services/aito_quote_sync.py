@@ -2286,7 +2286,7 @@ async def _sync_push(db: AsyncSession, project: AitoProject, project_id: int) ->
             # 'unmanaged'), so restoring — or any later edit — re-enqueues
             # it normally. 'unmanaged' is reserved exclusively for
             # legacy/imported cards this feature must never touch again
-            # (see import_legacy_projects); using it here too would make
+            # (the old legacy import); using it here too would make
             # this project indistinguishable from one of those and
             # permanently block it from ever being marked pending again —
             # which is exactly Critical 1's bug (a trashed, never-quoted

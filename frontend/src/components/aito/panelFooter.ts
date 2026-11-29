@@ -6,14 +6,13 @@ import { offersQuoteAction } from './quoteOffers';
 /** Whether the expanded card's footer renders any action, decided by the
  *  same predicates its three actions use to render themselves away:
  *  CreateInvoiceButton (canCreateInvoice) and QuoteStatusActions (the quote
- *  status offers), both behind AITO_UPDATE, and ProjectDoneAction
- *  (canMarkDone), which is not. */
+ *  status offers), and ProjectDoneAction (canMarkDone) — all three behind
+ *  AITO_UPDATE (the Done move is a column PATCH). */
 export function footerHasAction(project: AitoProject, canUpdate: boolean): boolean {
   // Every other footer action answers 404 on a trashed card: Restore is the one it has.
   if (project.status === 'deleted') return canUpdate;
-  if (canMarkDone(project)) return true;
   if (!canUpdate) return false;
-  return canCreateInvoice(project) || offersQuoteAction(project.quote_status);
+  return canMarkDone(project) || canCreateInvoice(project) || offersQuoteAction(project.quote_status);
 }
 
 /** The quiet caption an empty footer shows instead, most specific first:

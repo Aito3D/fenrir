@@ -18,7 +18,7 @@ export function BoardColumnBody({
   return (
     <>
       {projects.map((project) => (
-        <CompactBoardCard key={project.id} project={project} onExpand={() => onExpandCard(project.id)} />
+        <CompactBoardCard key={project.id} project={project} onExpandCard={onExpandCard} />
       ))}
       {projects.length === 0 &&
         !pending &&

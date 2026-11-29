@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Archive, SearchX, Undo2 } from 'lucide-react';
 import { ArchiveGrid } from './archives/ArchiveGrid';
@@ -28,18 +28,21 @@ import type { AitoProject } from '../../api/client';
  *  Its own component because the restore mutation is per-project, and this is
  *  already the one-per-project layer — the same reason `SortableCard` owns
  *  mark-sent rather than `BoardColumn` owning one mutation per column. */
-function DoneCard({
+const DoneCard = memo(function DoneCard({
   project,
-  onExpand,
+  onExpandCard,
   canUpdate,
 }: {
   project: AitoProject;
-  onExpand: () => void;
+  onExpandCard: (id: number) => void;
   /** POST /{project_id}/restore — well, `moveAitoProject` here, but the same
    *  Permission.AITO_UPDATE guards it — see AitoPage's own doc. */
   canUpdate: boolean;
 }) {
   const { t } = useTranslation();
+  // Stable for the memo here and CardView's: an inline closure per grid
+  // render would re-render every card in the archive.
+  const onExpand = useCallback(() => onExpandCard(project.id), [onExpandCard, project.id]);
   const restore = useColumnMoveMutation(project, 'finish');
   // A card whose restore failed and snapped back. On this wrapper rather than
   // on CardView, matching how the board does it.
@@ -71,7 +74,7 @@ function DoneCard({
       />
     </div>
   );
-}
+});
 
 /** Finished projects, as a grid rather than a column.
  *
@@ -145,7 +148,7 @@ export function DoneGrid({
         projects={visible}
         groupOf={groupOf ?? undefined}
         renderCard={(project) => (
-          <DoneCard project={project} onExpand={() => onExpandCard(project.id)} canUpdate={canUpdate} />
+          <DoneCard project={project} onExpandCard={onExpandCard} canUpdate={canUpdate} />
         )}
       />
     );

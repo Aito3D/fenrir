@@ -289,7 +289,7 @@ export function TabletBoard({
           caption={heading}
           items={[
             ...moreMenuViewItems(t, pending, doneCount, onShowView),
-            { key: 'import', icon: FileInput, label: t('aito.importQuote'), onSelect: onImport },
+            ...(canCreate ? [{ key: 'import', icon: FileInput, label: t('aito.importQuote'), onSelect: onImport }] : []),
           ]}
           onClose={() => closeOverlay(moreRef.current)}
         />

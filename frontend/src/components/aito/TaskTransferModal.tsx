@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MoveRight, Split } from 'lucide-react';
 import { Button } from '../Button';
 import { api, ApiError, type AitoProject } from '../../api/client';
@@ -14,6 +14,7 @@ import { focusRingCls } from '../formStyles';
 import { AitoDialogShell } from './AitoDialogShell';
 import { AitoDialogFooter } from './AitoDialogFooter';
 import { CandidatePicker } from './CandidatePicker';
+import { matchesCandidate, mergeCandidates } from './mergeCandidates';
 import { AITO_SERVICE_LABEL_KEYS, serviceDotCls, taskSteps } from './services';
 
 /** A beat past .animate-modal-out's 150ms — the margin ClientHistoryModal gives. */
@@ -55,11 +56,20 @@ export function TaskTransferModal({
   const currency = useCurrency();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
-  const { closing, requestClose, dialogRef } = useDismissableDialog(onClose, { animationMs: MODAL_OUT_MS });
   const [step, setStep] = useState<'pick-tasks' | 'pick-target'>('pick-tasks');
   const [ticked, setTicked] = useState<ReadonlySet<number>>(() => new Set());
   const [query, setQuery] = useState('');
   const [targetId, setTargetId] = useState<number | null>(null);
+  // The pick only counts while it is still in the list on screen: a search
+  // that hides it must not leave Confirm moving tasks onto an unseen card.
+  // Same key as CandidateList's, so this is served from its cache.
+  const board = useQuery({ queryKey: ['aito-projects'], queryFn: api.getAitoProjects });
+  const target =
+    targetId === null
+      ? null
+      : (mergeCandidates(board.data ?? [], project).find(
+          (p) => p.id === targetId && matchesCandidate(p, query.trim().toLowerCase()),
+        ) ?? null);
   const [error, setError] = useState<string | null>(null);
 
   const savedIds = tasks.flatMap((task) => (task.id === null ? [] : [task.id]));
@@ -103,6 +113,10 @@ export function TaskTransferModal({
       setError(err instanceof ApiError ? err.message : t('aito.transferError'));
     },
   });
+  const { closing, requestClose, dialogRef } = useDismissableDialog(onClose, {
+    animationMs: MODAL_OUT_MS,
+    busy: transfer.isPending,
+  });
 
   const toggle = (id: number) => {
     setError(null);
@@ -141,8 +155,8 @@ export function TaskTransferModal({
           }
         : {
             confirmLabel: t('aito.moveConfirm'),
-            confirmDisabled: targetId === null || savesPending || transfer.isPending,
-            onConfirm: () => targetId !== null && transfer.mutate(targetId),
+            confirmDisabled: target === null || savesPending || transfer.isPending,
+            onConfirm: () => target !== null && transfer.mutate(target.id),
           };
 
   return (

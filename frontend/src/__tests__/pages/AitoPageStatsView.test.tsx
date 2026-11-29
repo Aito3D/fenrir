@@ -49,7 +49,6 @@ describe('AitoPage statistics view', () => {
     expect(trash).not.toHaveTextContent('Trash');
     const stats = screen.getByRole('button', { name: 'Statistics' });
     expect(stats).not.toHaveTextContent('Statistics');
-    expect(stats).toHaveAttribute('aria-pressed', 'false');
 
     await user.click(stats);
     expect(await screen.findByTestId('aito-stats-view')).toBeInTheDocument();
@@ -57,7 +56,7 @@ describe('AitoPage statistics view', () => {
     // The active toggle is the way back. Everything about the live board —
     // search, the archives, creation, the count and the print backlog — is
     // gone; the timeframe selector takes the creation buttons' slot.
-    expect(screen.getByRole('button', { name: 'Back to board' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Back to board' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Trash' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Show done/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();

@@ -3,7 +3,8 @@ import { screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
-import { render } from '../utils';
+import { createTestQueryClient, render } from '../utils';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { ClientEditor } from '../../components/aito/ClientEditor';
 import type { AitoProject } from '../../api/client';
 import i18n from '../../i18n';
@@ -263,6 +264,53 @@ describe('ClientEditor', () => {
     // A press inside the sheet is not an outside press.
     fireEvent.pointerDown(email());
     expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps an edited draft on an outside press, and says so to the panel', async () => {
+    mockZoho();
+    const onCancel = vi.fn();
+    const onDirtyChange = vi.fn();
+    render(<ClientEditor project={project} onSaved={vi.fn()} onCancel={onCancel} onDirtyChange={onDirtyChange} />);
+    await prefilled();
+    // Focus and blur alone is not an edit.
+    fireEvent.blur(firstName());
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+    fireEvent.change(email(), { target: { value: 'new@example.pf' } });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    fireEvent.pointerDown(document.body);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('retries a version conflict against the refreshed board version', async () => {
+    mockZoho();
+    const versions: unknown[] = [];
+    server.use(
+      http.put('/api/v1/aito/:id/client', async ({ request }) => {
+        const body = (await request.json()) as { expected_version: number };
+        versions.push(body.expected_version);
+        if (versions.length === 1) {
+          return HttpResponse.json({ detail: { code: 'version_conflict', message: 'stale' } }, { status: 409 });
+        }
+        return HttpResponse.json({ ...project, version: 10 });
+      }),
+    );
+    const queryClient = createTestQueryClient();
+    const onSaved = vi.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ClientEditor project={project} onSaved={onSaved} onCancel={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await prefilled();
+    // A peer's write already landed on the board (kept: the test client's gcTime is 0).
+    queryClient.setQueryDefaults(['aito-projects'], { gcTime: Infinity });
+    queryClient.setQueryData(['aito-projects'], [{ ...project, version: project.version + 5 }]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: i18n.t('common.save') }));
+    expect(await screen.findByText(i18n.t('aito.editConflict'))).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: i18n.t('common.save') }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(versions).toEqual([project.version, project.version + 5]);
   });
 
   it('plays the exit while closing and stops listening for Escape and outside presses', async () => {

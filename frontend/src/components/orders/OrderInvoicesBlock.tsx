@@ -63,7 +63,7 @@ export function OrderInvoicesBlock({ row, onCreateInvoice, onInvoiceNow, busy = 
     const fetchPdf = () => api.getOrderDocumentPdf(row.id!, kind, id);
     const quote = kind === 'quote';
     return {
-      print: <PdfPrintButton variant="icon" fetchPdf={fetchPdf} label={t(quote ? 'aito.printQuote' : 'aito.printRetainer')} failureMessage={t(quote ? 'aito.printFailed' : 'aito.retainerPrintFailed')} />,
+      print: <PdfPrintButton variant="icon" fetchPdf={fetchPdf} label={t(quote ? 'aito.printQuote' : 'aito.printRetainer')} failureMessage={t(quote ? 'aito.printFailed' : 'aito.retainerPrintFailed')} filename={number} />,
       download: <PdfDownloadButton variant="icon" fetchPdf={fetchPdf} label={t(quote ? 'aito.downloadQuote' : 'aito.downloadRetainer')} filename={number} failureMessage={t(quote ? 'aito.printFailed' : 'aito.retainerPrintFailed')} />,
       send: canEmail ? mailButton(t(quote ? 'aito.sendQuote' : 'aito.sendRetainer'), () => setMailingDoc({ kind, id })) : undefined,
     };
@@ -130,7 +130,7 @@ export function OrderInvoicesBlock({ row, onCreateInvoice, onInvoiceNow, busy = 
                     </button>
                   ) : undefined
                 }
-                print={<PdfPrintButton variant="icon" fetchPdf={fetchPdf} label={t('aito.printInvoice')} failureMessage={t('aito.invoicePrintFailed')} />}
+                print={<PdfPrintButton variant="icon" fetchPdf={fetchPdf} label={t('aito.printInvoice')} failureMessage={t('aito.invoicePrintFailed')} filename={i.number} />}
                 download={<PdfDownloadButton variant="icon" fetchPdf={fetchPdf} label={t('aito.downloadInvoice')} filename={i.number} failureMessage={t('aito.invoicePrintFailed')} />}
                 send={canEmail ? mailButton(t('aito.sendInvoice'), () => setEmailing(i)) : undefined}
               />

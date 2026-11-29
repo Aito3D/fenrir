@@ -138,7 +138,10 @@ export function PaymentLinkDialog({ document, link, onClose, onCreate, onCancel,
     }
   };
 
+  // Done (or leaving): no second link from a click during the exit animation.
+  const createLocked = create.isPending || create.isSuccess || closing;
   const submitCreate = () => {
+    if (createLocked) return;
     setError(null);
     const parsed = parseAmount(amount);
     if (parsed === null) {
@@ -284,7 +287,7 @@ export function PaymentLinkDialog({ document, link, onClose, onCreate, onCancel,
         <Button variant="secondary" onClick={requestClose} className="flex-1" disabled={create.isPending}>
           {t('common.cancel')}
         </Button>
-        <Button onClick={submitCreate} className="flex-1" disabled={create.isPending}>
+        <Button onClick={submitCreate} className="flex-1" disabled={createLocked}>
           {create.isPending ? (
             <>
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />

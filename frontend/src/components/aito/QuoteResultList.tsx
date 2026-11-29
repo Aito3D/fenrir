@@ -5,6 +5,8 @@ import { Search } from 'lucide-react';
 import { api } from '../../api/client';
 import type { ZohoEstimateSummary } from '../../api/client';
 import { Money } from '../calculator/shared';
+import { useCurrency } from '../../hooks/useCurrency';
+import { quoteStatusText } from './quoteStatus';
 import { focusRingCls, inputCls, labelCls } from '../formStyles';
 
 export interface QuoteResultListProps {
@@ -84,9 +86,12 @@ export function QuoteResultList({ selected, onSelect, onClear }: QuoteResultList
     return map;
   }, [boardQuery.data]);
 
+  const appCurrency = useCurrency();
   const results = quotesQuery.data ?? [];
   const pending = rawQuery.trim() !== debouncedQuery;
   const loading = (quotesQuery.isFetching || pending) && results.length === 0;
+  const listOpen = !loading && !quotesQuery.isError && results.length > 0;
+  const activeQuote = listOpen ? results[highlighted] : undefined;
 
   const prefetch = (id: string) =>
     queryClient.prefetchQuery({
@@ -115,12 +120,12 @@ export function QuoteResultList({ selected, onSelect, onClear }: QuoteResultList
             {selected.number} · {selected.customer_name}
           </p>
           <p className="text-xs text-bambu-gray">
-            {[selected.date ? new Date(selected.date + 'T00:00:00').toLocaleDateString(i18n.language) : '', selected.status]
+            {[selected.date ? new Date(selected.date + 'T00:00:00').toLocaleDateString(i18n.language) : '', selected.status ? quoteStatusText(t, selected.status) : '']
               .filter(Boolean)
               .join(' · ')}
           </p>
         </div>
-        <Money currency={selected.currency_code || 'USD'} value={selected.total} className="flex-shrink-0 text-sm text-white" />
+        <Money currency={selected.currency_code || appCurrency} value={selected.total} className="flex-shrink-0 text-sm text-white" />
         <button
           type="button"
           onClick={onClear}
@@ -142,6 +147,11 @@ export function QuoteResultList({ selected, onSelect, onClear }: QuoteResultList
         <input
           id="aito-quote-search"
           type="search"
+          role="combobox"
+          aria-expanded={listOpen}
+          aria-controls={listOpen ? 'aito-quote-results' : undefined}
+          aria-autocomplete="list"
+          aria-activedescendant={activeQuote ? `aito-quote-option-${activeQuote.id}` : undefined}
           autoFocus
           autoComplete="off"
           value={rawQuery}
@@ -189,14 +199,15 @@ export function QuoteResultList({ selected, onSelect, onClear }: QuoteResultList
       {!loading && !quotesQuery.isError && results.length === 0 && (
         <p className="mt-2 p-3 text-sm text-bambu-gray">{t('aito.quoteNoResults')}</p>
       )}
-      {!loading && !quotesQuery.isError && results.length > 0 && (
-        <div role="listbox" aria-label={t('aito.quoteSearchLabel')} className="mt-2 space-y-1.5">
+      {listOpen && (
+        <div id="aito-quote-results" role="listbox" aria-label={t('aito.quoteSearchLabel')} className="mt-2 space-y-1.5">
           {results.map((quote, index) => {
             const importedId = importedBy.get(quote.id);
             const blocked = importedId !== undefined;
             return (
               <button
                 key={quote.id}
+                id={`aito-quote-option-${quote.id}`}
                 type="button"
                 role="option"
                 aria-selected={index === highlighted}
@@ -218,14 +229,14 @@ export function QuoteResultList({ selected, onSelect, onClear }: QuoteResultList
               >
                 <span className="flex items-baseline justify-between gap-2">
                   <span className="truncate text-sm font-semibold text-white">{quote.number}</span>
-                  <Money currency={quote.currency_code || 'USD'} value={quote.total} className="flex-shrink-0 text-xs text-bambu-gray-light" />
+                  <Money currency={quote.currency_code || appCurrency} value={quote.total} className="flex-shrink-0 text-xs text-bambu-gray-light" />
                 </span>
                 <span className="mt-0.5 flex items-baseline justify-between gap-2">
                   <span className="min-w-0 truncate text-xs text-bambu-gray">
                     {[
                       quote.customer_name,
                       quote.date ? new Date(quote.date + 'T00:00:00').toLocaleDateString(i18n.language) : '',
-                      quote.status,
+                      quote.status ? quoteStatusText(t, quote.status) : '',
                     ]
                       .filter(Boolean)
                       .join(' · ')}

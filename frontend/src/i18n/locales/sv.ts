@@ -11427,6 +11427,14 @@ errors: {
     backlogDays_one: '≈ {{days}} d på {{count}} skrivare',
     backlogDays_other: '≈ {{days}} d på {{count}} skrivare',
     backlogTitle: 'Utskriftstid som återstår på accepterade jobb, fördelad på dina skrivare och kalkylatorns dagliga timmar',
+    backlogFormula: '{{hours}} tim ÷ ({{printers}} × {{perPrinter}} tim) ≈ {{days}} dagar',
+    dnd: {
+      instructions: "Om du vill flytta ett kort trycker du på Mellanslag eller Retur på greppet, flyttar det med piltangenterna och trycker på Mellanslag eller Retur igen för att släppa det, eller Escape för att avbryta.",
+      pickedUp: "{{client}} plockades upp i {{column}}.",
+      over: "{{client}} över position {{position}} i {{column}}.",
+      dropped: "{{client}} släpptes på position {{position}} i {{column}}.",
+      cancelled: "Flytten avbröts. {{client}} är tillbaka på sin plats.",
+    },
     allDone_one: 'Inget i produktion — {{count}} avslutat projekt finns under Visa klara',
     allDone_other: 'Inget i produktion — {{count}} avslutade projekt finns under Visa klara',
     columns: {

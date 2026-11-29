@@ -87,6 +87,7 @@ WRITE_ROUTES = [
     ("summarize_project", "post", "/api/v1/aito/summarize", {"tasks": [{"title": "t"}]}),
     ("proofread_field", "post", "/api/v1/aito/proofread", {"text": "bonjour"}),
     ("start_3mf_import", "post", "/api/v1/aito/import-3mf", None),
+    ("cancel_3mf_import", "delete", "/api/v1/aito/import-3mf/1", None),
     ("add_note", "post", f"/api/v1/aito/{_MISSING_ID}/events", {"note": "hello"}),
     ("send_invoice_email", "post", f"/api/v1/aito/{_MISSING_ID}/invoice-email", {"to": "a@b.pf"}),
     (
@@ -101,7 +102,6 @@ WRITE_ROUTES = [
     ("update_task", "patch", f"/api/v1/aito/tasks/{_MISSING_ID}", {}),
     ("delete_task", "delete", f"/api/v1/aito/tasks/{_MISSING_ID}", None),
     ("reorder_tasks", "patch", f"/api/v1/aito/{_MISSING_ID}/tasks/reorder", {"task_ids": [1]}),
-    ("import_legacy_projects", "post", "/api/v1/aito/import", {"projects": []}),
     ("move_project", "patch", f"/api/v1/aito/{_MISSING_ID}/move", {"column": "devis", "position": 0}),
     ("update_project", "patch", f"/api/v1/aito/{_MISSING_ID}", {}),
     ("edit_project_client", "put", f"/api/v1/aito/{_MISSING_ID}/client", {"first_name": "A", "last_name": "B"}),
@@ -207,8 +207,6 @@ _PUBLIC_ROUTE_NAMES = {"get_tracking", "heimdall_webhook"}
 # exactly why it already sits in WRITE_ROUTES above.
 _READ_ONLY_ROUTE_NAMES = {
     "get_3mf_import",
-    # T-685: AITO_READ like the poll, owner-checked; it only cancels the caller's own in-memory slice job.
-    "cancel_3mf_import",
     "list_projects",
     "list_trash",
     "get_aito_stats",
@@ -251,7 +249,7 @@ def test_every_aito_route_declares_a_permission_gate_or_is_the_public_tracking_r
     fails HERE, instead of silently escaping both this sweep and the
     hand-maintained WRITE_ROUTES parametrization below (T-037)."""
     aito_routes = _aito_routes()
-    assert len(aito_routes) == 79, (
+    assert len(aito_routes) == 78, (
         "aito.py + aito_payments.py grew or shrank a route — update this count, "
         "WRITE_ROUTES, and _READ_ONLY_ROUTE_NAMES/_PUBLIC_ROUTE_NAMES together"
     )
