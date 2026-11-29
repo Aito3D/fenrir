@@ -7596,6 +7596,7 @@ async def _run_migrations(conn):
     await _release_slots_of_archived_spools(conn)
     await _migrate_pg_column_types(conn)
     await _migrate_pg_columns_to_model(conn)
+    await _migrate_project_fk_indexes(conn)
 
 
 async def _backfill_print_log_plate_ids(conn) -> None:
@@ -8750,6 +8751,27 @@ async def _migrate_create_supplier_tables(conn) -> None:
     await _safe_execute(
         conn, "CREATE INDEX IF NOT EXISTS ix_print_log_entries_created_at ON print_log_entries (created_at)"
     )
+
+
+async def _migrate_project_fk_indexes(conn) -> None:
+    """Projects: per-project lookups and the "is this file used" union
+    (project_files._USAGE_COLUMNS) scanned these unindexed FK columns (2026-11-28).
+    Last in run_migrations, so no later table rebuild drops them."""
+    for table, column in (
+        ("print_archives", "project_id"),
+        ("print_queue", "project_id"),
+        ("library_files", "project_id"),
+        ("library_folders", "project_id"),
+        ("projects", "parent_id"),
+        ("project_bom_items", "project_id"),
+        ("print_archives", "library_file_id"),
+        ("print_queue", "library_file_id"),
+        ("print_queue_variants", "library_file_id"),
+        ("print_batches", "library_file_id"),
+        ("pipeline_runs", "source_library_file_id"),
+        ("pipeline_runs", "sliced_library_file_id"),
+    ):
+        await _safe_execute(conn, f"CREATE INDEX IF NOT EXISTS ix_{table}_{column} ON {table} ({column})")  # nosec B608  # names are the constants above
 
 
 async def _migrate_project_codes(conn) -> None:

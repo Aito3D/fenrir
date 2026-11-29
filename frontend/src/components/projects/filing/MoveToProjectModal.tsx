@@ -8,6 +8,7 @@ import type { MoveToProjectResult } from '../../../api/client';
 import { Button } from '../../Button';
 import { ProjectOptionButton, ProjectSearchInput } from '../ProjectCodeChip';
 import { projectKeys, useProjectSearch, useProjectTree } from '../projectQueries';
+import { catalogKeys } from '../catalog/useProjectCatalog';
 import { DIALOG_CLOSING_CARD_CLS, DIALOG_CLOSING_OVERLAY_CLS, OVERLAY_CLS } from '../dialogStyles';
 import { useDialogExit } from '../useDialogExit';
 import { focusRingCls } from '../../formStyles';
@@ -270,6 +271,7 @@ export function MoveToProjectModal({ fileIds, fileName, onClose, onMoved }: Prop
         projectKeys.tree(target.id),
         ['project-files', target.id],
         ['project-file-progress', target.id],
+        catalogKeys.all(), // the catalog row's file count and recommended revision
       ]) {
         queryClient.invalidateQueries({ queryKey: key });
       }

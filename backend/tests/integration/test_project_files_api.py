@@ -111,12 +111,6 @@ async def test_rename_fork_delete_and_files(async_client: AsyncClient, root):
     rev = (await _upload(async_client, item["id"], ("a.gcode", b"x"), ("b.gcode", b"x"))).json()["revision"]
     renamed = await async_client.patch(f"/api/v1/projects/items/{item['id']}", json={"name": "Support v2"})
     assert renamed.json()["name"] == "Support v2"
-    added = await async_client.post(
-        f"/api/v1/projects/revisions/{rev['id']}/files",
-        files=[("files", ("b.gcode", b"x", "application/octet-stream"))],
-    )
-    # a revision holds one .3mf: files are never added to an existing one
-    assert added.status_code == 400 and added.json()["detail"].startswith("A revision holds one .3mf")
     tree = (await async_client.get(f"/api/v1/projects/{project['id']}/tree")).json()
     files = tree["sections"][2]["items"][0]["revisions"][0]["files"]
     removed = await async_client.delete(f"/api/v1/projects/revisions/{rev['id']}/files/{files[0]['id']}")
@@ -549,7 +543,7 @@ async def _upload_urls(client) -> list[str]:
     response = await _upload(client, item["id"], ("seed.gcode", b"x"))
     assert response.status_code == 201, response.text
     rev = response.json()["revision"]
-    return [f"/api/v1/projects/items/{item['id']}/revisions", f"/api/v1/projects/revisions/{rev['id']}/files"]
+    return [f"/api/v1/projects/items/{item['id']}/revisions", f"/api/v1/projects/revisions/{rev['id']}/sliced-file"]
 
 
 @pytest.mark.asyncio
@@ -572,16 +566,15 @@ async def test_chunked_upload_over_cap_refused_before_spooling(async_client: Asy
 async def test_chunked_upload_at_limit_passes_one_byte_over_refused(async_client: AsyncClient, monkeypatch):
     monkeypatch.setattr(settings, "library_max_upload_bytes", 1024)
     limit = 1024 + project_files_routes._UPLOAD_OVERHEAD_BYTES
-    item_url, files_url = await _upload_urls(async_client)
+    item_url, _sliced_url = await _upload_urls(async_client)
     # files each under the per-file cap, the whole body at / one past cap + overhead
     under_cap = [(f"part{i}.gcode", bytes([65 + i]) * 900) for i in range(8)]
-    over = await ChunkedMultipart.of_size(limit + 1, under_cap).post(async_client, files_url)
+    over = await ChunkedMultipart.of_size(limit + 1, under_cap).post(async_client, item_url)
     assert over.status_code == 413
     assert over.json()["detail"] == "Upload exceeds the maximum size of 1024 bytes"
-    at_limit = await ChunkedMultipart.of_size(limit, under_cap).post(async_client, files_url)
-    # the body passes the size cap; the route itself then refuses adding files
-    assert at_limit.status_code == 400, at_limit.text
-    assert at_limit.json()["detail"].startswith("A revision holds one .3mf")
+    at_limit = await ChunkedMultipart.of_size(limit, under_cap).post(async_client, item_url)
+    # the body passes the size cap and becomes a (legacy, several-file) revision
+    assert at_limit.status_code == 201, at_limit.text
     small = await ChunkedMultipart([("b.gcode", b"x" * 1000)]).post(async_client, item_url)
     assert small.status_code == 201, small.text
     assert small.json()["revision"]["files"][0]["file_size"] == 1000

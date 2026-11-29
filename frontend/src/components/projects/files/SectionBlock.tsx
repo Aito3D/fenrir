@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { ViewerLinkState } from '../../viewer/viewerLink';
 import { useArrivals } from '../../../hooks/useArrivals';
 import { useTranslation } from 'react-i18next';
@@ -37,25 +37,40 @@ export function SectionBlock({ section, items, actions, autoOpen = null, onAutoO
   const [dropSlot] = useState(() => Math.min(items.length, 6));
   const [name, setName] = useState('');
   const [files, setFiles] = useState<File[]>([]);
-  // Item created by this form whose first upload failed: a retry only re-uploads.
-  const [createdId, setCreatedId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  // The item whose details tray is open (one at a time).
+  // The item whose details tray is open (one at a time). One stable toggle, so memoised cards stay put.
   const [openId, setOpenId] = useState<number | null>(null);
+  const toggleOpen = useCallback((itemId: number) => setOpenId((id) => (id === itemId ? null : itemId)), []);
   const chooser = useRef<HTMLInputElement>(null);
+  // Name keys of items being created from a drop: a second drop of the same name waits its turn.
+  const creatingKeys = useRef(new Set<string>());
+
+  /** Creates the item, then uploads its first revision; a refused upload deletes the new item,
+   *  so no empty card is left behind. True once both landed. */
+  const createWithFiles = async (itemName: string, picked: File[]): Promise<boolean> => {
+    const id = await actions.createItem(section, itemName);
+    if (id === undefined) return false;
+    if (await actions.uploadRevision(id, picked)) return true;
+    await actions.deleteItem(id);
+    return false;
+  };
 
   const onDropFiles = async (dropped: File[]) => {
     if (!actions.acceptsFiles(dropped)) return;
     const itemName = itemNameFromFile(dropped[0].name);
     const key = itemNameKey(itemName);
     const existing = items.find((i) => i.name_key === key);
-    if (existing) {
-      if (actions.isBusy(existing.id)) showToast(t('projectsPdm.files.itemBusy', { name: existing.name }), 'error');
+    if (existing || creatingKeys.current.has(key)) {
+      if (!existing || actions.isBusy(existing.id)) showToast(t('projectsPdm.files.itemBusy', { name: existing?.name ?? itemName }), 'error');
       else await actions.uploadRevision(existing.id, dropped);
       return;
     }
-    const id = await actions.createItem(section, itemName);
-    if (id !== undefined) await actions.uploadRevision(id, dropped);
+    creatingKeys.current.add(key);
+    try {
+      await createWithFiles(itemName, dropped);
+    } finally {
+      creatingKeys.current.delete(key);
+    }
   };
   const { dragOver, ...dropHandlers } = useFileDropZone({ canDrop: canUpdate, onFiles: onDropFiles });
 
@@ -63,7 +78,6 @@ export function SectionBlock({ section, items, actions, autoOpen = null, onAutoO
     setCreating(false);
     setName('');
     setFiles([]);
-    setCreatedId(null);
   };
 
   const submit = async () => {
@@ -71,13 +85,7 @@ export function SectionBlock({ section, items, actions, autoOpen = null, onAutoO
     if (!trimmed || !files.length || submitting) return;
     setSubmitting(true);
     try {
-      let id = createdId;
-      if (id === null) {
-        id = (await actions.createItem(section, trimmed)) ?? null;
-        if (id === null) return;
-        setCreatedId(id);
-      }
-      if (await actions.uploadRevision(id, files)) closeForm();
+      if (await createWithFiles(trimmed, files)) closeForm();
     } finally {
       setSubmitting(false);
     }
@@ -105,7 +113,7 @@ export function SectionBlock({ section, items, actions, autoOpen = null, onAutoO
       <div className="space-y-2 px-2 pb-2">
         {creating && (
           <form className="animate-rise-sm flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} disabled={createdId !== null}
+            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} disabled={submitting}
               aria-label={t('projectsPdm.files.itemNameLabel')} placeholder={t('projectsPdm.files.itemNameLabel')}
               className={`${inputCls} min-w-0 flex-1 basis-40`} />
             <button type="button" onClick={() => chooser.current?.click()}
@@ -135,7 +143,7 @@ export function SectionBlock({ section, items, actions, autoOpen = null, onAutoO
           <ul className="grid grid-flow-row-dense grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {items.map((item) => (
               <ItemCard key={item.id} item={item} actions={actions} open={openId === item.id}
-                onToggleDetails={() => setOpenId((id) => (id === item.id ? null : item.id))} entering={arrived.has(item.id)}
+                onToggleDetails={toggleOpen} entering={arrived.has(item.id)}
                 revealSlot={initial.get(item.id) ?? -1}
                 autoOpen={autoOpen?.itemId === item.id ? { tab: autoOpen.tab, state: autoOpen.state ?? null } : null} onAutoOpened={onAutoOpened} />
             ))}

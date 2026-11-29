@@ -22,7 +22,7 @@ function setup() {
 describe('CatalogToolbar', () => {
   it('lists the four sorts and the four statuses, and reports a change of either', () => {
     const h = setup();
-    const sort = screen.getByRole('combobox', { name: 'Sort: last activity' });
+    const sort = screen.getByRole('combobox', { name: 'Sort' });
     expect([...sort.querySelectorAll('option')].map((o) => o.value)).toEqual(['activity', 'code', 'name', 'printed']);
     fireEvent.change(sort, { target: { value: 'printed' } });
     expect(h.onSortChange).toHaveBeenCalledWith('printed');

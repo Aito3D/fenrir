@@ -12488,6 +12488,8 @@ errors: {
       saveFailed: 'Kunde inte spara mappändringen',
       moveFailed: 'Kunde inte flytta projektet',
       keyboardHelp: '↑ ↓ flytta · ↵ öppna',
+      loadFailed: 'Kunde inte läsa in projekten',
+      parentFolder: 'Överordnad mapp',
       mobile: {
         back: 'Tillbaka',
         projectsHere: 'Projekt här',
@@ -12607,7 +12609,7 @@ errors: {
       details: 'Detaljer',
       outdatedBadge: 'Inaktuell',
       dropToCreate: 'Släpp en .3mf eller klicka',
-      dropToCreateHint: 'Skapar ett nytt objekt',
+      dropToCreateHint: 'Skapar ett nytt objekt, eller en ny revision av objektet med samma namn',
     },
     slice: {
       failed: 'Slicingen misslyckades: {{detail}}',
@@ -12639,6 +12641,7 @@ errors: {
       suggestionSimilar: 'Liknande titel',
       saveTaskFirst: 'Spara uppgiften först',
       deliveredFiles: 'Levererade filer',
+      deliveredFilesLabel: 'Levererade filer:',
       deliveredNone: 'Inget registrerat än',
       cardWarningOutdated: "En levererad utskriftsfil är inaktuell",
       cardWarningNoRevision: "Utskriftssteg utan utskriftsfil",

@@ -568,3 +568,25 @@ async def test_removing_a_file_from_a_used_wip_revision_is_refused(db_session, r
     assert sorted(p.name for p in folder.iterdir()) == ["a.step", "b.step"]
     files = (await db_session.execute(select(LibraryFile.filename).where(LibraryFile.revision_id == rev.id))).all()
     assert sorted(f.filename for f in files) == ["a.step", "b.step"]
+
+
+@pytest.mark.asyncio
+async def test_delete_revision_unlinks_its_own_thumbnails_after_the_commit(db_session, root, tmp_path_factory):
+    thumbs = tmp_path_factory.mktemp("thumbs")
+    own, shared = thumbs / "own.png", thumbs / "shared.png"
+    own.write_bytes(b"p")
+    shared.write_bytes(b"p")
+    project = await _project(db_session)
+    item, r1 = await _rev(db_session, project, files=[upload("a.step"), upload("b.step", b"b")])
+    r2, _ = await add_revision(
+        db_session, project, item, [upload("c.step")], note=None, derived_from_id=None, user_id=None
+    )
+    a, b = (await db_session.execute(select(LibraryFile).where(LibraryFile.revision_id == r1.id))).scalars().all()
+    (c,) = (await db_session.execute(select(LibraryFile).where(LibraryFile.revision_id == r2.id))).scalars().all()
+    a.thumbnail_path, b.thumbnail_path, c.thumbnail_path = str(own), str(shared), str(shared)
+    await db_session.commit()
+
+    await delete_revision(db_session, project, item, r1)
+
+    assert not own.exists()
+    assert shared.exists()  # r2's file still shows it

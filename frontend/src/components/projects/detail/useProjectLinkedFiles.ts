@@ -16,7 +16,7 @@ export function useProjectLinkedFiles(projectId: number) {
 
   // Single bulk query — replaces the previous N+1 useQueries pattern
   const { data: allProjectFiles, isLoading: projectFilesLoading } = useQuery({
-    queryKey: ['project-files', projectId],
+    queryKey: projectKeys.files(projectId),
     queryFn: () => api.getAllLibraryFiles(null, false, projectId),
     enabled: projectId > 0,
   });
@@ -36,7 +36,7 @@ export function useProjectLinkedFiles(projectId: number) {
 
   // Per-file completed-run counts (#1897); a file absent from the response has 0
   const { data: fileProgress } = useQuery({
-    queryKey: ['project-file-progress', projectId],
+    queryKey: projectKeys.fileProgress(projectId),
     queryFn: () => api.getProjectFileProgress(projectId),
     enabled: projectId > 0,
   });

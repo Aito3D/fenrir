@@ -12414,6 +12414,8 @@ export default {
       saveFailed: '無法儲存資料夾變更',
       moveFailed: '無法移動專案',
       keyboardHelp: '↑ ↓ 移動 · ↵ 開啟',
+      loadFailed: '無法載入專案',
+      parentFolder: '上層資料夾',
       mobile: {
         back: '返回',
         projectsHere: '此處的專案',
@@ -12533,7 +12535,7 @@ export default {
       details: '詳細資料',
       outdatedBadge: '已過時',
       dropToCreate: '拖放 .3mf 或點擊',
-      dropToCreateHint: '建立新項目',
+      dropToCreateHint: '建立新項目，或為同名項目新增修訂版',
     },
     slice: {
       failed: '切片失敗：{{detail}}',
@@ -12565,6 +12567,7 @@ export default {
       suggestionSimilar: '標題相近',
       saveTaskFirst: '請先儲存任務',
       deliveredFiles: '已交付檔案',
+      deliveredFilesLabel: '已交付檔案：',
       deliveredNone: '尚無記錄',
       cardWarningOutdated: "已交付的列印檔案已過期",
       cardWarningNoRevision: "列印步驟尚無列印檔案",

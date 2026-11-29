@@ -72,7 +72,6 @@ _ROUTES = [
     ("GET", "/projects/legacy-migration/status", {}, [(P.SETTINGS_UPDATE,), (P.PROJECTS_UPDATE,)]),
     # project_files.py: upload_router (authorised before the multipart body is read)
     ("POST", "/projects/items/987654/revisions", {"files": _FILE}, [(P.PROJECTS_UPDATE,)]),
-    ("POST", "/projects/revisions/987654/files", {"files": _FILE}, [(P.PROJECTS_UPDATE,)]),
     (
         "POST",
         "/projects/revisions/987654/sliced-file",
@@ -232,7 +231,6 @@ _KEY_MATRIX = {
     "POST /projects/legacy-migration/start": (None, _NO_KEY),
     "GET /projects/legacy-migration/status": (None, _NO_KEY),
     "POST /projects/items/987654/revisions": (404, _MANAGE),
-    "POST /projects/revisions/987654/files": (400, _MANAGE),  # refused for every revision: one .3mf each
     "POST /projects/revisions/987654/sliced-file": (404, _EVERY),  # also needs queue:update_all (can_queue)
     "GET /library/files/987654/project-suggestions": (404, _READ),
     "GET /projects/search": (200, _READ),

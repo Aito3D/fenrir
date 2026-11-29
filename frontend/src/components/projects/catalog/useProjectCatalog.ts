@@ -4,7 +4,7 @@ import { api } from '../../../api/client';
 import type { ProjectCatalogItem, ProjectCatalogParams, ProjectFolder } from '../../../api/client';
 import { useToast } from '../../../contexts/ToastContext';
 import { failureMessage } from '../failureMessage';
-import { projectKeys } from '../projectQueries';
+import { projectKeys, useInvalidateProjects } from '../projectQueries';
 
 export const catalogKeys = {
   all: () => ['project-catalog'] as const,
@@ -36,6 +36,7 @@ export function useCatalogMutations() {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
+  const invalidateProjects = useInvalidateProjects();
   const settle = () => {
     queryClient.invalidateQueries({ queryKey: catalogKeys.folders() });
     queryClient.invalidateQueries({ queryKey: projectKeys.allLinkedFolders() });
@@ -90,7 +91,12 @@ export function useCatalogMutations() {
   const deleteProject = useMutation({
     mutationFn: async (id: number) => {
       const ok = await run(() => api.deleteProject(id), 'projectsPdm.catalog.deleteFailed');
-      if (ok) showToast(t('projectsPdm.catalog.projectDeleted'), 'success');
+      if (ok) {
+        showToast(t('projectsPdm.catalog.projectDeleted'), 'success');
+        // Its tags, Aito code chips and every project list go stale with it.
+        invalidateProjects();
+        queryClient.invalidateQueries({ queryKey: projectKeys.projectCodes() });
+      }
       return ok;
     },
   });

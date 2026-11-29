@@ -11322,14 +11322,6 @@ export const api = {
     if (opts.derivedFromId !== undefined) formData.append('derived_from_id', String(opts.derivedFromId));
     return postFormData(`/projects/items/${itemId}/revisions`, formData);
   },
-  addProjectRevisionFiles: async (
-    revisionId: number,
-    files: File[],
-  ): Promise<{ warnings: DuplicateWarning[] }> => {
-    const formData = new FormData();
-    files.forEach((file) => formData.append('files', file));
-    return postFormData(`/projects/revisions/${revisionId}/files`, formData);
-  },
   /** The hand-sliced plate file (.gcode.3mf) for a revision whose server slice failed. A refusal
    *  is an ApiError: `settings_mismatch` carries `detail.mismatches` ({field, file, revision}[]),
    *  `not_failed` says the revision is not waiting for one. */

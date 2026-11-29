@@ -2,16 +2,12 @@ import type { RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Search } from 'lucide-react';
 import type { ProjectTagCount } from '../../../api/client';
-import { focusRingCls, inputCls } from '../../formStyles';
-import { CHIPS, SORTS, SORT_KEYS, type CatalogChip, type CatalogFilters, type CatalogSort } from './catalogRules';
+import { inputCls } from '../../formStyles';
+import { CHIPS, SORTS, SORT_KEYS, chipCls, type CatalogChip, type CatalogFilters, type CatalogSort } from './catalogRules';
 
 export const CATALOG_STATUSES = ['active', 'completed', 'archived', 'all'] as const;
 export type CatalogStatus = (typeof CATALOG_STATUSES)[number];
 
-const chipCls = (on: boolean) =>
-  `btn-press inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs ${
-    on ? 'border-bambu-green bg-bambu-green/15 text-white' : 'border-bambu-dark-tertiary text-bambu-gray hover:text-white'
-  } ${focusRingCls}`;
 
 interface Props {
   searchRef: RefObject<HTMLInputElement | null>;
@@ -43,7 +39,7 @@ export function CatalogToolbar(p: Props) {
             className={`${inputCls} pl-9 pr-10`} />
           <kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded border border-bambu-dark-tertiary px-1.5 font-mono text-[11px] text-bambu-gray">/</kbd>
         </div>
-        <select value={p.sort} onChange={(e) => p.onSortChange(e.target.value as CatalogSort)} aria-label={t('projectsPdm.catalog.sortActivity')}
+        <select value={p.sort} onChange={(e) => p.onSortChange(e.target.value as CatalogSort)} aria-label={t('common.sort')}
           className="rounded-lg border border-bambu-dark-tertiary bg-bambu-dark px-2 py-2 text-xs text-bambu-gray-light">
           {SORTS.map((s) => <option key={s} value={s}>{t(SORT_KEYS[s])}</option>)}
         </select>

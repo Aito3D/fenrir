@@ -12636,6 +12636,8 @@ export default {
       saveFailed: 'Nie udało się zapisać zmiany folderu',
       moveFailed: 'Nie udało się przenieść projektu',
       keyboardHelp: '↑ ↓ przesuń · ↵ otwórz',
+      loadFailed: 'Nie udało się wczytać projektów',
+      parentFolder: 'Folder nadrzędny',
       mobile: {
         back: 'Wstecz',
         projectsHere: 'Projekty tutaj',
@@ -12755,7 +12757,7 @@ export default {
       details: 'Szczegóły',
       outdatedBadge: 'Nieaktualny',
       dropToCreate: 'Upuść plik .3mf lub kliknij',
-      dropToCreateHint: 'Tworzy nowy element',
+      dropToCreateHint: 'Tworzy nowy element lub nową wersję elementu o tej samej nazwie',
     },
     slice: {
       failed: 'Cięcie nie powiodło się: {{detail}}',
@@ -12787,6 +12789,7 @@ export default {
       suggestionSimilar: 'Podobny tytuł',
       saveTaskFirst: 'Najpierw zapisz zadanie',
       deliveredFiles: 'Dostarczone pliki',
+      deliveredFilesLabel: 'Dostarczone pliki:',
       deliveredNone: 'Nic jeszcze nie zapisano',
       cardWarningOutdated: "Dostarczony plik wydruku jest nieaktualny",
       cardWarningNoRevision: "Etap druku bez pliku wydruku",

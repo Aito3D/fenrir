@@ -26,9 +26,10 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from fastapi import UploadFile
-from sqlalchemy import Select, delete, select, union, update
+from sqlalchemy import Select, String, cast, delete, func, select, union, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 from sqlalchemy.orm.attributes import set_committed_value
 
 from backend.app.api.routes.library import (
@@ -83,7 +84,6 @@ from backend.app.services.project_snapshot import PrintSnapshot, is_3mf, read_pr
 from backend.app.services.project_storage import (
     ENABLED_SECTIONS,
     claim_unique_file_path,
-    is_printable_filename,
     item_dir,
     move_to_trash,
     revision_dir,
@@ -257,15 +257,6 @@ def require_enabled_section(section: str) -> None:
 def upload_basename(upload: UploadFile) -> str:
     """The upload's file name without any client-side folder (``/`` or ``\\`` separated); ``""`` when unnamed."""
     return (upload.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
-
-
-def require_printable_uploads(uploads: list[UploadFile]) -> None:
-    """400 naming every non-printable upload (the whole request is refused, nothing written)."""
-    rejected = [upload_basename(upload) for upload in uploads if not is_printable_filename(upload_basename(upload))]
-    if rejected:
-        raise ProjectFilesError(
-            400, "Projects only accept printing files (.3mf, .gcode, .bgcode); refused: " + ", ".join(rejected)
-        )
 
 
 _ONLY_SOURCE = (
@@ -1195,7 +1186,9 @@ async def _require_files_still_editable(db: AsyncSession, revision_id: int, file
 async def _delete_file_rows(
     db: AsyncSession, *, file_ids: list[int] | None = None, revision_ids: list[int] | None = None
 ) -> list[int]:
-    """Delete library rows (and their tag links: SQLite runs without FK enforcement); returns their ids."""
+    """Delete library rows (and their tag links: SQLite runs without FK enforcement); returns their ids.
+
+    Their thumbnails no other row uses are queued on the session for ``_TrashGuard.commit`` to unlink."""
     if file_ids is None:
         file_ids = list(
             (await db.execute(select(LibraryFile.id).where(LibraryFile.revision_id.in_(revision_ids or []))))
@@ -1204,9 +1197,40 @@ async def _delete_file_rows(
         )
     if not file_ids:
         return file_ids
+    thumbs = set(
+        (
+            await db.execute(
+                select(LibraryFile.thumbnail_path).where(
+                    LibraryFile.id.in_(file_ids), LibraryFile.thumbnail_path.is_not(None)
+                )
+            )
+        ).scalars()
+    )
+    if thumbs:
+        shared = (
+            await db.execute(
+                select(LibraryFile.thumbnail_path).where(
+                    LibraryFile.thumbnail_path.in_(thumbs), LibraryFile.id.not_in(file_ids)
+                )
+            )
+        ).scalars()
+        db.info.setdefault(_THUMBS_TO_UNLINK, set()).update(thumbs.difference(shared))
     await db.execute(delete(LibraryFileTag).where(LibraryFileTag.file_id.in_(file_ids)))
     await db.execute(delete(LibraryFile).where(LibraryFile.id.in_(file_ids)))
     return file_ids
+
+
+_THUMBS_TO_UNLINK = "project_files.thumbs_to_unlink"
+
+
+def _unlink_thumbs_after_commit(db: AsyncSession) -> None:
+    for rel in db.info.pop(_THUMBS_TO_UNLINK, ()):
+        try:
+            path = to_absolute_path(rel)
+        except ValueError:  # a symlink leading out of the data dir: leave it
+            continue
+        if path is not None:
+            _unlink_quietly(path)
 
 
 async def _restore_and_rollback(db: AsyncSession, moved: Path | None, original: Path | None) -> None:
@@ -1238,6 +1262,7 @@ class _TrashGuard(_CommitGuard):
         self._also_moved: list[tuple[Path, Path]] = []
 
     async def _restore(self) -> None:
+        self._db.info.pop(_THUMBS_TO_UNLINK, None)  # their rows are rolled back
         try:
             for moved, original in reversed(self._also_moved):
                 try:
@@ -1258,6 +1283,9 @@ class _TrashGuard(_CommitGuard):
 
     async def commit(self) -> None:
         await self._commit()
+        # Housekeeping once the deletion is saved; neither step raises.
+        _unlink_thumbs_after_commit(self._db)
+        project_storage.purge_trash(self._project)
 
     async def __aenter__(self) -> _TrashGuard:
         return self
@@ -1874,6 +1902,12 @@ class _TreeRows:
     users: dict[int, str]
     print_counts: dict[int, int]
     tag_ids: dict[int, list[int]]
+    with_snapshot: set[int]
+
+
+# ``config_snapshot is not None`` in SQL, without loading the (large) snapshot. A Python None is stored as
+# JSON 'null' (the column is not none_as_null), so SQL NULL alone would miss it.
+_HAS_SNAPSHOT = func.coalesce(cast(ProjectRevision.config_snapshot, String), "null") != "null"
 
 
 async def _load_tree_rows(db: AsyncSession, project: Project) -> _TreeRows:
@@ -1890,13 +1924,19 @@ async def _load_tree_rows(db: AsyncSession, project: Project) -> _TreeRows:
         .all()
     )
     items_by_id = {item.id: item for item in items}
-    revisions = (
-        list(
-            (await db.execute(select(ProjectRevision).where(ProjectRevision.item_id.in_(items_by_id)))).scalars().all()
-        )
+    revision_rows = (
+        (
+            await db.execute(
+                select(ProjectRevision, _HAS_SNAPSHOT)
+                .options(defer(ProjectRevision.config_snapshot))
+                .where(ProjectRevision.item_id.in_(items_by_id))
+            )
+        ).all()
         if items_by_id
         else []
     )
+    revisions = [rev for rev, _has in revision_rows]
+    with_snapshot = {rev.id for rev, has in revision_rows if has}
     revisions_by_id = {rev.id: rev for rev in revisions}
     revisions_by_item: dict[int, list[ProjectRevision]] = {}
     for rev in revisions:
@@ -1954,6 +1994,7 @@ async def _load_tree_rows(db: AsyncSession, project: Project) -> _TreeRows:
         users=users,
         print_counts=print_counts,
         tag_ids=tag_ids,
+        with_snapshot=with_snapshot,
     )
 
 
@@ -2021,7 +2062,7 @@ def _revision_out(
         print_profile=rev.print_profile,
         slicer_name=rev.slicer_name,
         slicer_version=rev.slicer_version,
-        has_snapshot=rev.config_snapshot is not None,
+        has_snapshot=rev.id in rows.with_snapshot,
         used=any(f.id in rows.used for f in rev_files) or (sliced is not None and sliced.id in rows.used),
         files=[_file_out(f, rows.tag_ids.get(f.id)) for f in rev_files],
         slice_status=rev.slice_status,

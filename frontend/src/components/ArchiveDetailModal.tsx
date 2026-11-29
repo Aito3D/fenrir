@@ -43,7 +43,7 @@ import { useUiSettings } from '../hooks/useUiSettings';
 import { getCurrencySymbol } from '../utils/currency';
 import { formatDateTime, formatDuration, type TimeFormat } from '../utils/date';
 import { formatFileSize } from '../utils/file';
-import { invalidateArchiveAndProjectViews } from '../utils/projectQueries';
+import { invalidateArchiveAndProjectViews } from './projects/projectQueries';
 import { isSlicedFile, openInSlicerWithToken, resolveDesktopSlicer } from '../utils/slicer';
 import { verdictSourceKey } from '../utils/verdictSource';
 

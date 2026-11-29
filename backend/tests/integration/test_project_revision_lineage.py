@@ -66,3 +66,32 @@ async def test_lineage_up_down_prints_and_deliveries(async_client: AsyncClient, 
     assert leaf["down"] == [] and leaf["deliveries"] == []
 
     assert (await async_client.get("/api/v1/projects/revisions/987654/lineage")).status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_lineage_hides_deliveries_from_an_ownerless_api_key(async_client: AsyncClient, db_session):
+    """aito:read is API-key-denied: a key (here ownerless, every scope) sees prints but never deliveries."""
+    from backend.app.core.auth import generate_api_key
+    from backend.app.models.api_key import APIKey
+    from backend.app.models.settings import Settings
+
+    project = await api_project(async_client, check=False)
+    revision_id = await _revision(async_client, project["id"], "Modèle")
+    order = await _order(db_session)
+    task = await _task(db_session, order)
+    await async_client.put(f"/api/v1/aito/tasks/{task.id}/project", json={"project_id": project["id"]})
+    await async_client.put(f"/api/v1/aito/tasks/{task.id}/deliveries", json={"revision_ids": [revision_id]})
+    assert (await async_client.get(f"/api/v1/projects/revisions/{revision_id}/lineage")).json()["deliveries"]
+
+    full_key, key_hash, key_prefix = generate_api_key()
+    scopes = {c.name: True for c in APIKey.__table__.columns if c.name.startswith("can_")}
+    db_session.add(APIKey(name="lineage", key_hash=key_hash, key_prefix=key_prefix, enabled=True, **scopes))
+    db_session.add(Settings(key="auth_enabled", value="true"))
+    await db_session.commit()
+
+    response = await async_client.get(
+        f"/api/v1/projects/revisions/{revision_id}/lineage", headers={"X-API-Key": full_key}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["deliveries"] == []

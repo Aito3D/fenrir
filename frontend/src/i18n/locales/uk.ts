@@ -12081,6 +12081,8 @@ export default {
       saveFailed: 'Не вдалося зберегти зміну теки',
       moveFailed: 'Не вдалося перемістити проєкт',
       keyboardHelp: '↑ ↓ перехід · ↵ відкрити',
+      loadFailed: 'Не вдалося завантажити проєкти',
+      parentFolder: 'Батьківська папка',
       mobile: {
         back: 'Назад',
         projectsHere: 'Проєкти тут',
@@ -12200,7 +12202,7 @@ export default {
       details: 'Подробиці',
       outdatedBadge: 'Застаріло',
       dropToCreate: 'Перетягніть .3mf або натисніть',
-      dropToCreateHint: 'Створює новий елемент',
+      dropToCreateHint: 'Створює новий елемент або нову ревізію елемента з тією ж назвою',
     },
     slice: {
       failed: 'Не вдалося нарізати: {{detail}}',
@@ -12232,6 +12234,7 @@ export default {
       suggestionSimilar: 'Схожа назва',
       saveTaskFirst: 'Спершу збережіть завдання',
       deliveredFiles: 'Передані файли',
+      deliveredFilesLabel: 'Передані файли:',
       deliveredNone: 'Поки нічого не записано',
       cardWarningOutdated: "Переданий файл друку застарів",
       cardWarningNoRevision: "Етап друку без файлу друку",

@@ -254,21 +254,6 @@ async def test_rejects_gcode_and_bgcode(async_client: AsyncClient, db_session, n
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_add_files_refused_for_new_revisions(async_client: AsyncClient):
-    _p, item = await _empty_tree_item(async_client)
-    created = await _upload_files(async_client, item["id"], ("p.3mf", threemf_bytes()))
-    assert created.status_code == 201, created.text
-    rev = created.json()["revision"]
-    response = await async_client.post(
-        f"/api/v1/projects/revisions/{rev['id']}/files",
-        files=[("files", ("q.3mf", threemf_bytes(), "application/octet-stream"))],
-    )
-    assert response.status_code == 400
-    assert response.json()["detail"] == ONE_FILE
-
-
-@pytest.mark.asyncio
-@pytest.mark.integration
 async def test_accepts_single_source_3mf(async_client: AsyncClient):
     _p, item = await _empty_tree_item(async_client)
     response = await _upload_files(async_client, item["id"], ("p.3mf", threemf_bytes()))

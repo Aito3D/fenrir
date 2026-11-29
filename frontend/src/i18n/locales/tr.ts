@@ -12358,6 +12358,8 @@ export default {
       saveFailed: 'Klasör değişikliği kaydedilemedi',
       moveFailed: 'Proje taşınamadı',
       keyboardHelp: '↑ ↓ gez · ↵ aç',
+      loadFailed: 'Projeler yüklenemedi',
+      parentFolder: 'Üst klasör',
       mobile: {
         back: 'Geri',
         projectsHere: 'Buradaki projeler',
@@ -12477,7 +12479,7 @@ export default {
       details: 'Ayrıntılar',
       outdatedBadge: 'Güncel değil',
       dropToCreate: 'Bir .3mf bırakın veya tıklayın',
-      dropToCreateHint: 'Yeni bir öğe oluşturur',
+      dropToCreateHint: 'Yeni bir öğe oluşturur ya da aynı adlı öğenin yeni bir revizyonunu ekler',
     },
     slice: {
       failed: 'Dilimleme başarısız: {{detail}}',
@@ -12509,6 +12511,7 @@ export default {
       suggestionSimilar: 'Benzer başlık',
       saveTaskFirst: 'Önce görevi kaydedin',
       deliveredFiles: 'Teslim edilen dosyalar',
+      deliveredFilesLabel: 'Teslim edilen dosyalar:',
       deliveredNone: 'Henüz kayıt yok',
       cardWarningOutdated: "Teslim edilen bir baskı dosyası güncel değil",
       cardWarningNoRevision: "Baskı dosyası olmayan baskı adımı",

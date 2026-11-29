@@ -12455,6 +12455,8 @@ export default {
       saveFailed: 'Kon de mapwijziging niet opslaan',
       moveFailed: 'Kon het project niet verplaatsen',
       keyboardHelp: '↑ ↓ bewegen · ↵ openen',
+      loadFailed: 'Kan de projecten niet laden',
+      parentFolder: 'Bovenliggende map',
       mobile: {
         back: 'Terug',
         projectsHere: 'Projecten hier',
@@ -12574,7 +12576,7 @@ export default {
       details: 'Bijzonderheden',
       outdatedBadge: 'Verouderd',
       dropToCreate: 'Sleep een .3mf hierheen of klik',
-      dropToCreateHint: 'Maakt een nieuw onderdeel',
+      dropToCreateHint: 'Maakt een nieuw onderdeel, of een nieuwe revisie van het onderdeel met dezelfde naam',
     },
     slice: {
       failed: 'Slicen mislukt: {{detail}}',
@@ -12606,6 +12608,7 @@ export default {
       suggestionSimilar: 'Gelijkaardige titel',
       saveTaskFirst: 'Sla eerst de taak op',
       deliveredFiles: 'Geleverde bestanden',
+      deliveredFilesLabel: 'Geleverde bestanden:',
       deliveredNone: 'Nog niets vastgelegd',
       cardWarningOutdated: "Een geleverd printbestand is verouderd",
       cardWarningNoRevision: "Printstap zonder printbestand",

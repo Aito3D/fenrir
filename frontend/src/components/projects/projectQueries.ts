@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { UseQueryOptions } from '@tanstack/react-query';
+import type { QueryClient, UseQueryOptions } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import type { ProjectOrdersResponse, ProjectTreeResponse } from '../../api/client';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
@@ -27,7 +27,56 @@ export const projectKeys = {
   /** One project's linked File Manager folders (useProjectLinkedFiles); `allLinkedFolders` is every project's. */
   linkedFolders: (projectId: number) => ['project-linked-folders', projectId] as const,
   allLinkedFolders: () => ['project-linked-folders'] as const,
+  /** The detail page's prints, activity rail, linked library files and per-file completed counts. */
+  archives: (projectId: number) => ['project-archives', projectId] as const,
+  timeline: (projectId: number) => ['project-timeline', projectId] as const,
+  files: (projectId: number) => ['project-files', projectId] as const,
+  fileProgress: (projectId: number) => ['project-file-progress', projectId] as const,
 };
+
+/**
+ * Every React Query key whose data is derived from a project's files or the archives that belong
+ * to it. All are prefixes: `['project']` matches `['project', 42]`, so one entry covers every
+ * project id currently in the cache.
+ */
+const PROJECT_VIEW_QUERY_KEYS = [
+  ['projects'],
+  ['project'],
+  ['project-archives'],
+  ['project-timeline'],
+  ['project-files'],
+  ['project-file-progress'],
+  ['project-tree'],
+  ['project-catalog'],
+] as const;
+
+/**
+ * Refresh everything a project shows after a file or revision changes, a print is queued, or an
+ * archive is deleted or moved into or out of a project.
+ *
+ * The default `staleTime` is 60s, so without this a project page visited within a minute of the
+ * change serves its cached answer and keeps showing a print that is no longer there (#2731).
+ */
+export function invalidateProjectViews(queryClient: QueryClient) {
+  return Promise.all(
+    PROJECT_VIEW_QUERY_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey: [...queryKey] })),
+  );
+}
+
+/**
+ * Every key read from an archive or its prints, beside the list: the archive page's archive and
+ * print list and the calendar's prints (archive redesign P4). Prefixes, as above.
+ */
+const ARCHIVE_VIEW_QUERY_KEYS = [['archive'], ['archive-runs'], ['calendar-runs']] as const;
+
+/** As above, plus the archive list and pages — for mutations that change both. */
+export function invalidateArchiveAndProjectViews(queryClient: QueryClient) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['archives'] }),
+    ...ARCHIVE_VIEW_QUERY_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey: [...queryKey] })),
+    invalidateProjectViews(queryClient),
+  ]);
+}
 
 type ExtraOptions<T> = Omit<UseQueryOptions<T>, 'queryKey' | 'queryFn'>;
 

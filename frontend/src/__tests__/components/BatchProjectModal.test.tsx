@@ -52,3 +52,21 @@ describe('BatchProjectModal', () => {
     expect(api.addArchivesToProject).toHaveBeenCalledWith(7, [1, 2, 3]);
   });
 });
+
+describe('BatchProjectModal removal', () => {
+  it('refreshes the project views even when the removal stops part-way', async () => {
+    (api.getProjects as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (api.updateArchive as ReturnType<typeof vi.fn>).mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('500'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    render(
+      <QueryClientProvider client={client}>
+        <BatchProjectModal selectedIds={[1, 2]} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByText('Remove from project'));
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith('Failed to remove from project', 'error'));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['projects'] });
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+  });
+});

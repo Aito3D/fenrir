@@ -11,6 +11,7 @@ import { revisionLabel, revisionNumberLabel } from '../files/revisionLabel';
 import { useInvalidateProjectLinks } from './useOrderProjectLinks';
 import { useProjectOrders, useProjectTree } from '../projectQueries';
 import { useIsolatedEscape } from '../../../hooks/useIsolatedEscape';
+import { useFocusTrap } from '../useFocusTrap';
 
 /** Newest `valide` revision of every item in the enabled sections (Impression:
  *  projects hold printing files only for now) — the default delivery suggestion
@@ -170,8 +171,9 @@ export function DeliveriesPicker({
   const { checked, toggle, suggest, replace } = useDeliveryChecks(current);
   const dialogRef = useRef<HTMLDivElement>(null);
   useIsolatedEscape(onClose, dialogRef);
+  useFocusTrap(dialogRef);
 
-  const { data: tree } = useProjectTree(projectId);
+  const { data: tree, isPending: treePending, isError: treeError } = useProjectTree(projectId);
   const { data: orders } = useProjectOrders(projectId, { retry: false });
   const reusable = (orders?.orders ?? []).filter((o) => o.task_id !== taskId && o.deliveries.length > 0);
 
@@ -214,7 +216,13 @@ export function DeliveriesPicker({
           </Button>
           {reusable.length > 0 && <ReuseFromOrderSelect reusable={reusable} onPick={replace} />}
         </div>
-        <DeliveryRevisionList tree={tree} checked={checked} onToggle={toggle} />
+        {treePending ? (
+          <p role="status" className="text-sm text-bambu-gray">{t('common.loading')}</p>
+        ) : treeError ? (
+          <p role="alert" className="text-sm text-red-400">{t('common.errorLoading')}</p>
+        ) : (
+          <DeliveryRevisionList tree={tree} checked={checked} onToggle={toggle} />
+        )}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>
             {t('common.cancel')}

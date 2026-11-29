@@ -23,11 +23,11 @@ const ITEMS = [
 
 function props(over: Partial<MobileCatalogProps> = {}): MobileCatalogProps {
   return {
-    items: ITEMS, folders: FOLDERS, isLoading: false, q: '', onQChange: vi.fn(), filtering: false, filters: EMPTY_FILTERS,
+    items: ITEMS, folders: FOLDERS, isLoading: false, loadError: false, onRetry: vi.fn(), q: '', onQChange: vi.fn(), filtering: false, filters: EMPTY_FILTERS,
     onToggleChip: vi.fn(), onToggleMaterial: vi.fn(), materials: ['ASA'], usedTags: [], tagIds: [], onToggleTag: vi.fn(),
     sort: 'activity', onSortChange: vi.fn(), status: 'active', onStatusChange: vi.fn(), folderId: null, onFolderChange: vi.fn(),
-    canCreate: true, canUpdate: true, onOpenProject: vi.fn(), onNewProject: vi.fn(), onCreateFolder: vi.fn().mockResolvedValue({}),
-    onRenameFolder: vi.fn().mockResolvedValue({}), onDeleteFolder: vi.fn(), onMoveFolder: vi.fn(), hideFab: false, ...over,
+    canCreate: true, canUpdate: true, onOpenProject: vi.fn(), onNewProject: vi.fn(), onCreateFolder: vi.fn().mockResolvedValue(true),
+    onRenameFolder: vi.fn().mockResolvedValue(true), onDeleteFolder: vi.fn(), onMoveFolder: vi.fn(), onMoveProject: vi.fn(), hideFab: false, ...over,
   };
 }
 
@@ -83,7 +83,7 @@ describe('MobileCatalog', () => {
   it('a row opens the project', async () => {
     const onOpenProject = vi.fn();
     render(<MobileCatalog {...props({ onOpenProject })} />);
-    await userEvent.click(within(screen.getByTestId('catalog-mobile-row-10')).getByRole('button'));
+    await userEvent.click(within(screen.getByTestId('catalog-mobile-row-10')).getByRole('button', { name: /Starlink mount/ }));
     expect(onOpenProject).toHaveBeenCalledWith(10);
   });
 
@@ -104,7 +104,7 @@ describe('MobileCatalog', () => {
 
   it('the + opens New project / New folder; the new-folder sheet creates where you are', async () => {
     const onNewProject = vi.fn();
-    const onCreateFolder = vi.fn().mockResolvedValue({});
+    const onCreateFolder = vi.fn().mockResolvedValue(true);
     render(<MobileCatalog {...props({ onNewProject, onCreateFolder, folderId: 1 })} />);
     await userEvent.click(screen.getByTestId('catalog-mobile-fab'));
     expect(screen.getByRole('menu', { name: 'Create' })).toHaveTextContent('Filed in Car');
@@ -120,7 +120,7 @@ describe('MobileCatalog', () => {
   });
 
   it('a folder ⋯ sheet renames, creates inside, moves and deletes', async () => {
-    const onRenameFolder = vi.fn().mockResolvedValue({});
+    const onRenameFolder = vi.fn().mockResolvedValue(true);
     const onDeleteFolder = vi.fn();
     const onMoveFolder = vi.fn();
     render(<MobileCatalog {...props({ onRenameFolder, onDeleteFolder, onMoveFolder })} />);
@@ -149,8 +149,50 @@ describe('MobileCatalog', () => {
     expect(onDeleteFolder).toHaveBeenCalledWith(1);
   });
 
-  it('hides the + without create permission and under a modal', () => {
-    const { rerender } = render(<MobileCatalog {...props({ canCreate: false })} />);
+  it('a sheet stays open, with what was typed, when the save fails', async () => {
+    const onRenameFolder = vi.fn().mockResolvedValue(false);
+    render(<MobileCatalog {...props({ onRenameFolder })} />);
+    await userEvent.click(within(screen.getByTestId('catalog-mobile-folder-1')).getByRole('button', { name: 'Folder actions' }));
+    const sheet = screen.getByTestId('catalog-folder-sheet');
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Rename' }));
+    await userEvent.type(within(sheet).getByRole('textbox', { name: 'Folder name' }), 's');
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Rename' }));
+    await waitFor(() => expect(onRenameFolder).toHaveBeenCalledWith(1, 'Cars'));
+    expect(screen.getByTestId('catalog-folder-sheet')).toBeInTheDocument();
+    expect(within(sheet).getByRole('textbox', { name: 'Folder name' })).toHaveValue('Cars');
+  });
+
+  it('a failed list shows an error with a retry, a first load shows placeholder rows', async () => {
+    const onRetry = vi.fn();
+    const { rerender } = render(<MobileCatalog {...props({ items: [], folders: [], loadError: true, onRetry })} />);
+    expect(screen.queryByText('No projects yet')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalled();
+    rerender(<MobileCatalog {...props({ items: [], folders: [], isLoading: true })} />);
+    expect(screen.getByTestId('catalog-skeleton')).toBeInTheDocument();
+    expect(screen.queryByText('No projects yet')).not.toBeInTheDocument();
+  });
+
+  it('the + is there for a user who may only make folders, with New project disabled', async () => {
+    render(<MobileCatalog {...props({ canCreate: false })} />);
+    await userEvent.click(screen.getByTestId('catalog-mobile-fab'));
+    expect(screen.getByRole('menuitem', { name: 'New project' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('menuitem', { name: 'New folder' })).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('a project ⋯ sheet moves the project, and only for a user who may file', async () => {
+    const onMoveProject = vi.fn();
+    const { unmount } = render(<MobileCatalog {...props({ onMoveProject })} />);
+    await userEvent.click(within(screen.getByTestId('catalog-mobile-row-10')).getByRole('button', { name: 'Project actions' }));
+    await userEvent.selectOptions(within(screen.getByTestId('catalog-project-sheet')).getByRole('combobox', { name: 'Move to folder…' }), '2');
+    expect(onMoveProject).toHaveBeenCalledWith(10, 2);
+    unmount();
+    render(<MobileCatalog {...props({ canUpdate: false })} />);
+    expect(screen.queryByRole('button', { name: 'Project actions' })).not.toBeInTheDocument();
+  });
+
+  it('hides the + without any create permission and under a modal', () => {
+    const { rerender } = render(<MobileCatalog {...props({ canCreate: false, canUpdate: false })} />);
     expect(screen.queryByTestId('catalog-mobile-fab')).not.toBeInTheDocument();
     rerender(<MobileCatalog {...props({ hideFab: true })} />);
     expect(screen.queryByTestId('catalog-mobile-fab')).not.toBeInTheDocument();

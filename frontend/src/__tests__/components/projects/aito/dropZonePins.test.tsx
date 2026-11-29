@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { createTestQueryClient } from '../../../utils';
@@ -14,6 +14,7 @@ vi.mock('../../../../contexts/ToastContext', () => ({ useToast: () => ({ showToa
 
 import { TaskDropZone } from '../../../../components/projects/aito/TaskProjectRow';
 import { useCardDrop } from '../../../../components/projects/aito/CardDropTarget';
+import { api } from '../../../../api/client';
 
 const ALL = ['aito:update', 'projects:update', 'projects:read'];
 
@@ -121,5 +122,22 @@ describe('useCardDrop pins', () => {
   it('asks the permissions in the same order', () => {
     wrap(<CardShell />);
     expect(hasPermission.mock.calls.slice(0, 3).map((c) => c[0])).toEqual(ALL);
+  });
+});
+
+describe('useCardDrop busy guard (D8)', () => {
+  it('a second drop while the first is still in flight is ignored', async () => {
+    let release!: (v: { tasks: never[] }) => void;
+    const links = vi
+      .spyOn(api, 'getOrderProjectLinks')
+      .mockImplementation(() => new Promise((r) => { release = r as typeof release; }) as never);
+    wrap(<CardShell />);
+    const card = screen.getByTestId('card');
+    fireEvent.drop(card, fileDrop());
+    fireEvent.drop(card, fileDrop());
+    expect(links).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('card-drop-busy')).toBeInTheDocument();
+    await act(async () => release({ tasks: [] }));
+    links.mockRestore();
   });
 });

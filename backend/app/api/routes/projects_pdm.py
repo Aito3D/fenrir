@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes.aito import _check_ai_rate_limit
@@ -79,34 +79,13 @@ async def search_projects(
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.PROJECTS_READ),
+    can_read_aito: bool = Depends(probe_permissions_if_auth_enabled(Permission.AITO_READ)),
 ):
-    """The projects list page: search code, title, description and tag names."""
-    conditions = [Project.is_template.is_(False)]
-    if status and status != "all":
-        conditions.append(Project.status == status)
-    term = (q or "").strip()
-    if term:
-        tagged_like = (
-            select(ProjectTag.project_id)
-            .join(LibraryTag, LibraryTag.id == ProjectTag.tag_id)
-            .where(project_catalog._text_match(LibraryTag.name, term))
-        )
-        conditions.append(
-            or_(
-                project_catalog._text_match(Project.code, term),
-                project_catalog._text_match(Project.name, term),
-                project_catalog._text_match(Project.description, term),
-                Project.id.in_(tagged_like),
-            )
-        )
-    wanted = sorted(set(tag_ids))
-    if wanted:
-        tagged = select(ProjectTag.project_id).where(ProjectTag.tag_id.in_(wanted))
-        if tag_mode == "all":
-            tagged = tagged.group_by(ProjectTag.project_id).having(
-                func.count(func.distinct(ProjectTag.tag_id)) == len(wanted)
-            )
-        conditions.append(Project.id.in_(tagged))
+    """Search projects with the catalog's matching: every word must hit the code, title,
+    description, a tag, folder, item or file name (or, with aito:read, a linked order)."""
+    conditions = project_catalog._catalog_conditions(
+        await project_catalog.all_folders(db), q, status, tag_ids, tag_mode, can_read_aito
+    )
 
     total = (await db.execute(select(func.count(Project.id)).where(*conditions))).scalar_one()
     projects = (

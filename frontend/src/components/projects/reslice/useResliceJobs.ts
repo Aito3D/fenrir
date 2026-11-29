@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -18,7 +18,7 @@ interface ResliceRun {
   queueTaskId: number | null | undefined;
 }
 
-interface ResliceJobs {
+export interface ResliceJobs {
   runFor: (itemId: number) => ResliceRun | undefined;
   start: (itemId: number, revisionId: number, fileId: number, pipelineId: number, queueTaskId: number | null | undefined) => Promise<void>;
   dismiss: (itemId: number) => void;
@@ -29,6 +29,15 @@ interface ResliceJobs {
 }
 
 const POLL_MS = 1500;
+
+/** The tracker while the re-slice UI is off (RESLICE_UI_ENABLED): no runs, no polling. */
+export const NO_RESLICE: ResliceJobs = {
+  runFor: () => undefined,
+  start: async () => {},
+  dismiss: () => {},
+  printNext: null,
+  clearPrintNext: () => {},
+};
 
 /** Re-trancher runs of one project, keyed by item (one run per item at a time).
  *  Lives with the files panel: leaving the page stops polling, but the backend still
@@ -102,13 +111,16 @@ export function useResliceJobs(projectId: number): ResliceJobs {
   const pending = [...runs.values()].filter((r) => r.error === null).length;
   useResliceJobPoll(pending, runsRef, finish, update, t);
 
-  return {
-    runFor: (itemId: number) => runs.get(itemId),
-    start,
-    dismiss: (itemId: number) => update(itemId, null),
-    printNext: printQueue[0] ?? null,
-    clearPrintNext: () => setPrintQueue((q) => q.slice(1)),
-  };
+  return useMemo(
+    () => ({
+      runFor: (itemId: number) => runs.get(itemId),
+      start,
+      dismiss: (itemId: number) => update(itemId, null),
+      printNext: printQueue[0] ?? null,
+      clearPrintNext: () => setPrintQueue((q) => q.slice(1)),
+    }),
+    [runs, printQueue, start, update],
+  );
 }
 
 /** The finished run's new file, looked up in the freshly read tree (undefined when the
@@ -170,7 +182,8 @@ async function pollRuns(
       if (runsRef.current.get(run.itemId)?.jobId !== run.jobId) continue;
       if (state.status === 'completed' && state.result && 'revision_id' in state.result) {
         await finish(run, state.result);
-      } else if (state.status === 'failed') {
+      } else if (state.status === 'failed' || state.status === 'completed') {
+        // A completed job without a revision would otherwise poll forever.
         update(run.itemId, { ...run, error: state.error_detail || t('common.unknownError') });
       } else {
         update(run.itemId, { ...run, percent: state.progress ? Math.round(state.progress.total_percent) : null });

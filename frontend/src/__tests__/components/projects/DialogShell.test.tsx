@@ -146,3 +146,36 @@ describe('DialogShell: closing', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe('DialogShell focus', () => {
+  function Host({ open }: { open: boolean }) {
+    const ref = createRef<HTMLFormElement>();
+    return (
+      <>
+        <button type="button">Opener</button>
+        {open && (
+          <DialogShell dialogRef={ref} title="Pick one" onClose={() => {}} onSubmit={(e) => e.preventDefault()}>
+            <button type="button">First</button>
+            <button type="submit">Last</button>
+          </DialogShell>
+        )}
+      </>
+    );
+  }
+
+  it('Tab and Shift+Tab cycle inside the card, and closing gives focus back to the opener', () => {
+    const { rerender } = render(<Host open={false} />);
+    const opener = screen.getByRole('button', { name: 'Opener' });
+    opener.focus();
+    rerender(<Host open />);
+    const first = screen.getByRole('button', { name: 'First' });
+    const last = screen.getByRole('button', { name: 'Last' });
+    last.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(last).toHaveFocus();
+    rerender(<Host open={false} />);
+    expect(opener).toHaveFocus();
+  });
+});

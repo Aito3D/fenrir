@@ -1,5 +1,7 @@
+import type { CSSProperties } from 'react';
 import { CheckCircle2, FileX, Flame } from 'lucide-react';
 import type { ProjectCatalogItem, ProjectFolder } from '../../../api/client';
+import { focusRingCls } from '../../formStyles';
 
 /** Pure rules of the Projects catalog (design 2026-10-31): quick filters, sort, the folder tree
  *  and search highlighting. No API; nothing renders here (the chips only name their lucide icon). */
@@ -28,9 +30,22 @@ export const CHIPS: { id: CatalogChip; key: string; Icon: typeof Flame; cls: str
   { id: 'nofile', key: 'projectsPdm.catalog.noFile', Icon: FileX, cls: '' },
 ];
 
+/** A filter chip, on or off; `shape` sizes it (the toolbar's small pill, the phone's taller chip). */
+export const chipCls = (on: boolean, shape = 'rounded-md px-2.5 py-1') =>
+  `btn-press inline-flex items-center gap-1 border text-xs ${shape} ${
+    on ? 'border-bambu-green bg-bambu-green/15 text-white' : 'border-bambu-dark-tertiary text-bambu-gray hover:text-white'
+  } ${focusRingCls}`;
+
 export const isInProduction = (item: ProjectCatalogItem): boolean => item.open_orders.length > 0;
 export const isReady = (item: ProjectCatalogItem): boolean => item.recommended !== null;
 export const hasNoFile = (item: ProjectCatalogItem): boolean => item.files_count === 0;
+
+/** What a row says about its printing file when there is no recommended revision to name: no file
+ *  yet, or files that were never sliced; null when a revision is named (or nothing is to say). */
+export function missingFileFact(item: ProjectCatalogItem, t: (k: string) => string): string | null {
+  if (item.files_count === 0) return t('projectsPdm.catalog.noFileYet');
+  return !item.recommended && item.has_unsliced_only ? t('projectsPdm.catalog.nothingSliced') : null;
+}
 
 const upper = (s: string) => s.trim().toUpperCase();
 
@@ -170,4 +185,21 @@ export function splitHighlight(text: string, q: string): { text: string; hit: bo
     else out.push({ text: text[i], hit: marks[i] });
   }
   return out;
+}
+
+/** A tree row's left padding for its depth (rows, their pickers and the drag ghost line up). */
+export const indent = (depth: number): CSSProperties => ({ paddingLeft: 12 + depth * 18 });
+
+/** What every tree row is told about the drag and the unfold cascade. */
+export interface RowCommon {
+  canDrag: boolean;
+  /** The row sits in the group a drop would file into: a faint wash. */
+  tinted: boolean;
+  /** The row just unfolded: its slot in the cascade, or -1. */
+  revealSlot: number;
+}
+
+/** A row's delay in the unfold cascade, or nothing when it is not part of one. */
+export function revealStyle(slot: number): CSSProperties | undefined {
+  return slot >= 0 ? ({ '--reveal-delay': `${Math.min(slot, 6) * 18}ms` } as CSSProperties) : undefined;
 }

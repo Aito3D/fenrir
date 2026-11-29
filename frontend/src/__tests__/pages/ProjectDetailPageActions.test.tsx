@@ -389,7 +389,7 @@ describe('ProjectDetailPage actions and states', () => {
       expect(failed.querySelector('svg.lucide-circle-x, svg.lucide-x-circle')).not.toBeNull();
     });
 
-    it('shows the first 10 events, then all 20 on demand', async () => {
+    it('shows the first 10 events, then all of them on demand (a full first page reads "20+")', async () => {
       const base = Date.now();
       server.use(
         http.get('/api/v1/projects/:id/timeline', () =>
@@ -410,7 +410,7 @@ describe('ProjectDetailPage actions and states', () => {
       await within(rail).findByText('Event 1');
       expect(within(rail).getAllByTestId('activity-event')).toHaveLength(10);
       expect(within(rail).queryByText('Event 11')).toBeNull();
-      await user.click(within(rail).getByRole('button', { name: 'Show all (20)' }));
+      await user.click(within(rail).getByRole('button', { name: 'Show all (20+)' }));
       expect(within(rail).getAllByTestId('activity-event')).toHaveLength(20);
       await user.click(within(rail).getByRole('button', { name: 'Show less' }));
       expect(within(rail).getAllByTestId('activity-event')).toHaveLength(10);
@@ -501,7 +501,8 @@ describe('ProjectDetailPage actions and states', () => {
         expect(await screen.findByText('Project exported')).toBeInTheDocument();
         expect(createUrl).toHaveBeenCalledTimes(1);
         expect(click).toHaveBeenCalledTimes(1);
-        expect(revokeUrl).toHaveBeenCalledWith('blob:fake');
+        // Revoked a beat after the click, not during it.
+        await waitFor(() => expect(revokeUrl).toHaveBeenCalledWith('blob:fake'));
       } finally {
         restoreUrlDescriptors();
       }
@@ -628,6 +629,22 @@ describe('ProjectDetailPage actions and states', () => {
       const cancel = await screen.findByRole('button', { name: 'Cancel' });
       await user.click(cancel);
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument());
+    });
+
+    it('saving the edit dialog keeps a notes draft open (D2)', async () => {
+      server.use(http.patch('/api/v1/projects/:id', () => HttpResponse.json(baseProject)));
+      const user = userEvent.setup();
+      render(<ProjectDetailPage />);
+
+      await screen.findByText(/No notes yet/);
+      const notesCard = screen.getByRole('region', { name: 'Notes' });
+      await user.click(within(notesCard).getByRole('button', { name: 'Edit' }));
+      await user.click(within(screen.getByTestId('project-header')).getByRole('button', { name: 'Edit' }));
+      const modalSave = (await screen.findAllByRole('button', { name: 'Save' })).find((b) => !notesCard.contains(b))!;
+      await user.click(modalSave);
+      expect(await screen.findByText('Project updated')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getAllByRole('button', { name: 'Save' }).every((b) => notesCard.contains(b))).toBe(true));
+      expect(within(notesCard).getByRole('button', { name: 'Save' })).toBeInTheDocument();
     });
   });
 });

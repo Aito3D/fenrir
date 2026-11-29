@@ -4,6 +4,7 @@ import { Loader2, Upload, Image as ImageIcon, X } from 'lucide-react';
 import { api } from '../../api/client';
 import type { ProjectListItem, ProjectCreate, ProjectUpdate } from '../../api/client';
 import { Button } from '../Button';
+import { useToast } from '../../contexts/ToastContext';
 
 const PROJECT_COLORS = [
   '#ef4444', // red
@@ -44,6 +45,7 @@ export function ProjectModal({ project, onClose, onSave, isLoading, currencySymb
   const [url, setUrl] = useState(project?.url || '');
   const [urlError, setUrlError] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  const { showToast } = useToast();
 
   const [coverImageFilename, setCoverImageFilename] = useState(project?.cover_image_filename || null);
   const coverFileInputRef = useRef<HTMLInputElement>(null);
@@ -62,7 +64,8 @@ export function ProjectModal({ project, onClose, onSave, isLoading, currencySymb
       setCoverCacheKey((k) => k + 1);
       queryClient.invalidateQueries({ queryKey: ['projects'] });
     } catch {
-      // Upload failed — leave existing cover image in place.
+      // The existing cover stays in place.
+      showToast(t('common.uploadFailed'), 'error');
     } finally {
       setCoverUploading(false);
       if (coverFileInputRef.current) coverFileInputRef.current.value = '';
@@ -77,6 +80,8 @@ export function ProjectModal({ project, onClose, onSave, isLoading, currencySymb
       setCoverImageFilename(null);
       setCoverCacheKey((k) => k + 1);
       queryClient.invalidateQueries({ queryKey: ['projects'] });
+    } catch {
+      showToast(t('projectsPdm.saveFailed'), 'error');
     } finally {
       setCoverUploading(false);
     }
@@ -235,6 +240,8 @@ export function ProjectModal({ project, onClose, onSave, isLoading, currencySymb
                   key={c}
                   type="button"
                   onClick={() => setColor(c)}
+                  aria-label={`${t('projects.color')} ${c}`}
+                  aria-pressed={color === c}
                   className={`w-8 h-8 rounded-full transition-transform ${
                     color === c ? 'ring-2 ring-white ring-offset-2 ring-offset-bambu-dark-secondary scale-110' : ''
                   }`}

@@ -28,7 +28,7 @@ export function ProjectOrdersCard({ projectId }: { projectId: number }) {
   const canCreate = hasPermission('aito:create');
 
   // Same key the link/delivery mutations invalidate (useInvalidateProjectLinks).
-  const { data, isError } = useProjectOrders(projectId, { enabled: canRead && projectId > 0, retry: false });
+  const { data, isPending, isError, refetch, isFetching } = useProjectOrders(projectId, { enabled: canRead && projectId > 0, retry: false });
 
   const groups = useMemo<OrderGroup[]>(() => {
     const byOrder = new Map<number, OrderGroup>();
@@ -40,7 +40,7 @@ export function ProjectOrdersCard({ projectId }: { projectId: number }) {
     return [...byOrder.values()];
   }, [data]);
 
-  if (!canRead || isError) return null;
+  if (!canRead) return null;
 
   const columnLabel = (id: string) => {
     const column = ALL_COLUMNS.find((c) => c.id === id);
@@ -65,6 +65,21 @@ export function ProjectOrdersCard({ projectId }: { projectId: number }) {
             </Link>
           )}
         </div>
+        {isPending && (
+          <div role="status" aria-label={t('common.loading')} className="space-y-2">
+            <div className="h-4 w-2/3 animate-pulse rounded bg-bambu-dark-tertiary" />
+            <div className="h-4 w-1/2 animate-pulse rounded bg-bambu-dark-tertiary" />
+          </div>
+        )}
+        {isError && !data && (
+          <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-400">
+            {t('common.errorLoading')}
+            <button type="button" onClick={() => void refetch()} disabled={isFetching}
+              className="rounded px-1.5 py-0.5 text-bambu-green hover:bg-bambu-dark-tertiary disabled:opacity-50">
+              {t('common.retry')}
+            </button>
+          </p>
+        )}
         {data && groups.length === 0 && <p className="text-sm text-bambu-gray">{t('projectsPdm.aito.ordersEmpty')}</p>}
         {groups.length > 0 && (
           <ul className="divide-y divide-bambu-dark-tertiary">

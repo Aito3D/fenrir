@@ -86,6 +86,19 @@ describe('ContextMenu', () => {
     });
   });
 
+  describe('focus', () => {
+    it('gives focus back to the anchor when it closes from inside the menu', () => {
+      const anchor = document.createElement('button');
+      document.body.appendChild(anchor);
+      const anchorRef = { current: anchor };
+      const { unmount } = render(<ContextMenu x={100} y={100} items={menuItems} onClose={mockOnClose} anchorRef={anchorRef} />);
+      screen.getByText('Edit').closest('button')!.focus();
+      unmount();
+      expect(anchor).toHaveFocus();
+      anchor.remove();
+    });
+  });
+
   describe('styling', () => {
     it('applies danger styling', () => {
       render(

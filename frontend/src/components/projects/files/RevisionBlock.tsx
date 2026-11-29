@@ -243,12 +243,14 @@ export function RevisionBlock({ item, revision, derivedOptions, actions, initial
       )}
 
       {preview && (
-        <PartViewerModal
-          subject={{ kind: 'revision', projectId: actions.projectId, item, revision }}
-          title={item.name}
-          onClose={() => setPreview(null)}
-          onDownload={(f) => void actions.download(revision.id, f.id, f.filename)}
-        />
+        <DropShield>
+          <PartViewerModal
+            subject={{ kind: 'revision', projectId: actions.projectId, item, revision }}
+            title={item.name}
+            onClose={() => setPreview(null)}
+            onDownload={(f) => void actions.download(revision.id, f.id, f.filename)}
+          />
+        </DropShield>
       )}
       {printing && (
         <PrintRevisionFlow

@@ -12035,6 +12035,8 @@ export default {
       saveFailed: 'Не удалось сохранить изменение папки',
       moveFailed: 'Не удалось переместить проект',
       keyboardHelp: '↑ ↓ переход · ↵ открыть',
+      loadFailed: 'Не удалось загрузить проекты',
+      parentFolder: 'Родительская папка',
       mobile: {
         back: 'Назад',
         projectsHere: 'Проекты здесь',
@@ -12154,7 +12156,7 @@ export default {
       details: 'Подробности',
       outdatedBadge: 'Устарело',
       dropToCreate: 'Перетащите .3mf или нажмите',
-      dropToCreateHint: 'Создаёт новый элемент',
+      dropToCreateHint: 'Создаёт новый элемент или новую ревизию элемента с тем же именем',
     },
     slice: {
       failed: 'Не удалось нарезать: {{detail}}',
@@ -12186,6 +12188,7 @@ export default {
       suggestionSimilar: 'Похожее название',
       saveTaskFirst: 'Сначала сохраните задачу',
       deliveredFiles: 'Переданные файлы',
+      deliveredFilesLabel: 'Переданные файлы:',
       deliveredNone: 'Пока ничего не записано',
       cardWarningOutdated: "Переданный файл печати устарел",
       cardWarningNoRevision: "Этап печати без файла печати",

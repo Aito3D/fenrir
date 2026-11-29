@@ -25,6 +25,7 @@ from backend.app.core.auth import (
     RequestActor,
     RequestPrinterScope,
     RequirePermissionIfAuthEnabled,
+    probe_permissions_if_auth_enabled,
     require_ownership_permission,
     require_permission_if_auth_enabled,
     security,
@@ -359,18 +360,6 @@ async def fork_item(
     return await _item_out(db, project, forked.id)
 
 
-@upload_router.post("/revisions/{revision_id}/files")
-async def add_files(
-    revision_id: int,
-    files: list[UploadFile] = File(...),
-    db: AsyncSession = Depends(get_db, scope="function"),
-    user: User | None = RequirePermissionIfAuthEnabled(Permission.PROJECTS_UPDATE),
-):
-    # A revision holds exactly one .3mf now, legacy revisions included: nothing is added to an existing one.
-    with _file_errors():
-        raise svc.ProjectFilesError(400, svc.ONE_FILE)
-
-
 @router.delete("/revisions/{revision_id}/files/{file_id}", status_code=204, response_model=None)
 async def remove_file(
     revision_id: int,
@@ -439,14 +428,11 @@ async def slice_revision(
     return RevisionSliceStarted(job_id=job_id, slice_status=status)
 
 
-@upload_router.post("/revisions/{revision_id}/sliced-file", response_model=ProjectRevisionOut)
 async def upload_sliced_file(
     revision_id: int,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db, scope="function"),
     user: User | None = RequirePermissionIfAuthEnabled(Permission.PROJECTS_UPDATE),
-    # Every queue item waiting on the revision, whoever queued it, is released onto this G-code.
-    _queue: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_UPDATE_ALL),
 ):
     """Hand-slice fallback (design 2026-10-30): the sliced plate file (.gcode.3mf) Bambu Studio exported
     from the revision's project, for a revision whose server slice failed. Checked for plate G-code and
@@ -458,6 +444,17 @@ async def upload_sliced_file(
         await project_slice.store_uploaded_slice(db, revision_id, file, user_id=actor_user_id(user))
     project = await _project(db, project_id)
     return await _revision_out(db, project, revision_id)
+
+
+# Every queue item waiting on the revision, whoever queued it, is released onto this G-code:
+# queue:update_all is checked with projects:update before the body is read.
+upload_router.add_api_route(
+    "/revisions/{revision_id}/sliced-file",
+    upload_sliced_file,
+    methods=["POST"],
+    response_model=ProjectRevisionOut,
+    route_class_override=content_length_capped_route(Permission.PROJECTS_UPDATE, Permission.QUEUE_UPDATE_ALL),
+)
 
 
 @router.patch("/revisions/{revision_id}", response_model=ProjectRevisionOut)
@@ -512,6 +509,7 @@ async def get_revision_lineage(
     revision_id: int,
     db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.PROJECTS_READ),
+    can_read_aito: bool = Depends(probe_permissions_if_auth_enabled(Permission.AITO_READ)),
     printer_scope: PrinterScope = RequestPrinterScope,
     actor: User | ApiKeyActor | None = RequestActor,
 ) -> RevisionLineage:
@@ -519,7 +517,6 @@ async def get_revision_lineage(
     caller may see, and the deliveries only for callers who may read Aito."""
     with _file_errors():
         revision, item, _owner = await svc.get_revision_bundle(db, revision_id)
-    user = actor.owner if isinstance(actor, ApiKeyActor) else actor
     return await svc.revision_lineage(
         db,
         revision,
@@ -527,7 +524,7 @@ async def get_revision_lineage(
         archive_clauses=visible_row_clauses(
             PrintArchive, printer_scope, actor, Permission.ARCHIVES_READ_ALL, Permission.ARCHIVES_READ_OWN
         ),
-        with_deliveries=user is None or user.has_permission(Permission.AITO_READ.value),
+        with_deliveries=can_read_aito,
     )
 
 
@@ -573,11 +570,15 @@ async def create_revision_pin(
 async def delete_revision_pin(
     pin_id: int,
     db: AsyncSession = Depends(get_db, scope="function"),
-    _: User | None = RequirePermissionIfAuthEnabled(Permission.PROJECTS_UPDATE),
+    user: User | None = RequirePermissionIfAuthEnabled(Permission.PROJECTS_UPDATE),
+    can_delete: bool = Depends(probe_permissions_if_auth_enabled(Permission.PROJECTS_DELETE)),
 ) -> None:
+    """Its author removes a pin; anyone else needs projects:delete."""
     pin = await db.get(ProjectRevisionPin, pin_id)
     if pin is None:
         raise HTTPException(status_code=404, detail="Pin not found")
+    if not can_delete and (user is None or pin.created_by_id != user.id):
+        raise HTTPException(status_code=403, detail="Only the pin's author or projects:delete may remove it")
     await db.delete(pin)
     await db.commit()
 
@@ -602,7 +603,11 @@ async def download_revision(
     rows = (
         (
             await db.execute(
-                select(LibraryFile).where(LibraryFile.revision_id == revision.id, LibraryFile.derived_slice.is_(False))
+                select(LibraryFile).where(
+                    LibraryFile.revision_id == revision.id,
+                    LibraryFile.derived_slice.is_(False),
+                    LibraryFile.deleted_at.is_(None),
+                )
             )
         )
         .scalars()

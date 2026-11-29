@@ -112,13 +112,10 @@ function UnlinkedProjectControls({ canCreate, picking, onCreate, onTogglePicking
 
 /** The delivered files line of a linked task, with the edit button. */
 function DeliveredFilesLine({ deliveredText, canLink, onEdit }: { deliveredText: string; canLink: boolean; onEdit: () => void }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   return (
     <div className="flex items-center gap-2 text-bambu-gray">
-      <span className="flex-shrink-0">
-        {/* French sets a space before the colon. */}
-        {`${t('projectsPdm.aito.deliveredFiles')}${i18n.language?.startsWith('fr') ? ' :' : ':'}`}
-      </span>
+      <span className="flex-shrink-0">{t('projectsPdm.aito.deliveredFilesLabel')}</span>
       <span className="min-w-0 flex-1 truncate text-bambu-gray-light" title={deliveredText}>
         {deliveredText}
       </span>
@@ -212,7 +209,7 @@ export function TaskProjectRow({
 
   // Names for the delivered revision ids — the tree is cached per project and
   // shared with the picker and the project page.
-  const { data: tree } = useProjectTree(project?.id, { enabled: !!project && deliveries.length > 0, retry: false });
+  const { data: tree, isError: treeError } = useProjectTree(project?.id, { enabled: !!project && deliveries.length > 0, retry: false });
   const deliveredText =
     deliveries.length === 0
       ? t('projectsPdm.aito.deliveredNone')
@@ -224,7 +221,9 @@ export function TaskProjectRow({
               ),
             )
             .join(', ')
-        : '…';
+        : treeError
+          ? t('common.errorLoading')
+          : '…';
 
   if (!link) return null;
 

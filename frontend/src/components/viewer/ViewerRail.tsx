@@ -53,6 +53,8 @@ interface Props {
   onShowToolpath: (() => void) | null;
   pins: RevisionPin[];
   onDeletePin: ((pinId: number) => void) | null;
+  /** The server lets only a pin's author, or projects:delete, remove it. */
+  canDeletePin?: (pin: RevisionPin) => boolean;
   files: FileEntry[];
   onDownload: ((file: FileEntry) => void) | null;
   meta: RailMeta;
@@ -192,7 +194,7 @@ export function ViewerRail(p: Props) {
               <li key={pin.id} className="flex items-start gap-2">
                 <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden />
                 <span className="flex-1 text-white">{pin.text}{pin.created_by ? <span className="text-bambu-gray">{` · ${pin.created_by}`}</span> : null}</span>
-                {p.onDeletePin && (
+                {p.onDeletePin && (p.canDeletePin?.(pin) ?? true) && (
                   <Tooltip content={t('partViewer.rail.deleteNote')} align="end">
                     <button type="button" onClick={() => p.onDeletePin?.(pin.id)} aria-label={t('partViewer.rail.deleteNote')}
                       className={`flex h-6 w-6 items-center justify-center rounded text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white ${focusRingCls}`}>

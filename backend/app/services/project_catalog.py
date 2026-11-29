@@ -15,8 +15,9 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from backend.app.models.aito_project import AitoProject
 from backend.app.models.aito_task import AitoTask
@@ -83,9 +84,13 @@ def _children_index(folders: list[ProjectFolder]) -> dict[int | None, list[Proje
     return children
 
 
-def subtree_ids(folders: list[ProjectFolder], root_id: int) -> set[int]:
-    """``root_id`` and every folder below it."""
-    children = _children_index(folders)
+def subtree_ids(
+    folders: list[ProjectFolder], root_id: int, children: dict[int | None, list[ProjectFolder]] | None = None
+) -> set[int]:
+    """``root_id`` and every folder below it. A caller looping over folders passes ``children``
+    (``_children_index(folders)``) once instead of rebuilding it per call."""
+    if children is None:
+        children = _children_index(folders)
     out: set[int] = set()
     stack = [root_id]
     while stack:
@@ -122,8 +127,9 @@ async def list_folders(db: AsyncSession) -> list[ProjectFolderOut]:
         if folder_id is not None:
             per_folder[folder_id].append(project_id)
     out = []
+    children = _children_index(folders)
     for folder in folders:
-        ids = subtree_ids(folders, folder.id)
+        ids = subtree_ids(folders, folder.id, children)
         projects = [pid for fid in ids for pid in per_folder.get(fid, [])]
         out.append(
             ProjectFolderOut(
@@ -233,9 +239,10 @@ def _search_conditions(term: str, folders: list[ProjectFolder], can_read_aito: b
         .where(_text_match(LibraryTag.name, term))
     )
     matching_folder_ids: set[int] = set()
+    children = _children_index(folders)
     for folder in folders:
         if term.lower() in folder.name.lower():
-            matching_folder_ids |= subtree_ids(folders, folder.id)
+            matching_folder_ids |= subtree_ids(folders, folder.id, children)
     items = select(ProjectItem.project_id).where(_text_match(ProjectItem.name, term))
     files = (
         select(ProjectItem.project_id)
@@ -364,6 +371,7 @@ async def _printing_items(
     """Impression items and their revisions."""
     revision_rows = await db.execute(
         select(ProjectRevision, ProjectItem)
+        .options(defer(ProjectRevision.config_snapshot))  # large, and never read here
         .join(ProjectItem, ProjectItem.id == ProjectRevision.item_id)
         .where(ProjectItem.project_id.in_(ids), ProjectItem.section == PRINTING_SECTION)
     )
@@ -448,6 +456,36 @@ async def _printed(db: AsyncSession, ids: list[int]) -> tuple[dict[int, int], di
     return printed, last_archive
 
 
+def _greatest(*values):
+    """Portable greatest of non-null expressions (SQLite's ``max()`` and PostgreSQL's ``greatest()`` differ)."""
+    out = values[0]
+    for value in values[1:]:
+        out = case((value > out, value), else_=out)
+    return out
+
+
+def _last_activity_expr():
+    """SQL twin of the row's ``last_activity`` (the sort key), so the ``CATALOG_LIMIT`` cut keeps the newest."""
+    base = func.coalesce(Project.updated_at, Project.created_at)
+    last_archive = (
+        select(func.max(PrintArchive.created_at))
+        .where(PrintArchive.project_id == Project.id, PrintArchive.deleted_at.is_(None))
+        .scalar_subquery()
+    )
+    last_revision = (
+        select(func.max(ProjectRevision.created_at))
+        .join(ProjectItem, ProjectItem.id == ProjectRevision.item_id)
+        .where(ProjectItem.project_id == Project.id, ProjectItem.section == PRINTING_SECTION)
+        .scalar_subquery()
+    )
+    return _greatest(
+        base,
+        func.coalesce(Project.created_at, base),
+        func.coalesce(last_archive, base),
+        func.coalesce(last_revision, base),
+    )
+
+
 async def catalog(
     db: AsyncSession,
     *,
@@ -468,7 +506,7 @@ async def catalog(
             await db.execute(
                 select(Project)
                 .where(*conditions)
-                .order_by(Project.updated_at.desc(), Project.id.desc())
+                .order_by(_last_activity_expr().desc(), Project.id.desc())
                 .limit(CATALOG_LIMIT + 1)  # the extra row only tells whether the list is truncated
             )
         ).scalars()

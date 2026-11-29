@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Folder, FolderInput, FolderPlus, Pencil, Trash2 } from 'lucide-react';
-import type { ProjectFolder } from '../../../../api/client';
+import type { ProjectCatalogItem, ProjectFolder } from '../../../../api/client';
 import { focusRingCls, inputCls } from '../../../formStyles';
 import { CATALOG_STATUSES, type CatalogStatus } from '../CatalogToolbar';
 import type { CatalogSort } from '../catalogRules';
-import { SORTS, SORT_KEYS, descendantIds, folderPath } from '../catalogRules';
+import { SORTS, SORT_KEYS, folderPath } from '../catalogRules';
+import { FolderMoveSelect } from '../CatalogRowParts';
 import { Sheet } from './Sheet';
 
 const sectionCls = 'px-1 pt-3 pb-1 text-[11px] uppercase tracking-wide text-bambu-gray';
@@ -72,7 +73,7 @@ export function FolderSheet({
 }: {
   folder: ProjectFolder;
   folders: ProjectFolder[];
-  onRename: (name: string) => Promise<unknown>;
+  onRename: (name: string) => Promise<boolean>;
   onNewInside: () => void;
   onMove: (parentId: number | null) => void;
   onDelete: () => void;
@@ -82,14 +83,13 @@ export function FolderSheet({
   const [mode, setMode] = useState<'menu' | 'rename' | 'move'>('menu');
   const [name, setName] = useState(folder.name);
   const path = folderPath(folders, folder.id).join(' › ');
-  const excluded = descendantIds(folders, folder.id);
   return (
     <Sheet label={t('projectsPdm.catalog.folderActions')} testId="catalog-folder-sheet" onClose={onClose}>
       {(close) => (
         <>
           <div className="flex items-center gap-1.5 px-3 pb-2 text-xs text-bambu-gray"><Folder className="h-3.5 w-3.5 text-amber-200/80" aria-hidden />{path}</div>
           {mode === 'rename' ? (
-            <form className="space-y-2 px-1" onSubmit={(e: FormEvent) => { e.preventDefault(); if (name.trim()) void onRename(name.trim()).then(close); }}>
+            <form className="space-y-2 px-1" onSubmit={(e: FormEvent) => { e.preventDefault(); if (name.trim()) void onRename(name.trim()).then((ok) => ok && close()); }}>
               <input autoFocus value={name} onChange={(e) => setName(e.target.value)} aria-label={t('projectsPdm.catalog.folderName')} className={`${inputCls} h-11`} />
               <button type="submit" disabled={!name.trim()} className={`btn-press h-11 w-full rounded-xl bg-bambu-green font-medium text-white disabled:opacity-50 ${focusRingCls}`}>
                 {t('projectsPdm.catalog.rename')}
@@ -97,14 +97,8 @@ export function FolderSheet({
             </form>
           ) : mode === 'move' ? (
             <div className="space-y-2 px-1">
-              <select autoFocus defaultValue={folder.parent_id ?? ''} aria-label={t('projectsPdm.catalog.moveTo')}
-                onChange={(e) => { onMove(e.target.value ? Number(e.target.value) : null); close(); }}
-                className={`${inputCls} h-11`}>
-                <option value="">{t('projectsPdm.catalog.atTop')}</option>
-                {folders.filter((f) => !excluded.has(f.id)).map((f) => (
-                  <option key={f.id} value={f.id}>{folderPath(folders, f.id).join(' › ')}</option>
-                ))}
-              </select>
+              <FolderMoveSelect folders={folders} value={folder.parent_id} exclude={folder.id} className={`${inputCls} h-11`}
+                onPick={(parentId) => { onMove(parentId); close(); }} />
             </div>
           ) : (
             <>
@@ -130,7 +124,7 @@ export function NewFolderSheet({
   onClose,
 }: {
   parentName: string | null;
-  onCreate: (name: string) => Promise<unknown>;
+  onCreate: (name: string) => Promise<boolean>;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -138,7 +132,7 @@ export function NewFolderSheet({
   return (
     <Sheet label={t('projectsPdm.catalog.newFolder')} testId="catalog-new-folder-sheet" onClose={onClose}>
       {(close) => (
-        <form className="space-y-2 px-1" onSubmit={(e: FormEvent) => { e.preventDefault(); if (name.trim()) void onCreate(name.trim()).then(close); }}>
+        <form className="space-y-2 px-1" onSubmit={(e: FormEvent) => { e.preventDefault(); if (name.trim()) void onCreate(name.trim()).then((ok) => ok && close()); }}>
           <div className="px-2 pb-1 text-sm font-medium text-white">{t('projectsPdm.catalog.newFolder')}</div>
           <div className="px-2 text-xs text-bambu-gray">{parentName ? t('projectsPdm.catalog.inFolder', { path: parentName }) : t('projectsPdm.catalog.atTop')}</div>
           <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t('projectsPdm.catalog.folderName')} aria-label={t('projectsPdm.catalog.folderName')} className={`${inputCls} h-11`} />
@@ -146,6 +140,32 @@ export function NewFolderSheet({
             {t('projectsPdm.catalog.create')}
           </button>
         </form>
+      )}
+    </Sheet>
+  );
+}
+
+/** A project's filing on the phone: where it is, and the folder to move it to. */
+export function ProjectSheet({
+  item,
+  folders,
+  onMove,
+  onClose,
+}: {
+  item: ProjectCatalogItem;
+  folders: ProjectFolder[];
+  onMove: (folderId: number | null) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Sheet label={t('projectsPdm.catalog.projectActions')} testId="catalog-project-sheet" onClose={onClose}>
+      {(close) => (
+        <div className="space-y-2 px-1">
+          <div className="truncate px-2 text-sm font-medium text-white">{item.name}</div>
+          <FolderMoveSelect folders={folders} value={item.folder_id} className={`${inputCls} h-11`}
+            onPick={(folderId) => { onMove(folderId); close(); }} />
+        </div>
       )}
     </Sheet>
   );
