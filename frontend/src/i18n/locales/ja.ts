@@ -6949,6 +6949,8 @@ export default {
     selectAll: 'すべて選択',
     deselectAll: 'すべて選択解除',
     loadMoreFailed: 'これ以上のファイルを読み込めませんでした',
+    moreActions: 'その他',
+    downloadFailed: 'ダウンロードに失敗しました: {{error}}',
     selected: '{{count}}件選択中',
     adding: '追加中...',
     loadingFiles: 'ファイルを読み込み中...',

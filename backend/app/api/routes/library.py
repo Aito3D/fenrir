@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Literal, NamedTuple, overload
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse as FastAPIFileResponse
+from fastapi.responses import FileResponse as FastAPIFileResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from sqlalchemy import delete, distinct, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -602,6 +602,37 @@ async def _folder_tree_file_ids(db: AsyncSession, folder_id: int) -> list[int]:
     return file_ids
 
 
+async def _folder_tree_disk_paths(db: AsyncSession, file_ids: list[int], *, folder_is_external: bool) -> list[Path]:
+    """On-disk bytes a folder delete owns: every thumbnail, and the file itself unless it is external."""
+    if not file_ids:
+        return []
+    rows = await db.execute(
+        select(LibraryFile.file_path, LibraryFile.thumbnail_path, LibraryFile.is_external).where(
+            LibraryFile.id.in_(file_ids)
+        )
+    )
+    paths: list[Path] = []
+    for file_path, thumb_path, file_is_ext in rows.all():
+        rels = [thumb_path] if folder_is_external or file_is_ext else [file_path, thumb_path]
+        for rel in rels:
+            try:
+                abs_path = to_absolute_path(rel)
+            except ValueError as e:  # a stored path outside the data dir: leave it alone
+                logger.warning("Not deleting %s: %s", rel, e)
+                continue
+            if abs_path:
+                paths.append(abs_path)
+    return paths
+
+
+def _unlink_quietly(paths: list[Path]) -> None:
+    for abs_path in paths:
+        try:
+            abs_path.unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning("Failed to delete file: %s", e)
+
+
 def _stored_file_path(abs_path: Path, is_external: bool) -> str:
     """Produce the value to persist in ``LibraryFile.file_path``.
 
@@ -739,6 +770,67 @@ def _clean_3mf_metadata(obj):
     if isinstance(obj, bytes):
         return None
     return obj
+
+
+def _save_3mf_metadata(file_path: Path, thumbnails_dir: Path):
+    """Parse a 3MF and save its embedded thumbnail; blocking, run it via asyncio.to_thread.
+
+    Returns ``(cleaned metadata, thumbnail path or None)``. Shared by
+    ``upload_file`` and ``extract_zip_file``.
+    """
+    raw_metadata = ThreeMFParser(file_path).parse()
+    thumbnail_path = None
+    thumbnail_data = raw_metadata.get("_thumbnail_data")
+    if thumbnail_data:
+        thumb_filename = f"{uuid.uuid4().hex}{raw_metadata.get('_thumbnail_ext', '.png')}"
+        thumb_path = thumbnails_dir / thumb_filename  # SEC-PATH-OK: thumb_filename = uuid.uuid4().hex + thumbnail_ext
+        thumb_path.write_bytes(thumbnail_data)
+        thumbnail_path = str(thumb_path)
+    return _clean_3mf_metadata(raw_metadata), thumbnail_path
+
+
+def _save_gcode_thumbnail(file_path: Path, thumbnails_dir: Path) -> str | None:
+    """Save a gcode file's embedded thumbnail; blocking, run it via asyncio.to_thread."""
+    thumbnail_data = extract_gcode_thumbnail(file_path)
+    if not thumbnail_data:
+        return None
+    thumb_path = thumbnails_dir / f"{uuid.uuid4().hex}.png"  # SEC-PATH-OK: uuid.uuid4().hex + ".png"
+    thumb_path.write_bytes(thumbnail_data)
+    return str(thumb_path)
+
+
+def _copy_zip_entry(zf: zipfile.ZipFile, name: str, dest: Path, budget: int) -> int:
+    """Stream one ZIP entry to ``dest`` in bounded chunks; blocking, run it via asyncio.to_thread.
+
+    Raises ``_ZipExtractCapExceeded`` (after removing ``dest``) once more than
+    ``budget`` bytes come out, so a ZipInfo.file_size that understates the
+    real size still gets caught (T-155). Returns the bytes written.
+    """
+    written = 0
+    try:
+        with zf.open(name) as src, open(dest, "wb") as dst:
+            while chunk := src.read(1 << 20):
+                written += len(chunk)
+                if written > budget:
+                    raise _ZipExtractCapExceeded()
+                dst.write(chunk)
+    except _ZipExtractCapExceeded:
+        with contextlib.suppress(OSError):
+            dest.unlink()
+        raise
+    return written
+
+
+def _read_prefix(path: Path, size: int) -> bytes:
+    with open(path, "rb") as f:
+        return f.read(size)
+
+
+def _iter_zip_member(zip_path: Path, name: str, chunk_size: int = 1 << 20):
+    """Yield one ZIP member in chunks; a sync generator, so Starlette iterates it in a thread."""
+    with zipfile.ZipFile(zip_path) as zf, zf.open(name) as member:
+        while chunk := member.read(chunk_size):
+            yield chunk
 
 
 def _read_3mf_entry(zip_path: Path, entry: str) -> bytes | None:
@@ -1614,7 +1706,7 @@ async def get_folder_readme(
         raise HTTPException(status_code=404, detail="Markdown file missing on disk")
 
     try:
-        raw = abs_path.read_bytes()
+        raw = await asyncio.to_thread(_read_prefix, abs_path, _README_BYTES_CAP + 1)
     except OSError as e:
         logger.warning("Folder readme read failed for %s: %s", abs_path, e)
         raise HTTPException(status_code=500, detail="Could not read markdown file") from None
@@ -1795,39 +1887,9 @@ async def delete_folder(
     # External folders: only remove DB records, never delete files from external path
     is_ext = folder.is_external
 
-    # Get all files in this folder and subfolders to delete from disk
-    async def get_all_file_ids(fid: int) -> list[int]:
-        """Recursively get all file IDs in a folder tree."""
-        file_ids = []
-
-        # Get files in this folder
-        files_result = await db.execute(
-            select(LibraryFile.id, LibraryFile.file_path, LibraryFile.thumbnail_path, LibraryFile.is_external).where(
-                LibraryFile.folder_id == fid
-            )
-        )
-        for fid_val, file_path, thumb_path, file_is_ext in files_result.all():
-            file_ids.append(fid_val)
-            # Only delete non-external files from disk
-            if not is_ext and not file_is_ext:
-                try:
-                    abs_file_path = to_absolute_path(file_path)
-                    abs_thumb_path = to_absolute_path(thumb_path)
-                    if abs_file_path and abs_file_path.exists():
-                        os.remove(abs_file_path)
-                    if abs_thumb_path and abs_thumb_path.exists():
-                        os.remove(abs_thumb_path)
-                except OSError as e:
-                    logger.warning("Failed to delete file: %s", e)
-
-        # Get child folders and recurse
-        children_result = await db.execute(select(LibraryFolder.id).where(LibraryFolder.parent_id == fid))
-        for (child_id,) in children_result.all():
-            file_ids.extend(await get_all_file_ids(child_id))
-
-        return file_ids
-
-    doomed_file_ids = await get_all_file_ids(folder_id)
+    doomed_file_ids = await _folder_tree_file_ids(db, folder_id)
+    # Bytes go only after the commit: a failed commit must not leave rows pointing at deleted files.
+    doomed_paths = await _folder_tree_disk_paths(db, doomed_file_ids, folder_is_external=is_ext)
 
     # The folder cascade hard-deletes every file row under it, so the queue has
     # to be taken off them first — same as the single-file delete below (#2819).
@@ -1837,13 +1899,14 @@ async def delete_folder(
 
     await delete_dependent_variants(db, doomed_file_ids)
     await release_queue_references(db, doomed_file_ids)
-    for doomed_id in doomed_file_ids:
-        remove_library_photos_dir(doomed_id)
 
     # Delete folder (cascade will handle files and subfolders)
     await db.delete(folder)
     await prune_empty_library_tags(db)
     await db.commit()
+    _unlink_quietly(doomed_paths)
+    for doomed_id in doomed_file_ids:
+        remove_library_photos_dir(doomed_id)
 
     return {"status": "success", "message": "Folder deleted"}
 
@@ -2082,6 +2145,62 @@ def _mtime_to_datetime(mtime: float) -> datetime:
     return datetime.fromtimestamp(mtime, tz=timezone.utc).replace(tzinfo=None)
 
 
+def _walk_external_folder(
+    ext_path: Path, show_hidden: bool, onerror: Callable[[OSError], None]
+) -> list[tuple[str, float | None, list[tuple[str, Path, os.stat_result | None]]]]:
+    """Walk an external mount for ``scan_external_folder``; blocking, run it via asyncio.to_thread.
+
+    One ``(rel_dir, dir mtime or None, files)`` per directory visited, where
+    ``files`` holds ``(filename, path, stat or None)`` for every scannable file
+    that resolves inside ``ext_path`` (a symlink escaping it is left out).
+    """
+    resolved_root = ext_path.resolve()
+    walk: list[tuple[str, float | None, list[tuple[str, Path, os.stat_result | None]]]] = []
+    for dirpath, dirnames, filenames in os.walk(ext_path, onerror=onerror):
+        # Filter hidden directories unless configured
+        if not show_hidden:
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+
+        rel_dir = str(Path(dirpath).relative_to(ext_path))
+        if rel_dir == ".":
+            rel_dir = ""
+        try:
+            dir_mtime = os.stat(dirpath).st_mtime
+        except OSError:
+            dir_mtime = None
+
+        files: list[tuple[str, Path, os.stat_result | None]] = []
+        for filename in filenames:
+            # Skip hidden files unless configured
+            if not show_hidden and filename.startswith("."):
+                continue
+
+            filepath = (
+                Path(dirpath) / filename
+            )  # SEC-PATH-OK: dirpath + filename from os.walk(ext_path); filesystem-discovered, not user input
+            ext = filepath.suffix.lower()
+
+            # Check for compound extensions like .gcode.3mf
+            if ext not in _SCANNABLE_EXTENSIONS:
+                compound = "".join(filepath.suffixes[-2:]).lower() if len(filepath.suffixes) >= 2 else ""
+                if compound not in _SCANNABLE_EXTENSIONS:
+                    continue
+
+            # Resolve symlinks and ensure still under external_path
+            try:
+                filepath.resolve().relative_to(resolved_root)
+            except (ValueError, OSError):
+                continue  # Symlink escapes the external dir
+
+            try:
+                stat = filepath.stat()
+            except OSError:
+                stat = None
+            files.append((filename, filepath, stat))
+        walk.append((rel_dir, dir_mtime, files))
+    return walk
+
+
 @router.post("/folders/{folder_id}/scan")
 async def scan_external_folder(
     folder_id: int,
@@ -2137,18 +2256,18 @@ async def scan_external_folder(
     # Build folder cache: relative path -> folder_id (for resolving subfolders)
     # Pre-populate with existing child folders keyed by their external_path
     folder_cache: dict[str, int] = {"": folder_id}
+    child_by_id = {cf.id: cf for cf in all_child_folders}
     for fid in all_folder_ids:
         if fid == folder_id:
             continue
-        # Find the child folder object
-        for cf in all_child_folders:
-            if cf.id == fid and cf.external_path:
-                try:
-                    rel = str(Path(cf.external_path).relative_to(ext_path))
-                    if rel != ".":
-                        folder_cache[rel] = cf.id
-                except ValueError:
-                    pass
+        cf = child_by_id.get(fid)
+        if cf is not None and cf.external_path:
+            try:
+                rel = str(Path(cf.external_path).relative_to(ext_path))
+                if rel != ".":
+                    folder_cache[rel] = cf.id
+            except ValueError:
+                pass
 
     # Scan the directory
     added = 0
@@ -2168,14 +2287,12 @@ async def scan_external_folder(
         walk_errors.append(err)
         logger.warning("External folder scan hit a walk error under %s: %s", ext_path, err)
 
-    for dirpath, dirnames, filenames in os.walk(ext_path, onerror=_record_walk_error):
-        # Filter hidden directories unless configured
-        if not folder.external_show_hidden:
-            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
-
-        rel_dir = str(Path(dirpath).relative_to(ext_path))
-        if rel_dir == ".":
-            rel_dir = ""
+    # The walk, stats and symlink checks are blocking I/O on what may be a slow
+    # network mount, so they run in a worker thread; the DB work below does not.
+    walk = await asyncio.to_thread(
+        _walk_external_folder, ext_path, bool(folder.external_show_hidden), _record_walk_error
+    )
+    for rel_dir, dir_mtime, entries in walk:
         seen_rel_dirs.add(rel_dir)
 
         # Resolve or create subfolder chain for this directory
@@ -2223,35 +2340,11 @@ async def scan_external_folder(
         # directory once, so this covers the root external folder and every
         # subfolder (existing or just created). Applied to the folder rows
         # after the walk completes.
-        try:
-            folder_mtimes[target_folder_id] = _mtime_to_datetime(os.stat(dirpath).st_mtime)
-        except OSError:
-            pass
+        if dir_mtime is not None:
+            folder_mtimes[target_folder_id] = _mtime_to_datetime(dir_mtime)
 
-        for filename in filenames:
-            # Skip hidden files unless configured
-            if not folder.external_show_hidden and filename.startswith("."):
-                continue
-
-            filepath = (
-                Path(dirpath) / filename
-            )  # SEC-PATH-OK: dirpath + filename from os.walk(ext_path); filesystem-discovered, not user input
+        for filename, filepath, stat in entries:
             ext = filepath.suffix.lower()
-
-            # Check for compound extensions like .gcode.3mf
-            if ext not in _SCANNABLE_EXTENSIONS:
-                # Check compound
-                compound = "".join(filepath.suffixes[-2:]).lower() if len(filepath.suffixes) >= 2 else ""
-                if compound not in _SCANNABLE_EXTENSIONS:
-                    continue
-
-            # Resolve symlinks and ensure still under external_path
-            try:
-                real_path = filepath.resolve()
-                real_path.relative_to(ext_path.resolve())
-            except (ValueError, OSError):
-                continue  # Symlink escapes the external dir
-
             file_path_str = str(filepath)
             found_paths.add(file_path_str)
 
@@ -2260,25 +2353,18 @@ async def scan_external_folder(
                 # edited/replaced over the mount (samba, etc.) re-sorts correctly
                 # and old rows scanned before this field existed get backfilled.
                 tracked = existing_files[file_path_str]
-                try:
-                    fs_stat = await asyncio.to_thread(filepath.stat)
-                    fs_mtime = _mtime_to_datetime(fs_stat.st_mtime)
-                except OSError:
-                    fs_mtime = None
+                fs_mtime = _mtime_to_datetime(stat.st_mtime) if stat is not None else None
                 if fs_mtime is not None and tracked.fs_modified_at != fs_mtime:
                     tracked.fs_modified_at = fs_mtime
                 continue
 
-            # Get file info
-            try:
-                stat = await asyncio.to_thread(filepath.stat)
-            except OSError:
+            if stat is None:
                 continue
 
             # The zip is opened for the thumbnail immediately below either way,
             # so judging a `.3mf` on its contents rather than its name (#2993)
             # costs this scan nothing.
-            file_type = classify_file_type(filename, filepath)
+            file_type = await asyncio.to_thread(classify_file_type, filename, filepath)
 
             # Extract thumbnail for 3mf files (including .gcode.3mf sliced
             # outputs — those are 3MF zips on disk and carry the same
@@ -2874,7 +2960,12 @@ async def list_file_types(
 async def check_file_duplicates(
     data: CheckDuplicatesRequest,
     db: AsyncSession = Depends(get_db, scope="function"),
-    _: User | None = Depends(require_permission_if_auth_enabled(Permission.LIBRARY_READ_OWN)),
+    auth_result: tuple[User | ApiKeyActor | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.LIBRARY_READ_ALL,
+            Permission.LIBRARY_READ_OWN,
+        )
+    ),
 ):
     """Return existing library files whose hash matches any of the submitted hashes.
 
@@ -2885,14 +2976,16 @@ async def check_file_duplicates(
     if not data.hashes:
         return CheckDuplicatesResponse(duplicates={})
 
-    result = await db.execute(
-        select(LibraryFile.file_hash, LibraryFile.id, LibraryFile.filename, LibraryFile.folder_id).where(
-            LibraryFile.file_hash.in_(data.hashes),
-            LibraryFile.deleted_at.is_(None),
-            # Fenrir: project revision files are not File Manager files (PDM §6.1).
-            LibraryFile.revision_id.is_(None),
-        )
+    user, can_read_all = auth_result
+    query = select(LibraryFile.file_hash, LibraryFile.id, LibraryFile.filename, LibraryFile.folder_id).where(
+        LibraryFile.file_hash.in_(data.hashes),
+        LibraryFile.deleted_at.is_(None),
+        # Fenrir: project revision files are not File Manager files (PDM §6.1).
+        LibraryFile.revision_id.is_(None),
     )
+    if user is not None and not can_read_all:
+        query = query.where(LibraryFile.created_by_id == user.id)
+    result = await db.execute(query)
     rows = result.all()
 
     folder_ids = {row[3] for row in rows if row[3] is not None}
@@ -2921,6 +3014,7 @@ async def _stream_upload_to_path(
     dest_path: Path,
     max_bytes: int,
     on_first_chunk: Callable[[bytes], None] | None = None,
+    exclusive: bool = False,
 ) -> tuple[int, str]:
     """Stream ``file`` to ``dest_path`` in bounded chunks, hashing as it goes.
 
@@ -2936,7 +3030,8 @@ async def _stream_upload_to_path(
     body up front. On any abort — a 413, a client disconnect, a cancellation,
     a disk-full ``OSError``, or anything else raised while streaming —
     ``dest_path`` is removed before the exception propagates, so a truncated
-    file is never left behind.
+    file is never left behind. ``exclusive`` opens with ``"xb"``, so an
+    existing ``dest_path`` raises ``FileExistsError`` and is left untouched.
 
     Returns ``(total_bytes, sha256_hexdigest)``.
     """
@@ -2951,8 +3046,10 @@ async def _stream_upload_to_path(
     total_bytes = 0
     first_chunk_seen = False
     success = False
+    created = False
     try:
-        with open(dest_path, "wb") as f:
+        with open(dest_path, "xb" if exclusive else "wb") as f:
+            created = True
             while chunk := await file.read(1 << 20):
                 if not first_chunk_seen:
                     if on_first_chunk is not None:
@@ -2967,7 +3064,7 @@ async def _stream_upload_to_path(
             on_first_chunk(b"")
         success = True
     finally:
-        if not success and dest_path.exists():
+        if not success and created and dest_path.exists():
             dest_path.unlink()
     return total_bytes, sha256_hash.hexdigest()
 
@@ -3105,6 +3202,10 @@ async def upload_file(
     """
     if clears_plate:
         require_clear_plate_permission(actor)
+    # Bytes this request created; removed again unless their row commits.
+    stored: list[Path] = []
+    thumbnail_path = None
+    committed = False
     try:
         if not file.filename:
             raise HTTPException(status_code=400, detail="Filename is required")
@@ -3155,13 +3256,23 @@ async def upload_file(
         def _validate_first_chunk(chunk: bytes) -> None:
             validate_print_file_upload(filename, chunk)
 
-        total_bytes, file_hash = await _stream_upload_to_path(file, file_path, max_upload_bytes, _validate_first_chunk)
+        try:
+            total_bytes, file_hash = await _stream_upload_to_path(
+                file, file_path, max_upload_bytes, _validate_first_chunk, exclusive=is_external_upload
+            )
+        except FileExistsError:
+            # Another writer took the name between the check above and the open.
+            raise HTTPException(
+                status_code=409,
+                detail=f"A file named {filename!r} already exists in the external folder",
+            ) from None
+        stored.append(file_path)
 
         # Now that the bytes are on disk the zip can settle what the name only
         # guessed at: a sliced 3MF uploaded as `Foo.3mf` is a sliced 3MF (#2993).
-        file_type = classify_file_type(filename, file_path)
+        file_type = await asyncio.to_thread(classify_file_type, filename, file_path)
 
-        # Check for duplicates
+        # Check for duplicates the uploader may see (#3201)
         dup_result = await db.execute(
             select(LibraryFile.id)
             .where(
@@ -3169,6 +3280,7 @@ async def upload_file(
                 LibraryFile.deleted_at.is_(None),
                 # Fenrir: project revision files are not File Manager files (PDM §6.1).
                 LibraryFile.revision_id.is_(None),
+                *_own_files_filter(actor),
             )
             .limit(1)
         )
@@ -3176,51 +3288,24 @@ async def upload_file(
 
         # Extract metadata and thumbnail
         metadata = {}
-        thumbnail_path = None
         thumbnails_dir = get_library_thumbnails_dir()
 
         if ext == ".3mf":
             try:
-                parser = ThreeMFParser(str(file_path))
-                raw_metadata = parser.parse()
-
-                # Extract thumbnail before cleaning metadata
-                thumbnail_data = raw_metadata.get("_thumbnail_data")
-                thumbnail_ext = raw_metadata.get("_thumbnail_ext", ".png")
-
-                # Save thumbnail if extracted
-                if thumbnail_data:
-                    thumb_filename = f"{uuid.uuid4().hex}{thumbnail_ext}"
-                    thumb_path = (
-                        thumbnails_dir / thumb_filename
-                    )  # SEC-PATH-OK: thumb_filename = uuid.uuid4().hex + thumbnail_ext
-                    with open(thumb_path, "wb") as f:
-                        f.write(thumbnail_data)
-                    thumbnail_path = str(thumb_path)
-
-                # Clean metadata - remove non-JSON-serializable data (bytes, etc.)
-                metadata = _clean_3mf_metadata(raw_metadata)
+                metadata, thumbnail_path = await asyncio.to_thread(_save_3mf_metadata, file_path, thumbnails_dir)
             except Exception as e:
                 logger.warning("Failed to parse 3MF: %s", e)
 
         elif ext == ".gcode":
             # Extract embedded thumbnail from gcode
             try:
-                thumbnail_data = extract_gcode_thumbnail(file_path)
-                if thumbnail_data:
-                    thumb_filename = f"{uuid.uuid4().hex}.png"
-                    thumb_path = (
-                        thumbnails_dir / thumb_filename
-                    )  # SEC-PATH-OK: thumb_filename = uuid.uuid4().hex + ".png"
-                    with open(thumb_path, "wb") as f:
-                        f.write(thumbnail_data)
-                    thumbnail_path = str(thumb_path)
+                thumbnail_path = await asyncio.to_thread(_save_gcode_thumbnail, file_path, thumbnails_dir)
             except Exception as e:
                 logger.warning("Failed to extract gcode thumbnail: %s", e)
 
         elif ext.lower() in IMAGE_EXTENSIONS:
             # For image files, create a thumbnail from the image itself
-            thumbnail_path = create_image_thumbnail(file_path, thumbnails_dir)
+            thumbnail_path = await asyncio.to_thread(create_image_thumbnail, file_path, thumbnails_dir)
 
         elif ext.lower() == ".pdf":
             # Page one, rendered server-side; the browser preview's own
@@ -3257,6 +3342,7 @@ async def upload_file(
         )
         db.add(library_file)
         await db.commit()
+        committed = True
         await db.refresh(library_file)
 
         response = FileUploadResponse(
@@ -3277,6 +3363,12 @@ async def upload_file(
     except Exception as e:
         logger.error("Upload failed for %s: %s", file.filename, e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
+    finally:
+        if not committed:
+            for path in [*stored, thumbnail_path]:
+                if path:
+                    with contextlib.suppress(OSError):
+                        Path(path).unlink(missing_ok=True)
 
 
 # Registered via add_api_route (rather than the @router.post decorator used
@@ -3474,6 +3566,11 @@ async def extract_zip_file(
                 # An extract can run for minutes; a user deleted meanwhile must
                 # not have the rest saved under their id (SQLite reuses it).
                 await require_actor_still_exists(db, actor)
+                # Folders flushed for this entry; a rollback discards them, so the cache must too.
+                entry_new_paths: list[str] = []
+                # Bytes written for this entry, removed again if it fails.
+                file_path = None
+                thumbnail_path = None
                 try:
                     # Determine target folder (use zip_folder_id as base if create_folder_from_zip was used)
                     target_folder_id = zip_folder_id
@@ -3524,6 +3621,7 @@ async def extract_zip_file(
                                         await db.flush()
                                         current_parent = new_folder.id
                                         folders_created += 1
+                                        entry_new_paths.append(current_path)
 
                                     folder_cache[current_path] = current_parent
 
@@ -3546,6 +3644,9 @@ async def extract_zip_file(
                         # entry's preserve_structure path, same as the
                         # generic per-entry failure handler below.
                         await db.rollback()
+                        for path in entry_new_paths:
+                            folder_cache.pop(path, None)
+                        folders_created -= len(entry_new_paths)
                         continue
                     ext = os.path.splitext(filename)[1].lower()
 
@@ -3560,70 +3661,39 @@ async def extract_zip_file(
                     # first (T-155). The running zip_extract_total_bytes is
                     # checked as each chunk lands so a ZipInfo.file_size that
                     # understates the real size still gets caught.
-                    entry_bytes_written = 0
-                    try:
-                        with zf.open(zip_path) as src, open(file_path, "wb") as dst:
-                            while chunk := src.read(1 << 20):
-                                entry_bytes_written += len(chunk)
-                                if zip_extract_total_bytes + entry_bytes_written > max_extract_bytes:
-                                    raise _ZipExtractCapExceeded()
-                                dst.write(chunk)
-                    except _ZipExtractCapExceeded:
-                        with contextlib.suppress(OSError):
-                            file_path.unlink()
-                        raise
+                    entry_bytes_written = await asyncio.to_thread(
+                        _copy_zip_entry, zf, zip_path, file_path, max_extract_bytes - zip_extract_total_bytes
+                    )
                     zip_extract_total_bytes += entry_bytes_written
 
                     # Classified once the bytes are on disk so a sliced 3MF
                     # named `Foo.3mf` inside the zip is recognised as sliced
                     # (#2993) rather than trusted to say so in its name.
-                    file_type = classify_file_type(filename, file_path)
+                    file_type = await asyncio.to_thread(classify_file_type, filename, file_path)
 
                     # Calculate hash
-                    file_hash = calculate_file_hash(file_path)
+                    file_hash = await asyncio.to_thread(calculate_file_hash, file_path)
 
                     # Extract metadata and thumbnail for 3MF files
                     metadata = {}
-                    thumbnail_path = None
                     thumbnails_dir = get_library_thumbnails_dir()
 
                     if ext == ".3mf":
                         try:
-                            parser = ThreeMFParser(str(file_path))
-                            raw_metadata = parser.parse()
-
-                            thumbnail_data = raw_metadata.get("_thumbnail_data")
-                            thumbnail_ext = raw_metadata.get("_thumbnail_ext", ".png")
-
-                            if thumbnail_data:
-                                thumb_filename = f"{uuid.uuid4().hex}{thumbnail_ext}"
-                                thumb_path = (
-                                    thumbnails_dir / thumb_filename
-                                )  # SEC-PATH-OK: thumb_filename = uuid.uuid4().hex + thumbnail_ext
-                                with open(thumb_path, "wb") as f:
-                                    f.write(thumbnail_data)
-                                thumbnail_path = str(thumb_path)
-
-                            metadata = _clean_3mf_metadata(raw_metadata)
+                            metadata, thumbnail_path = await asyncio.to_thread(
+                                _save_3mf_metadata, file_path, thumbnails_dir
+                            )
                         except Exception as e:
                             logger.warning("Failed to parse 3MF from ZIP: %s", e)
 
                     elif ext == ".gcode":
                         try:
-                            thumbnail_data = extract_gcode_thumbnail(file_path)
-                            if thumbnail_data:
-                                thumb_filename = f"{uuid.uuid4().hex}.png"
-                                thumb_path = (
-                                    thumbnails_dir / thumb_filename
-                                )  # SEC-PATH-OK: thumb_filename = uuid.uuid4().hex + ".png"
-                                with open(thumb_path, "wb") as f:
-                                    f.write(thumbnail_data)
-                                thumbnail_path = str(thumb_path)
+                            thumbnail_path = await asyncio.to_thread(_save_gcode_thumbnail, file_path, thumbnails_dir)
                         except Exception as e:
                             logger.warning("Failed to extract gcode thumbnail from ZIP: %s", e)
 
                     elif ext.lower() in IMAGE_EXTENSIONS:
-                        thumbnail_path = create_image_thumbnail(file_path, thumbnails_dir)
+                        thumbnail_path = await asyncio.to_thread(create_image_thumbnail, file_path, thumbnails_dir)
 
                     elif ext.lower() == ".pdf":
                         thumbnail_path = await asyncio.to_thread(generate_pdf_thumbnail, file_path, thumbnails_dir)
@@ -3676,8 +3746,15 @@ async def extract_zip_file(
                 except Exception as e:
                     logger.error("Failed to extract %s: %s", zip_path, e)
                     errors.append(ZipExtractError(filename=os.path.basename(zip_path), error=str(e)))
+                    for path in (file_path, thumbnail_path):
+                        if path:
+                            with contextlib.suppress(OSError):
+                                Path(path).unlink(missing_ok=True)
                     # Rollback the failed file but continue with others
                     await db.rollback()
+                    for path in entry_new_paths:
+                        folder_cache.pop(path, None)
+                    folders_created -= len(entry_new_paths)
 
         return ZipExtractResponse(
             extracted=len(extracted_files),
@@ -6555,6 +6632,7 @@ async def get_file(
                 LibraryFile.file_hash == file.file_hash,
                 LibraryFile.id != file.id,
                 LibraryFile.deleted_at.is_(None),
+                *([LibraryFile.created_by_id == user.id] if user is not None and not can_read_all else []),
             )
         )
         for dup_file, dup_folder_name in dup_result.all():
@@ -6627,6 +6705,8 @@ async def get_file_history(
             Permission.LIBRARY_READ_OWN,
         )
     ),
+    printer_scope: PrinterScope = RequestPrinterScope,
+    actor: User | ApiKeyActor | None = RequestActor,
 ):
     """History timeline for a library file: provenance plus every known print run.
 
@@ -6637,9 +6717,9 @@ async def get_file_history(
     to one event built from the archive itself so the timeline stays complete.
     Pending/printing queue items referencing the file appear as "queued" events.
 
-    Visibility is gated on the file (same ownership rules as GET /files/{id}):
-    the history is an attribute of the file, so whoever can see the file can see
-    when it was printed.
+    Visibility is gated on the file (same ownership rules as GET /files/{id}),
+    and the runs on the archives the caller sees in the archives themselves:
+    another user's print of the same bytes is theirs, not the file's.
     """
     user, can_read_all = auth_result
     result = await db.execute(
@@ -6650,11 +6730,14 @@ async def get_file_history(
     events: list[FileHistoryEvent] = []
     live_archive_ids: set[int] = set()
 
-    if file.file_hash:
+    visible_archives = visible_row_clauses(
+        PrintArchive, printer_scope, actor, Permission.ARCHIVES_READ_ALL, Permission.ARCHIVES_READ_OWN, by_runs=True
+    )
+    if file.file_hash and visible_archives is not None:
         arch_result = await db.execute(
             select(PrintArchive)
             .options(selectinload(PrintArchive.printer), selectinload(PrintArchive.created_by))
-            .where(PrintArchive.content_hash == file.file_hash)
+            .where(PrintArchive.content_hash == file.file_hash, *visible_archives)
         )
         archives = arch_result.scalars().all()
         # Trashed archives still prove a run happened; they just must not
@@ -7372,14 +7455,17 @@ async def get_gcode(
                     raise HTTPException(status_code=404, detail="No gcode found in 3MF file")
                 if plate is not None:
                     selected = select_plate_gcode_name(gcode_files, plate)
-                    if selected is None:
-                        raise HTTPException(status_code=404, detail=f"Plate {plate} not found in this file")
                 else:
                     selected = default_plate_gcode_name(gcode_files)
-                gcode_content = zf.read(selected)
-                from fastapi.responses import Response
-
-                return Response(content=gcode_content, media_type="text/plain")
+                if selected is None:
+                    raise HTTPException(status_code=404, detail=f"Plate {plate} not found in this file")
+                size = zf.getinfo(selected).file_size
+            # Streamed: a plate's gcode can run to hundreds of MB.
+            return StreamingResponse(
+                _iter_zip_member(abs_path, selected),
+                media_type="text/plain",
+                headers={"Content-Length": str(size)},
+            )
         except zipfile.BadZipFile:
             raise HTTPException(status_code=400, detail="Invalid 3MF file")
     elif file.file_type == "gcode":
@@ -7468,7 +7554,7 @@ async def move_files(
 
         # Otherwise relocate the bytes, then update the DB row to match.
         try:
-            move_result = _move_file_bytes(file, target_folder)
+            move_result = await asyncio.to_thread(_move_file_bytes, file, target_folder)
         except _MoveSkip as e:
             skipped += 1
             skipped_reasons.append({"file_id": file_id, "code": e.code, "reason": e.reason})
@@ -7485,7 +7571,7 @@ async def move_files(
             try:
                 abs_path = to_absolute_path(move_result.file_path)
                 if abs_path:
-                    file.file_hash = calculate_file_hash(abs_path)
+                    file.file_hash = await asyncio.to_thread(calculate_file_hash, abs_path)
             except OSError:
                 pass  # leave hash null; dedup just won't match this row
         pending_bytes_moves.append(move_result)
@@ -7592,6 +7678,8 @@ async def bulk_delete(
     # a folder they can't see is skipped like one that doesn't exist.
     index = await load_folder_index(db) if data.folder_ids and not can_modify_all else None
     visible = visible_folder_ids(index, user) if index is not None else None
+    folder_file_ids: list[int] = []
+    folder_paths: list[Path] = []
     for folder_id in data.folder_ids:
         result = await db.execute(select(LibraryFolder).where(LibraryFolder.id == folder_id))
         folder = result.scalar_one_or_none()
@@ -7611,15 +7699,18 @@ async def bulk_delete(
             tree_file_ids = await _folder_tree_file_ids(db, folder_id)
             await delete_dependent_variants(db, tree_file_ids)
             await release_queue_references(db, tree_file_ids)
-            # The cascade hard-deletes every row in the subtree, so their
-            # photos go with them — same as DELETE /folders/{id} (#3077).
-            for doomed_id in tree_file_ids:
-                remove_library_photos_dir(doomed_id)
+            # The cascade hard-deletes every row in the subtree, so its bytes and
+            # photos go too, after the commit — same as DELETE /folders/{id} (#3077).
+            folder_file_ids.extend(tree_file_ids)
+            folder_paths.extend(await _folder_tree_disk_paths(db, tree_file_ids, folder_is_external=folder.is_external))
             await db.delete(folder)
             deleted_folders += 1
 
     await prune_empty_library_tags(db)
     await db.commit()
+    _unlink_quietly(folder_paths)
+    for doomed_id in folder_file_ids:
+        remove_library_photos_dir(doomed_id)
 
     return BulkDeleteResponse(deleted_files=deleted_files, deleted_folders=deleted_folders)
 

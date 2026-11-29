@@ -1137,6 +1137,33 @@ class TestExternalFolderWritableUpload:
 
     @pytest.mark.asyncio
     @pytest.mark.integration
+    async def test_upload_losing_the_name_race_returns_409(
+        self, async_client: AsyncClient, db_session, writable_folder, external_dir, monkeypatch
+    ):
+        """A file that appears between the exists() check and the write must
+        not be overwritten — nor removed by the failed upload's cleanup."""
+        import io
+
+        from backend.app.api.routes import library as library_routes
+
+        real_resolve = library_routes._resolve_upload_destination
+
+        def resolve_then_race(target_folder, filename):
+            dest, is_external = real_resolve(target_folder, filename)
+            dest.write_bytes(b"winner")
+            return dest, is_external
+
+        monkeypatch.setattr(library_routes, "_resolve_upload_destination", resolve_then_race)
+        response = await async_client.post(
+            f"/api/v1/library/files?folder_id={writable_folder['id']}",
+            files={"file": ("raced.stl", io.BytesIO(b"loser"), "application/octet-stream")},
+        )
+        assert response.status_code == 409
+        assert "already exists" in response.json()["detail"]
+        assert (external_dir / "raced.stl").read_bytes() == b"winner"
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
     async def test_upload_to_missing_external_path_returns_400(
         self, async_client: AsyncClient, db_session, writable_folder, external_dir
     ):

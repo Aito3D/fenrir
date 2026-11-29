@@ -105,7 +105,10 @@ export function useLibraryViewSettings(): {
   }, [settings]);
 
   const update = useCallback((patch: Partial<LibraryViewSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
+    // A patch that changes nothing keeps the same object: no re-render, no storage write.
+    setSettings((prev) =>
+      (Object.keys(patch) as (keyof LibraryViewSettings)[]).every((k) => prev[k] === patch[k]) ? prev : { ...prev, ...patch },
+    );
   }, []);
 
   return { settings, update };

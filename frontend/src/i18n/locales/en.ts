@@ -6985,6 +6985,8 @@ export default {
     selectAll: 'Select All',
     deselectAll: 'Deselect All',
     loadMoreFailed: 'Couldn\'t load more files',
+    moreActions: 'More',
+    downloadFailed: 'Download failed: {{error}}',
     selected: '{{count}} selected',
     adding: 'Adding...',
     loadingFiles: 'Loading files...',

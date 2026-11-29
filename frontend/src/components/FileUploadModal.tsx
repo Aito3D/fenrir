@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, type DragEvent } from 'react';
+import { useDismissableDialog } from '../hooks/useDismissableDialog';
 import { useTranslation } from 'react-i18next';
 import {
   Upload,
@@ -89,6 +90,7 @@ interface FileUploadModalProps {
 }
 
 export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUploaded, autoUpload, validateFile, accept, initialFiles }: FileUploadModalProps) {
+  const { dialogRef } = useDismissableDialog(onClose);
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
   // Marking files as clearing their plate needs the permission that confirms a cleared plate (#3576).
@@ -124,6 +126,8 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
     if (e.target.files) {
       addFiles(Array.from(e.target.files));
     }
+    // Picking the same file again (after removing it) must fire change again.
+    e.target.value = '';
   };
 
   const updateFileStatus = (file: File, update: Partial<UploadFile>) => {
@@ -132,6 +136,7 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
 
   const uploadFiles = async (filesToUpload: UploadFile[]) => {
     setIsUploading(true);
+    let anyFailed = false;
 
     for (const uf of filesToUpload) {
       if (uf.status !== 'pending') continue;
@@ -147,6 +152,7 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
       try {
         if (uf.isZip) {
           const result = await api.extractZipFile(uf.file, folderId, preserveZipStructure, createFolderFromZip, generateStlThumbnails, clearsPlate);
+          if (result.errors.length > 0 && result.extracted === 0) anyFailed = true;
           updateFileStatus(uf.file, {
             status: result.errors.length > 0 && result.extracted === 0 ? 'error' : 'success',
             extractedCount: result.extracted,
@@ -164,6 +170,7 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
           }
         }
       } catch (err) {
+        anyFailed = true;
         updateFileStatus(uf.file, {
           status: 'error',
           error: err instanceof Error ? err.message : t('fileManager.uploadFailed', 'Upload failed'),
@@ -173,13 +180,7 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
 
     setIsUploading(false);
     onUploadComplete();
-    setFiles((prev) => {
-      const anyFailed = prev.some((f) => f.status === 'error');
-      if (!anyFailed) {
-        onClose();
-      }
-      return prev;
-    });
+    if (!anyFailed) onClose();
   };
 
   const checkDuplicates = async (newFiles: UploadFile[]): Promise<UploadFile[]> => {
@@ -310,7 +311,7 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 animate-overlay-in">
-      <div className="bg-bambu-dark-secondary rounded-lg w-full max-w-lg border border-bambu-dark-tertiary animate-modal-in">
+      <div ref={dialogRef} role="dialog" aria-modal="true" tabIndex={-1} className="bg-bambu-dark-secondary rounded-lg w-full max-w-lg border border-bambu-dark-tertiary outline-none animate-modal-in">
         <div className="p-4 border-b border-bambu-dark-tertiary flex items-center justify-between">
           <h2 className="text-lg font-semibold text-white">{t('fileManager.uploadFiles')}</h2>
           <button onClick={onClose} className="p-1 hover:bg-bambu-dark rounded">
@@ -517,10 +518,11 @@ export function FileUploadModal({ folderId, onClose, onUploadComplete, onFileUpl
                       </p>
                     )}
                   </div>
-                  {uploadFile.status === 'pending' && (
+                  {(uploadFile.status === 'pending' || uploadFile.status === 'error') && (
                     <button
                       onClick={() => removeFile(index)}
                       className="p-1 hover:bg-bambu-dark-tertiary rounded"
+                      aria-label={t('common.remove')}
                     >
                       <X className="w-4 h-4 text-bambu-gray" />
                     </button>

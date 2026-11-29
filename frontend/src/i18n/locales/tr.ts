@@ -6944,6 +6944,8 @@ export default {
     selectAll: 'Tümünü Seç',
     deselectAll: 'Seçimi Kaldır',
     loadMoreFailed: 'Daha fazla dosya yüklenemedi',
+    moreActions: 'Daha fazla',
+    downloadFailed: 'İndirme başarısız: {{error}}',
     selected: '{{count}} seçildi',
     adding: 'Ekleniyor...',
     loadingFiles: 'Dosyalar yükleniyor...',

@@ -58,6 +58,16 @@ export function isPreviewableLibraryFile(file: LibraryFileListItem): boolean {
 // neither toggle the selection nor open the preview. `dblclick` is a separate
 // native event from `click`, so stopping the click alone still lets the second
 // click of a double-click reach the row's onDoubleClick (#2976).
+// Enter/Space on a focused clickable row runs its click action, like a button.
+// Only for the row itself: a key pressed in a nested button or input is theirs.
+export function activateOnKey(action: () => void) {
+  return (e: React.KeyboardEvent) => {
+    if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    action();
+  };
+}
+
 export const stopRowActivation = {
   onClick: (e: React.MouseEvent) => e.stopPropagation(),
   onDoubleClick: (e: React.MouseEvent) => e.stopPropagation(),

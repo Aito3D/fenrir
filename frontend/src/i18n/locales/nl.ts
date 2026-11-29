@@ -5216,6 +5216,8 @@ export default {
     selectAll: 'Alles selecteren',
     deselectAll: 'Alles deselecteren',
     loadMoreFailed: 'Kon geen bestanden meer laden',
+    moreActions: 'Meer',
+    downloadFailed: 'Downloaden mislukt: {{error}}',
     selected: '{{count}} geselecteerd',
     adding: 'Toevoegen...',
     loadingFiles: 'Bestanden laden...',

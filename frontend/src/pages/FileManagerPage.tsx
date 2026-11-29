@@ -23,6 +23,7 @@ import {
   SortAsc,
   SortDesc,
   AlertTriangle,
+  MoreHorizontal,
   Filter,
   X,
   Link2,
@@ -54,6 +55,7 @@ import type {
   ExternalFolderCreate,
   LibraryFileUploadResponse, // Fenrir: projects PDM phase 5
 } from '../api/client';
+import { ContextMenu } from '../components/ContextMenu';
 import { Button } from '../components/Button';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { LibraryTagFilterRail } from '../components/LibraryTagFilterRail';
@@ -89,7 +91,7 @@ import { useUiSettings } from '../hooks/useUiSettings';
 import { FOLDER_DRAG_TYPE, FILES_DRAG_TYPE, isValidFilesMove, isValidFolderMove } from '../utils/libraryFolders';
 import { PendingUploadsPanel } from '../components/PendingUploadsPanel';
 import { type FolderDragProps, FolderDropZone, FolderTreeItem, FolderActionsMenu } from '../components/fileManager/FolderTree';
-import { isStepType, isSpreadsheetType, isPreviewableImageType, isPreviewableLibraryFile, stopRowActivation, fileTypeBadgeClass, previewMenuItem } from '../components/fileManager/fileTypes';
+import { isStepType, isSpreadsheetType, isPreviewableImageType, isPreviewableLibraryFile, stopRowActivation, activateOnKey, fileTypeBadgeClass, previewMenuItem } from '../components/fileManager/fileTypes';
 import { ColumnFileRow, FileCard, HIGHLIGHT_ROW_STYLE, FileActionStrip, FileTypePlaceholderIcon } from '../components/fileManager/FileItems';
 import { NewFolderModal, ExternalFolderModal, MoveFilesModal, MoveFolderModal, LinkFolderModal, RenameModal } from '../components/fileManager/FolderModals';
 import { groupLibraryRows, groupRowLedBy, rowFiles, rowLeadFile, type GroupRow, type LibraryRow } from './fileManager/variantGroups';
@@ -189,6 +191,9 @@ export function FileManagerPage() {
     [updateViewSettings],
   );
   const [selectedFiles, setSelectedFiles] = useState<number[]>([]);
+  // O(1) membership for every row's render; a list scan per row was O(rows × selected).
+  const selectedFileSet = useMemo(() => new Set(selectedFiles), [selectedFiles]);
+  const selectionGenerationRef = useRef(0);
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
   const [showExternalFolderModal, setShowExternalFolderModal] = useState(false);
   const [showMoveModal, setShowMoveModal] = useState(false);
@@ -197,6 +202,8 @@ export function FileManagerPage() {
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
   const [showPurgeModal, setShowPurgeModal] = useState(false);
+  const [moreMenuAnchor, setMoreMenuAnchor] = useState<{ x: number; y: number } | null>(null);
+  const moreMenuButtonRef = useRef<HTMLButtonElement>(null);
   // Tag UI state (#1268). selectedTagIds is the AND-style filter applied to
   // the listing; setting it bypasses folder scoping on the server so
   // "every toy" works regardless of which folder is currently selected.
@@ -340,10 +347,17 @@ export function FileManagerPage() {
     const id = setTimeout(() => setDebouncedSearch(searchQuery), 250);
     return () => clearTimeout(id);
   }, [searchQuery]);
+  const [debouncedUsername, setDebouncedUsername] = useState(filterUsername);
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedUsername(filterUsername), 250);
+    return () => clearTimeout(id);
+  }, [filterUsername]);
   // Includes the debounced search: `files` lags the input by the debounce
   // (and keepPreviousData), so the gates must stay "filtered" until the
   // unfiltered rows have actually landed.
-  const hasActiveFilters = Boolean(searchQuery || debouncedSearch || filterType !== 'all' || filterUsername);
+  const hasActiveFilters = Boolean(
+    searchQuery || debouncedSearch || filterType !== 'all' || filterUsername || selectedTagIds.length > 0,
+  );
   // Show/hide the last-modified date on each file card (#2680). Persisted.
   const [showModified, setShowModified] = useState<boolean>(
     () => localStorage.getItem('library-show-modified') === 'true'
@@ -380,6 +394,9 @@ export function FileManagerPage() {
         if (cancelled || selectedFolderIdRef.current !== folderAtRequest) return;
         const requestedAt = Date.now();
         queryClient.invalidateQueries({ queryKey: ['library-files'] });
+        // A saved search or filter could hide the file the link points at.
+        updateViewSettings({ search: '', filterType: 'all', filterUsername: '' });
+        setSelectedTagIds((prev) => (prev.length ? [] : prev));
         setSelectedFolderId(file.folder_id);
         setPendingHighlight({ fileId, folderId: file.folder_id, requestedAt });
       },
@@ -390,7 +407,7 @@ export function FileManagerPage() {
     return () => {
       cancelled = true;
     };
-  }, [highlightParam, queryClient, showToast, t]);
+  }, [highlightParam, queryClient, showToast, t, updateViewSettings]);
 
   // Queries
   const { data: settings } = useUiSettings();
@@ -539,7 +556,7 @@ export function FileManagerPage() {
   // Tag catalog — needed to resolve names for the active-filter chip bar.
   // Cheap query, shared with LibraryTagsModal / BulkTagsPickerModal via the
   // same queryKey so they all invalidate together on tag CRUD.
-  const { data: tagCatalog = [] } = useQuery({
+  const { data: tagCatalog = [], isSuccess: tagsLoaded } = useQuery({
     queryKey: libraryTagsQueryKey,
     queryFn: api.getLibraryTags,
   });
@@ -549,16 +566,16 @@ export function FileManagerPage() {
     return map;
   }, [tagCatalog]);
   // Prune the active filter when a tag is removed from the catalog so the
-  // listing never stalls on a phantom id. Skipped while the catalog query is
-  // still settling (empty array on first paint) — otherwise the user's filter
-  // gets cleared the moment the page mounts.
+  // listing never stalls on a phantom id. Skipped until the catalog has loaded
+  // (otherwise the filter is cleared on mount), but runs on an empty catalog:
+  // the rail is hidden then, so a stale id could never be cleared by hand.
   useEffect(() => {
-    if (tagCatalog.length === 0) return;
+    if (!tagsLoaded) return;
     setSelectedTagIds((prev) => {
       const next = prev.filter((id) => tagsById.has(id));
       return next.length === prev.length ? prev : next;
     });
-  }, [tagCatalog.length, tagsById]);
+  }, [tagsLoaded, tagsById]);
 
   const toggleTagFilter = useCallback((tagId: number) => {
     setSelectedTagIds((prev) =>
@@ -613,6 +630,8 @@ export function FileManagerPage() {
     isFetchNextPageError,
     isPlaceholderData: filesArePlaceholder,
     dataUpdatedAt: filesUpdatedAt,
+    isError: filesError,
+    refetch: refetchFiles,
   } = useInfiniteQuery({
     queryKey: [
       'library-files',
@@ -620,7 +639,7 @@ export function FileManagerPage() {
       scope,
       debouncedSearch.trim(),
       filterType,
-      filterUsername.trim(),
+      debouncedUsername.trim(),
       sortField,
       sortDirection,
     ],
@@ -629,7 +648,7 @@ export function FileManagerPage() {
         ...scope,
         search: debouncedSearch,
         fileType: filterType,
-        createdBy: filterUsername,
+        createdBy: debouncedUsername,
         sort: sortField,
         direction: sortDirection,
         limit: FILES_PAGE_SIZE,
@@ -769,15 +788,19 @@ export function FileManagerPage() {
   // and drop the mark after a few seconds, as the Archives page does.
   useEffect(() => {
     if (!pendingHighlight || filesLoading || !files || selectedFolderId !== pendingHighlight.folderId) return;
-    if (filesUpdatedAt < pendingHighlight.requestedAt) return;
+    if (filesUpdatedAt < pendingHighlight.requestedAt || filesArePlaceholder || isFetchingNextPage) return;
     if (filteredAndSortedFiles.some((f) => f.id === pendingHighlight.fileId)) {
       setHighlightedFileId(pendingHighlight.fileId);
       if (viewMode === 'columns') focusColumnsRow(pendingHighlight.fileId);
+    } else if (hasNextPage && !isFetchNextPageError) {
+      // The file can sit past the first page of a large folder: keep paging.
+      void fetchNextPage();
+      return;
     } else {
       showToast(t('fileManager.highlightedFileNotFound'), 'warning');
     }
     setPendingHighlight(null);
-  }, [pendingHighlight, filesLoading, files, filesUpdatedAt, selectedFolderId, filteredAndSortedFiles, viewMode, showToast, t]);
+  }, [pendingHighlight, filesLoading, files, filesUpdatedAt, filesArePlaceholder, isFetchingNextPage, hasNextPage, isFetchNextPageError, fetchNextPage, selectedFolderId, filteredAndSortedFiles, viewMode, showToast, t]);
   useEffect(() => {
     if (highlightedFileId === null) return;
     const scrollTimer = setTimeout(() => {
@@ -823,7 +846,11 @@ export function FileManagerPage() {
       setSelectedFolderId(folder.id);
       showToast(t('fileManager.toast.externalFolderLinked'), 'success');
     },
-    onError: (error: Error) => showToast(error.message, 'error'),
+    onError: (error: Error) => {
+      // The folder may exist already (the scan failed): show it, or a retry links it twice.
+      queryClient.invalidateQueries({ queryKey: ['library-folders'] });
+      showToast(error.message, 'error');
+    },
   });
 
   const scanExternalFolderMutation = useMutation({
@@ -845,7 +872,8 @@ export function FileManagerPage() {
       queryClient.invalidateQueries({ queryKey: ['library-stats'] });
       // A deleted folder may have been an archive's linked folder (card badge).
       queryClient.invalidateQueries({ queryKey: ['archives'] });
-      if (selectedFolderId === deleteConfirm?.id) {
+      // The open folder, or one above it: either way it is gone now.
+      if (folderPath.some((f) => f.id === deleteConfirm?.id)) {
         setSelectedFolderId(null);
       }
       setDeleteConfirm(null);
@@ -959,10 +987,7 @@ export function FileManagerPage() {
       setMoveFolder(null);
       showToast(t('fileManager.toast.folderMoved'), 'success');
     },
-    onError: (error: Error) => {
-      setMoveFolder(null);
-      showToast(error.message, 'error');
-    },
+    onError: (error: Error) => showToast(error.message, 'error'),
   });
 
   // Drag a folder onto another folder row, a column, or "All Files" (= root).
@@ -1009,10 +1034,7 @@ export function FileManagerPage() {
       setRenameItem(null);
       showToast(t('fileManager.toast.fileRenamed'), 'success');
     },
-    onError: (error: Error) => {
-      setRenameItem(null);
-      showToast(error.message, 'error');
-    },
+    onError: (error: Error) => showToast(error.message, 'error'),
   });
 
   const renameFolderMutation = useMutation({
@@ -1025,10 +1047,7 @@ export function FileManagerPage() {
       setRenameItem(null);
       showToast(t('fileManager.toast.folderRenamed'), 'success');
     },
-    onError: (error: Error) => {
-      setRenameItem(null);
-      showToast(error.message, 'error');
-    },
+    onError: (error: Error) => showToast(error.message, 'error'),
   });
 
   const shareFolderMutation = useMutation({
@@ -1150,17 +1169,34 @@ export function FileManagerPage() {
       files.filter((f) => !f.variant_elsewhere),
     [files],
   );
-  const handleSelectAll = useCallback(() => {
-    if (paneSelectableFiles.length > 0) {
-      const paneIds = paneSelectableFiles.map((f) => f.id);
+  // Select all means every matching file, not just the pages loaded so far:
+  // the rest is fetched first. A scope change meanwhile (which clears the
+  // selection) bumps the generation, so a late answer can't tick stale rows.
+  const [selectingAll, setSelectingAll] = useState(false);
+  const handleSelectAll = useCallback(async () => {
+    let selectable = paneSelectableFiles;
+    if (hasNextPage) {
+      const generation = selectionGenerationRef.current;
+      setSelectingAll(true);
+      try {
+        let result = await fetchNextPage();
+        while (result.hasNextPage && !result.isError) result = await fetchNextPage();
+        if (generation !== selectionGenerationRef.current) return;
+        selectable = (result.data?.pages ?? []).flatMap((p) => p.items).filter((f) => !f.variant_elsewhere);
+      } finally {
+        setSelectingAll(false);
+      }
+    }
+    if (selectable.length > 0) {
+      const paneIds = [...new Set(selectable.map((f) => f.id))];
       setSelectedFiles((prev) => (viewMode === 'columns' ? [...new Set([...prev, ...paneIds])] : paneIds));
     }
-  }, [paneSelectableFiles, viewMode]);
+  }, [paneSelectableFiles, viewMode, hasNextPage, fetchNextPage]);
 
   // "Deselect all" once every file of the pane is ticked. The pane's own ids,
   // not a count: ticks in earlier columns count towards the selection too.
   const allPaneFilesSelected =
-    paneSelectableFiles.length > 0 && paneSelectableFiles.every((f) => selectedFiles.includes(f.id));
+    !hasNextPage && paneSelectableFiles.length > 0 && paneSelectableFiles.every((f) => selectedFileSet.has(f.id));
 
   const handleDeselectAll = useCallback(() => {
     setSelectedFiles([]);
@@ -1243,11 +1279,25 @@ export function FileManagerPage() {
     [canModify, queryClient]
   );
 
-  const handleDownload = (id: number) => {
-    api.downloadLibraryFile(id).catch((err) => {
-      console.error('Library file download failed:', err);
+  const handleDownload = useCallback((id: number) => {
+    api.downloadLibraryFile(id).catch((err: unknown) => {
+      showToast(t('fileManager.downloadFailed', { error: err instanceof Error ? err.message : String(err) }), 'error');
     });
-  };
+  }, [showToast, t]);
+  // Stable card handlers: with them FileCard's memo skips every card whose own
+  // props did not change (a tick or a keystroke used to re-render them all).
+  const { mutate: generateSingleThumbnail } = singleThumbnailMutation;
+  const cardHandlers = useMemo(
+    () => ({
+      onDelete: (id: number) => setDeleteConfirm({ type: 'file', id }),
+      onOpenInCalculator: (f: LibraryFileListItem) => navigate(calculatorPrefillUrl(f, calcConfig, [f.sliced_for_model])),
+      onRename: (f: LibraryFileListItem) => setRenameItem({ type: 'file', id: f.id, name: f.filename }),
+      onGenerateThumbnail: (f: LibraryFileListItem) => generateSingleThumbnail(f.id),
+      onManageTags: (f: LibraryFileListItem) => setSingleTagFile(f),
+      onMoveToProject: (f: LibraryFileListItem) => setMoveToProjectIds([f.id]), // Fenrir: projects PDM phase 5
+    }),
+    [navigate, calcConfig, generateSingleThumbnail],
+  );
 
   const handleDeleteConfirm = () => {
     if (!deleteConfirm) return;
@@ -1608,9 +1658,11 @@ export function FileManagerPage() {
   // A selection belongs to the folder it was made in. Every column can tick a
   // file, so a selection that survived a folder change would leave Move and
   // Delete pointing at rows that are no longer anywhere on screen (#3020).
+  // Same for a filter that hides ticked files: the bulk bar would act on them.
   useEffect(() => {
+    selectionGenerationRef.current += 1;
     setSelectedFiles([]);
-  }, [selectedFolderId]);
+  }, [selectedFolderId, topLevelView, debouncedSearch, filterType, debouncedUsername, tagFilterKey]);
   // Keep the keyboard-driven selection scrolled into view. Deliberately an
   // effect keyed on the ids, NOT per-render ref callbacks: those re-run on
   // every commit and would snap a manually scrolled column back to the
@@ -1850,7 +1902,7 @@ export function FileManagerPage() {
       <ColumnFileRow
         key={file.id}
         file={file}
-        isSelected={selectedFiles.includes(file.id)}
+        isSelected={selectedFileSet.has(file.id)}
         isHighlighted={highlightedFileId === file.id}
         isFocused={columnsFocusedFileId === file.id && columnsFocusedKey === paneKey}
         showModified={showModified}
@@ -1929,40 +1981,28 @@ export function FileManagerPage() {
               <Columns className="w-4 h-4" />
             </button>
           </div>
-          <Button
-            variant="secondary"
-            onClick={() => batchThumbnailMutation.mutate()}
-            disabled={batchThumbnailMutation.isPending || !hasAnyPermission('library:update_own', 'library:update_all')}
-            title={!hasAnyPermission('library:update_own', 'library:update_all') ? t('fileManager.noPermissionGenerateThumbnail') : t('fileManager.generateThumbnailsForMissing')}
+          {/* Occasional and admin actions live behind More, so Upload and New
+              Folder lead and a phone reaches the files without scrolling. */}
+          <button
+            ref={moreMenuButtonRef}
+            type="button"
+            onClick={(e) => {
+              if (moreMenuAnchor) return setMoreMenuAnchor(null);
+              const rect = e.currentTarget.getBoundingClientRect();
+              setMoreMenuAnchor({ x: rect.left, y: rect.bottom + 4 });
+            }}
+            aria-haspopup="menu"
+            aria-expanded={moreMenuAnchor !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded bg-bambu-dark-secondary text-bambu-gray hover:text-white hover:bg-bambu-dark transition-colors"
+            data-testid="file-manager-more"
           >
-            {batchThumbnailMutation.isPending ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            {batchThumbnailMutation.isPending || refreshPrices.isPending ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
-              <Image className="w-4 h-4 mr-2" />
+              <MoreHorizontal className="w-4 h-4" />
             )}
-            {t('fileManager.generateThumbnails')}
-          </Button>
-          {canUseCalculator && (
-            <Button
-              variant="secondary"
-              onClick={() => refreshPrices.mutate()}
-              disabled={refreshPrices.isPending}
-              title={t('fileManager.refreshPricesTitle')}
-              data-testid="refresh-prices"
-            >
-              <RefreshCw className={`w-4 h-4 mr-2 ${refreshPrices.isPending ? 'animate-spin' : ''}`} />
-              {t('fileManager.refreshPrices')}
-            </Button>
-          )}
-          <Button
-            variant="secondary"
-            onClick={() => setShowExternalFolderModal(true)}
-            disabled={!hasPermission('library:upload')}
-            title={!hasPermission('library:upload') ? t('fileManager.noPermissionCreateFolder') : t('fileManager.linkExternalFolder')}
-          >
-            <FolderSymlink className="w-4 h-4 mr-2" />
-            {t('fileManager.linkExternal')}
-          </Button>
+            {t('fileManager.moreActions')}
+          </button>
           <Button
             variant="secondary"
             onClick={() => setShowNewFolderModal(true)}
@@ -1972,24 +2012,6 @@ export function FileManagerPage() {
             <FolderPlus className="w-4 h-4 mr-2" />
             {t('fileManager.newFolder')}
           </Button>
-          <Button
-            variant="secondary"
-            onClick={() => setShowTagsModal(true)}
-            title={t('fileManager.tags.manageTitle')}
-          >
-            <TagIcon className="w-4 h-4 mr-2" />
-            {t('fileManager.tags.manage')}
-          </Button>
-          {hasPermission('library:purge') && (
-            <Button
-              variant="secondary"
-              onClick={() => setShowPurgeModal(true)}
-              title={t('libraryPurge.headerTooltip')}
-            >
-              <Trash2 className="w-4 h-4 mr-2" />
-              {t('libraryPurge.headerButton')}
-            </Button>
-          )}
           {(hasAnyPermission('library:delete_own', 'library:delete_all')) && (
             <Link
               to="/files/trash"
@@ -2016,6 +2038,55 @@ export function FileManagerPage() {
         </div>
       </div>
 
+      {/* Outside the header: its entrance animation would trap the menu under the tag rail. */}
+      {moreMenuAnchor && (
+        <ContextMenu
+          x={moreMenuAnchor.x}
+          y={moreMenuAnchor.y}
+          anchorRef={moreMenuButtonRef}
+          onClose={() => setMoreMenuAnchor(null)}
+          items={[
+            {
+              label: t('fileManager.generateThumbnails'),
+              icon: <Image className="w-4 h-4" />,
+              onClick: () => batchThumbnailMutation.mutate(),
+              disabled: batchThumbnailMutation.isPending || !hasAnyPermission('library:update_own', 'library:update_all'),
+              title: !hasAnyPermission('library:update_own', 'library:update_all') ? t('fileManager.noPermissionGenerateThumbnail') : t('fileManager.generateThumbnailsForMissing'),
+            },
+            ...(canUseCalculator
+              ? [{
+                  label: t('fileManager.refreshPrices'),
+                  icon: <RefreshCw className="w-4 h-4" />,
+                  onClick: () => refreshPrices.mutate(),
+                  disabled: refreshPrices.isPending,
+                  title: t('fileManager.refreshPricesTitle'),
+                }]
+              : []),
+            {
+              label: t('fileManager.linkExternal'),
+              icon: <FolderSymlink className="w-4 h-4" />,
+              onClick: () => setShowExternalFolderModal(true),
+              disabled: !hasPermission('library:upload'),
+              title: !hasPermission('library:upload') ? t('fileManager.noPermissionCreateFolder') : t('fileManager.linkExternalFolder'),
+            },
+            {
+              label: t('fileManager.tags.manage'),
+              icon: <TagIcon className="w-4 h-4" />,
+              onClick: () => setShowTagsModal(true),
+              title: t('fileManager.tags.manageTitle'),
+            },
+            ...(hasPermission('library:purge')
+              ? [{ label: '', onClick: () => {}, divider: true }, {
+                  label: t('libraryPurge.headerButton'),
+                  icon: <Trash2 className="w-4 h-4" />,
+                  onClick: () => setShowPurgeModal(true),
+                  title: t('libraryPurge.headerTooltip'),
+                  danger: true,
+                }]
+              : []),
+          ]}
+        />
+      )}
       {/* Disk space warning */}
       {isDiskSpaceLow && stats && settings && (
         <div className="flex items-center gap-3 mb-4 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg">
@@ -2065,6 +2136,7 @@ export function FileManagerPage() {
         {/* Mobile folder selector */}
         <div className="lg:hidden">
           <select
+            aria-label={t('fileManager.folders')}
             value={selectedFolderId !== null ? String(selectedFolderId) : `__top:${topLevelView}`}
             onChange={(e) => {
               const v = e.target.value;
@@ -2211,6 +2283,12 @@ export function FileManagerPage() {
                 setSelectedFolderId(null);
                 setTopLevelView('internal');
               }}
+              role="button"
+              tabIndex={0}
+              onKeyDown={activateOnKey(() => {
+                setSelectedFolderId(null);
+                setTopLevelView('internal');
+              })}
             >
               <FileBox className="w-4 h-4" />
               <span className="text-sm">{t('fileManager.allFiles')}</span>
@@ -2230,6 +2308,12 @@ export function FileManagerPage() {
                   setSelectedFolderId(null);
                   setTopLevelView('external');
                 }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={activateOnKey(() => {
+                  setSelectedFolderId(null);
+                  setTopLevelView('external');
+                })}
               >
                 <FolderSymlink className="w-4 h-4 text-purple-600 dark:text-purple-400" />
                 <span className="text-sm">{t('fileManager.allExternal')}</span>
@@ -2321,6 +2405,7 @@ export function FileManagerPage() {
                 <input
                   type="text"
                   placeholder={t('fileManager.searchFiles')}
+                  aria-label={t('fileManager.searchFiles')}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full pl-9 pr-3 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded text-sm text-white placeholder-bambu-gray focus:outline-none focus:border-bambu-green"
@@ -2340,6 +2425,7 @@ export function FileManagerPage() {
                 <Filter className="w-4 h-4 text-bambu-gray hidden sm:block" />
                 <select
                   value={filterType}
+                  aria-label={t('common.filter')}
                   onChange={(e) => setFilterType(e.target.value)}
                   className="bg-bambu-dark border border-bambu-dark-tertiary rounded px-2 py-1.5 text-sm text-white focus:outline-none focus:border-bambu-green"
                 >
@@ -2359,6 +2445,7 @@ export function FileManagerPage() {
                     type="text"
                     placeholder={t('fileManager.filterByUser', { defaultValue: 'Filter by user' })}
                     value={filterUsername}
+                    aria-label={t('fileManager.filterByUser', { defaultValue: 'Filter by user' })}
                     onChange={(e) => setFilterUsername(e.target.value)}
                     list="usernames-list"
                     className={`w-32 sm:w-40 px-2 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded text-sm text-white placeholder-bambu-gray focus:outline-none focus:border-bambu-green ${filterUsername ? 'pr-7' : ''}`}
@@ -2367,6 +2454,7 @@ export function FileManagerPage() {
                   {filterUsername && (
                     <button
                       onClick={() => setFilterUsername('')}
+                      aria-label={t('common.clear')}
                       className="absolute right-2 top-1/2 -translate-y-1/2 text-bambu-gray hover:text-white z-10"
                     >
                       <X className="w-3 h-3" />
@@ -2384,6 +2472,7 @@ export function FileManagerPage() {
               <div className="flex items-center gap-2">
                 <select
                   value={sortField}
+                  aria-label={t('common.sort')}
                   onChange={(e) => updateViewSettings({ sortField: e.target.value as SortField })}
                   className="bg-bambu-dark border border-bambu-dark-tertiary rounded px-2 py-1.5 text-sm text-white focus:outline-none focus:border-bambu-green"
                 >
@@ -2439,6 +2528,7 @@ export function FileManagerPage() {
                   variant="secondary"
                   size="sm"
                   onClick={handleDeselectAll}
+                  aria-label={t('fileManager.deselectAll')}
                 >
                   <Square className="w-4 h-4 sm:mr-1" />
                   <span className="hidden sm:inline">{t('fileManager.deselectAll')}</span>
@@ -2447,9 +2537,11 @@ export function FileManagerPage() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={handleSelectAll}
+                  onClick={() => void handleSelectAll()}
+                  disabled={selectingAll}
+                  aria-label={t('fileManager.selectAll')}
                 >
-                  <CheckSquare className="w-4 h-4 sm:mr-1" />
+                  {selectingAll ? <Loader2 className="w-4 h-4 sm:mr-1 animate-spin" /> : <CheckSquare className="w-4 h-4 sm:mr-1" />}
                   <span className="hidden sm:inline">{t('fileManager.selectAll')}</span>
                 </Button>
               )}
@@ -2723,6 +2815,13 @@ export function FileManagerPage() {
                     <div className="h-full flex items-center justify-center">
                       <Loader2 className="w-5 h-5 animate-spin text-bambu-green" />
                     </div>
+                  ) : filesError && files.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center gap-2 px-4 text-sm text-bambu-gray" role="alert">
+                      {t('common.errorLoading')}
+                      <Button variant="secondary" size="sm" onClick={() => void refetchFiles()}>
+                        {t('common.retry')}
+                      </Button>
+                    </div>
                   ) : filteredAndSortedFiles.length === 0 ? (
                     <div className="h-full flex items-center justify-center px-4 text-sm text-bambu-gray text-center">
                       {(files?.length ?? 0) > 0
@@ -2742,9 +2841,25 @@ export function FileManagerPage() {
                   ) : (
                     libraryRows.map((row) => renderColumnRow(row, COLUMNS_PANE))
                   )}
+                  {isFetchNextPageError && (
+                    <div className="flex items-center justify-center gap-3 py-4 text-sm text-bambu-gray">
+                      <span>{t('fileManager.loadMoreFailed')}</span>
+                      <Button variant="secondary" size="sm" onClick={() => void fetchNextPage()}>
+                        {t('common.retry')}
+                      </Button>
+                    </div>
+                  )}
                   {hasNextPage && <div ref={sentinelRef} className="h-px" aria-hidden="true" />}
                 </div>
               </div>
+            </div>
+          ) : filesError && files.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center" role="alert">
+              <AlertTriangle className="w-10 h-10 text-red-400" />
+              <p className="text-bambu-gray">{t('common.errorLoading')}</p>
+              <Button variant="secondary" onClick={() => void refetchFiles()}>
+                {t('common.retry')}
+              </Button>
             </div>
           ) : files.length === 0 && !hasActiveFilters && !filesArePlaceholder ? (
             <div className="flex-1 flex flex-col items-center justify-center">
@@ -2783,7 +2898,13 @@ export function FileManagerPage() {
               <p className="text-bambu-gray text-center max-w-md mb-6">
                 {t('fileManager.noMatchingFilesDescription')}
               </p>
-              <Button variant="secondary" onClick={() => updateViewSettings({ search: '', filterType: 'all', filterUsername: '' })}>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  updateViewSettings({ search: '', filterType: 'all', filterUsername: '' });
+                  clearTagFilter();
+                }}
+              >
                 {t('fileManager.clearFilters')}
               </Button>
             </div>
@@ -2810,11 +2931,11 @@ export function FileManagerPage() {
                   <div key={file.id} data-flip-key={file.id} className="animate-rise-lg">
                   <FileCard
                     file={file}
-                    isSelected={selectedFiles.includes(file.id)}
+                    isSelected={selectedFileSet.has(file.id)}
                     isHighlighted={highlightedFileId === file.id}
                     t={t}
                     onSelect={handleFileSelect}
-                    onDelete={(id) => setDeleteConfirm({ type: 'file', id })}
+                    onDelete={cardHandlers.onDelete}
                     onDownload={handleDownload}
                     onPrint={setPrintFile}
                     onSlice={setSliceFile}
@@ -2824,14 +2945,14 @@ export function FileManagerPage() {
                     useSlicerApi={settings?.use_slicer_api ?? false}
                     canSlice={canSlice()}
                     onPreview={openPreview}
-                    onOpenInCalculator={(f) => navigate(calculatorPrefillUrl(f, calcConfig, [f.sliced_for_model]))}
-                    onRename={(f) => setRenameItem({ type: 'file', id: f.id, name: f.filename })}
+                    onOpenInCalculator={cardHandlers.onOpenInCalculator}
+                    onRename={cardHandlers.onRename}
                     onDetails={setDetailsFile}
-                    onGenerateThumbnail={(f) => singleThumbnailMutation.mutate(f.id)}
-                    onManageTags={(f) => setSingleTagFile(f)}
+                    onGenerateThumbnail={cardHandlers.onGenerateThumbnail}
+                    onManageTags={cardHandlers.onManageTags}
                     onTagClick={toggleTagFilter}
                     onHistory={setHistoryFile}
-                    onMoveToProject={(f) => setMoveToProjectIds([f.id])} // Fenrir: projects PDM phase 5
+                    onMoveToProject={cardHandlers.onMoveToProject}
                     thumbnailVersion={thumbnailVersions[file.id]}
                     calcConfig={calcConfig}
                     currencyCode={settings?.currency || 'USD'}
@@ -2915,20 +3036,30 @@ export function FileManagerPage() {
                     data-file-id={file.id}
                     style={highlightedFileId === file.id ? HIGHLIGHT_ROW_STYLE : undefined}
                     className={`grid ${fileListGridColumns(authEnabled)} ${fileListGridMinWidth} gap-4 px-4 py-3 items-center border-b border-bambu-dark-tertiary last:border-b-0 cursor-pointer hover:bg-bambu-dark/50 transition-colors ${
-                      selectedFiles.includes(file.id) ? 'bg-bambu-green/10' : ''
+                      selectedFileSet.has(file.id) ? 'bg-bambu-green/10' : ''
                     }`}
                     onClick={() => handleFileSelect(file.id)}
                     // Double-click opens the preview (#2976), as in the grid.
                     onDoubleClick={() => openPreview(file)}
                   >
-                    {/* Checkbox */}
-                    <div className={`w-5 h-5 rounded border-2 flex items-center justify-center ${
-                      selectedFiles.includes(file.id)
+                    {/* Checkbox: a real button so the keyboard can select rows */}
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={selectedFileSet.has(file.id)}
+                      aria-label={file.filename}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleFileSelect(file.id);
+                      }}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      className={`w-5 h-5 rounded border-2 flex items-center justify-center ${
+                      selectedFileSet.has(file.id)
                         ? 'bg-bambu-green border-bambu-green'
                         : 'border-bambu-gray/50'
                     }`}>
-                      {selectedFiles.includes(file.id) && <div className="w-2 h-2 bg-white rounded-sm" />}
-                    </div>
+                      {selectedFileSet.has(file.id) && <div className="w-2 h-2 bg-white rounded-sm" />}
+                    </button>
                     {/* Name with thumbnail */}
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="relative group/thumb">

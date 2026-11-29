@@ -6753,6 +6753,8 @@ export default {
     selectAll: "Выбрать всё",
     deselectAll: "Снять выделение",
     loadMoreFailed: 'Не удалось загрузить больше файлов',
+    moreActions: 'Ещё',
+    downloadFailed: 'Не удалось скачать: {{error}}',
     selected: "Выбрано: {{count}}",
     adding: "Добавление...",
     loadingFiles: "Загрузка файлов...",

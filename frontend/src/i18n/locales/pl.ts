@@ -5394,6 +5394,8 @@ export default {
     refreshPricesTitle: 'Przelicz koszt i cenę każdego pliku według bieżących ustawień kalkulatora',
     refreshPricesDone: 'Ceny zaktualizowano według bieżących ustawień kalkulatora',
     loadMoreFailed: 'Nie udało się wczytać kolejnych plików',
+    moreActions: 'Więcej',
+    downloadFailed: 'Pobieranie nie powiodło się: {{error}}',
     fileHistory: {
       menuLabel: 'Historia',
       title: 'Historia — {{name}}',

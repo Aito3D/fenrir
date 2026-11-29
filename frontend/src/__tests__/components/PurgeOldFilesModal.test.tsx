@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { render } from '../utils';
@@ -56,6 +56,22 @@ describe('PurgeOldFilesModal', () => {
 
     // The confirm button label contains the count; it should be disabled.
     const confirm = screen.getByRole('button', { name: /Move 0 to trash/i });
+    expect(confirm).toBeDisabled();
+  });
+
+  it('disables confirm while the age is changed and the preview has not caught up', async () => {
+    server.use(
+      http.get('*/library/purge/preview', () =>
+        HttpResponse.json({ count: 2, total_bytes: 1024, sample_filenames: [], older_than_days: 90, include_never_printed: true }),
+      ),
+    );
+
+    render(<PurgeOldFilesModal onClose={vi.fn()} />);
+    const confirm = await screen.findByRole('button', { name: /Move 2 to trash/i });
+    await waitFor(() => expect(confirm).toBeEnabled());
+
+    // The preview shown is for 90 days; confirming now would purge the 7-day set unseen.
+    fireEvent.change(screen.getByLabelText(/older than/i), { target: { value: '7' } });
     expect(confirm).toBeDisabled();
   });
 
