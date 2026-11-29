@@ -126,7 +126,7 @@ describe('CameraGridCard', () => {
       const handlers = makeHandlers();
       render(<CameraGridCard {...baseProps({ printerId: 11, printerName: 'Printer Eleven', state: 'IDLE', handlers })} />);
 
-      await user.click(screen.getByLabelText('Printer Eleven'));
+      await user.click(screen.getByLabelText(/^Printer Eleven,/));
 
       // Deferred by SPOTLIGHT_CLICK_DELAY_MS so a double-click can cancel it.
       expect(handlers.onSpotlight).not.toHaveBeenCalled();
@@ -139,7 +139,7 @@ describe('CameraGridCard', () => {
       const handlers = makeHandlers();
       render(<CameraGridCard {...baseProps({ printerId: 11, printerName: 'Printer Eleven', state: 'IDLE', handlers })} />);
 
-      await user.dblClick(screen.getByLabelText('Printer Eleven'));
+      await user.dblClick(screen.getByLabelText(/^Printer Eleven,/));
 
       expect(handlers.onExpand).toHaveBeenCalledTimes(1);
       expect(handlers.onExpand).toHaveBeenCalledWith(11, 'Printer Eleven');
@@ -153,7 +153,7 @@ describe('CameraGridCard', () => {
       const handlers = makeHandlers({ onExpand: undefined });
       render(<CameraGridCard {...baseProps({ printerId: 11, printerName: 'Printer Eleven', state: 'IDLE', handlers })} />);
 
-      await user.click(screen.getByLabelText('Printer Eleven'));
+      await user.click(screen.getByLabelText(/^Printer Eleven,/));
 
       expect(handlers.onSpotlight).toHaveBeenCalledWith(11);
     });
@@ -272,13 +272,13 @@ describe('CameraGridCard', () => {
     it('shows the connection-degraded signal icon when degraded is true', () => {
       render(<CameraGridCard {...baseProps({ connected: true, degraded: true, reconnecting: false })} />);
 
-      expect(screen.getByTitle('Connection lost')).toBeInTheDocument();
+      expect(screen.getByTitle('Weak stream')).toBeInTheDocument();
     });
 
     it('does not show the degraded icon when degraded is false', () => {
       render(<CameraGridCard {...baseProps({ connected: true, degraded: false, reconnecting: false })} />);
 
-      expect(screen.queryByTitle('Connection lost')).not.toBeInTheDocument();
+      expect(screen.queryByTitle('Weak stream')).not.toBeInTheDocument();
     });
   });
 
@@ -331,6 +331,13 @@ describe('CameraGridCard', () => {
       const canvas = container.querySelector('canvas') as HTMLCanvasElement;
 
       expect(canvas.style.filter).toBe('blur(3px)');
+    });
+
+    it('labels a frozen feed, so it never reads as a soft live picture', () => {
+      const { rerender } = render(<CameraGridCard {...baseProps({ connected: true, stale: true })} />);
+      expect(screen.getByText('Frozen')).toBeInTheDocument();
+      rerender(<CameraGridCard {...baseProps({ connected: true, stale: false })} />);
+      expect(screen.queryByText('Frozen')).not.toBeInTheDocument();
     });
 
     it('does not blur the canvas when stale is false', () => {
@@ -402,7 +409,7 @@ describe('CameraGridCard', () => {
     });
   });
   describe('keyboard activation (T-047)', () => {
-    const tile = () => screen.getByLabelText('Printer Twelve');
+    const tile = () => screen.getByLabelText(/^Printer Twelve,/);
     const props = (o: Partial<CameraGridCardProps> = {}) =>
       baseProps({ printerId: 12, printerName: 'Printer Twelve', state: 'IDLE', ...o });
 
@@ -613,7 +620,7 @@ describe('CameraGridCard', () => {
 
     it('compact layout uses the smaller name text', () => {
       render(<CameraGridCard {...baseProps({ layout: 'compact', printerName: 'Tiny' })} />);
-      expect(screen.getAllByText('Tiny').some((el) => el.className.includes('text-[11px]'))).toBe(true);
+      expect(screen.getAllByText('Tiny').some((el) => el.parentElement?.className.includes('text-[11px]'))).toBe(true);
     });
   });
 });

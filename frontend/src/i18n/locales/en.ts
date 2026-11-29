@@ -1773,6 +1773,8 @@ export default {
       expand: 'Expand',
       refresh: 'Refresh cameras',
       retry: 'Retry',
+      frozen: 'Frozen',
+      weakSignal: 'Weak stream',
       stats: {
         live: 'Live cameras',
         bandwidth: 'Bandwidth',

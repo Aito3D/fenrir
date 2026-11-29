@@ -1763,6 +1763,8 @@ export default {
       expand: '拡大',
       refresh: 'カメラを更新',
       retry: '再試行',
+      frozen: '停止中',
+      weakSignal: '映像が不安定',
       stats: {
         live: 'ライブカメラ',
         bandwidth: '帯域幅',

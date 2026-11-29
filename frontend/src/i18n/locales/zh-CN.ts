@@ -1764,6 +1764,8 @@ export default {
       expand: '展开',
       refresh: '刷新摄像头',
       retry: '重试',
+      frozen: '画面冻结',
+      weakSignal: '信号弱',
       stats: {
         live: '实时摄像头',
         bandwidth: '带宽',

@@ -1764,6 +1764,8 @@ export default {
       expand: 'Agrandir',
       refresh: 'Rafraîchir les caméras',
       retry: 'Réessayer',
+      frozen: 'Image figée',
+      weakSignal: 'Flux faible',
       stats: {
         live: 'Caméras en direct',
         bandwidth: 'Bande passante',

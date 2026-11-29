@@ -10646,6 +10646,7 @@ export function PrintersPage() {
             pageView === 'cards' ? 'bg-bambu-green text-white' : 'text-white hover:bg-bambu-dark-tertiary'
           }`}
           title={t('printers.pageView.cards')}
+          aria-label={t('printers.pageView.cards')}
           aria-pressed={pageView === 'cards'}
         >
           <LayoutGrid className="w-3.5 h-3.5" />
@@ -10661,6 +10662,7 @@ export function PrintersPage() {
             pageView === 'camwall' ? 'bg-bambu-green text-white' : 'text-white hover:bg-bambu-dark-tertiary'
           }`}
           title={t('printers.pageView.camWall')}
+          aria-label={t('printers.pageView.camWall')}
           aria-pressed={pageView === 'camwall'}
           disabled={!hasPermission('camera:view')}
         >
@@ -10692,6 +10694,8 @@ export function PrintersPage() {
                   : 'text-white hover:bg-bambu-dark-tertiary'
               }`}
               title={t(`printers.cameraGrid.layout.${l}`)}
+              aria-label={t(`printers.cameraGrid.layout.${l}`)}
+              aria-pressed={isSelected}
             >
               <Icon className="w-4 h-4" />
             </button>

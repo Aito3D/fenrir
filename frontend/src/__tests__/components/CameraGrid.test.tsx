@@ -235,6 +235,20 @@ describe('CameraGrid rendering', () => {
     );
   });
 
+  it('gives an MJPEG tile that lost its camera a Retry that restarts the wall stream', async () => {
+    const user = userEvent.setup();
+    const base = vi.mocked(useGridStream).getMockImplementation()!;
+    vi.mocked(useGridStream).mockImplementation(opts => ({ ...base(opts), errorSet: new Set([4]) }));
+    try {
+      render(<CameraGrid printers={[makePrinter({ id: 4, name: 'Printer Four' })]} layout="default" />);
+      const restartKeyBefore = vi.mocked(useGridStream).mock.calls.at(-1)![0].restartKey;
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(vi.mocked(useGridStream).mock.calls.at(-1)![0].restartKey).toBe(restartKeyBefore + 1));
+    } finally {
+      vi.mocked(useGridStream).mockImplementation(base);
+    }
+  });
+
   describe('print control mutations', () => {
     it('pause: confirm modal opens on click, and confirming calls api.pausePrint for that printer', async () => {
       const user = userEvent.setup();
@@ -487,7 +501,7 @@ describe('CameraGrid rendering', () => {
       const capped = screen.getAllByText('Beyond the 30-camera wall limit');
       expect(capped).toHaveLength(3);
       // Printers 31–33 (highest ids) are the ones sliced off; printer 1 is streamed.
-      const tileOf = (name: string) => screen.getByLabelText(name).closest('[data-flip-key]') as HTMLElement;
+      const tileOf = (name: string) => screen.getByLabelText(new RegExp(`^${name},`)).closest('[data-flip-key]') as HTMLElement;
       expect(within(tileOf('Printer 33')).queryByText('Beyond the 30-camera wall limit')).toBeInTheDocument();
       expect(within(tileOf('Printer 1')).queryByText('Beyond the 30-camera wall limit')).not.toBeInTheDocument();
     });
@@ -688,7 +702,7 @@ describe('CameraGrid spotlight chamber light', () => {
         <CameraGrid printers={[makePrinter(), makePrinter({ id: 2, name: 'Printer 2' })]} layout="default" />
       </QueryClientProvider>,
     );
-    const tile = async (name: string) => (await screen.findAllByLabelText(name)).find(el => el.tabIndex === 0)!;
+    const tile = async (name: string) => (await screen.findAllByLabelText(new RegExp(`^${name},`))).find(el => el.tabIndex === 0)!;
 
     await user.click(await tile('Printer 1'));
     expect(set).toHaveBeenLastCalledWith(1, true);

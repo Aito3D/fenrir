@@ -1764,6 +1764,8 @@ export default {
       expand: 'Vergrößern',
       refresh: 'Kameras aktualisieren',
       retry: 'Erneut versuchen',
+      frozen: 'Eingefroren',
+      weakSignal: 'Schwacher Stream',
       stats: {
         live: 'Live-Kameras',
         bandwidth: 'Bandbreite',

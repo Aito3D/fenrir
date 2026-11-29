@@ -12,6 +12,17 @@ import pytest
 
 from backend.app.core.printer_scope import ALL_PRINTERS, PrinterScope
 
+
+@pytest.fixture(autouse=True)
+def _opener_always_allowed():
+    """generate() re-checks its opener against the auth DB; these tests have none.
+    TestGridStreamOpenerRecheck below drives the re-check itself."""
+    from unittest.mock import AsyncMock
+
+    with patch("backend.app.api.routes.camera._opener_allowed", new=AsyncMock(return_value=True)):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # TestCleanupStaleFrameBuffers
 # ---------------------------------------------------------------------------
@@ -2338,10 +2349,9 @@ class TestGridStreamGenerateLoop:
 
     @pytest.mark.asyncio
     async def test_slow_retry_cadence_after_max_restarts_without_giving_up(self):
-        """Once a pending restart's attempt count reaches ``_GRID_MAX_RESTARTS``,
-        generate() must stop calling ``_ensure_producer`` for that cycle and
-        instead reschedule at the (jittered) slow-retry base delay — it must
-        never permanently give up on the printer."""
+        """Past ``_GRID_MAX_RESTARTS`` generate() keeps calling ``_ensure_producer``
+        at the capped (jittered) slow-retry delay — it must never give up on the
+        printer, or a camera back from a reboot stays black until the wall reloads."""
         from unittest.mock import AsyncMock
 
         import backend.app.api.routes.camera as cam
@@ -2414,18 +2424,19 @@ class TestGridStreamGenerateLoop:
                 assert attempts == cam._GRID_MAX_RESTARTS
                 assert mock_ensure.call_count == cam._GRID_MAX_RESTARTS
 
-                # The next iteration's restart-processing hits the
-                # attempts >= _GRID_MAX_RESTARTS branch: no producer call,
-                # cadence resets to the base slow-retry delay with jitter,
-                # and the printer stays pending rather than being dropped.
-                await resp.body_iterator.__anext__()
+                # Past the budget the restarts keep coming, each failure
+                # rescheduled at the capped delay with jitter; the printer
+                # stays pending rather than being dropped.
+                for _ in range(4):
+                    await resp.body_iterator.__anext__()
 
                 local_vars = resp.body_iterator.ag_frame.f_locals
                 new_attempts, next_retry_after = local_vars["pending_restarts"][pid_dead]
-                assert new_attempts == cam._GRID_MAX_RESTARTS + 1
-                assert mock_ensure.call_count == cam._GRID_MAX_RESTARTS  # unchanged: no new producer call
-                delay = next_retry_after - now_before
-                assert cam._GRID_RESTART_MAX_DELAY <= delay <= cam._GRID_RESTART_MAX_DELAY * 1.3 + 1e-6
+                assert new_attempts > cam._GRID_MAX_RESTARTS
+                assert mock_ensure.call_count > cam._GRID_MAX_RESTARTS  # still retrying
+                delay = next_retry_after - local_vars["now"]
+                assert delay <= cam._GRID_RESTART_MAX_DELAY * 1.3 + 1e-6
+                assert now_before is not None
 
                 # Close the generator directly (equivalent to a disconnect)
                 # so the finally block resets viewer counts.
@@ -3478,3 +3489,110 @@ class TestGridStreamLoadGateRefusal:
         resp = await self._call(pids, printers, ensure=ensure)
         assert isinstance(resp, StreamingResponse)
         await resp.body_iterator.aclose()
+
+
+def _grid_conn(pids, *, opened_at=100.0):
+    """A wall connection whose printers all have a registered, live entry."""
+    from unittest.mock import MagicMock
+
+    import backend.app.api.routes.camera as cam
+
+    entries = {}
+    for pid in pids:
+        entry = MagicMock()
+        entry.viewer_count = 1
+        entries[pid] = entry
+    return cam._GridConnState(
+        entries=dict(entries),
+        registered_entries=dict(entries),
+        seen_seqs=dict.fromkeys(pids, 0),
+        pending_restarts={},
+        restart_history={},
+        opened_at=opened_at,
+    )
+
+
+class TestGridDropsDeletedPrinters:
+    """A printer deleted while a wall is open leaves the wall instead of being
+    restarted forever — and a later printer given its id never joins it."""
+
+    @pytest.mark.asyncio
+    async def test_deleted_after_open_is_dropped(self, monkeypatch):
+        import backend.app.api.routes.camera as cam
+
+        conn = _grid_conn([1, 2])
+        dead = conn.entries.pop(1)
+        conn.pending_restarts[1] = (0, 0.0)
+        monkeypatch.setattr(cam._state, "forgotten_printers", {1: 150.0})
+        monkeypatch.setattr(cam._state, "fleet_cooldown_until", 0.0)
+        with patch.object(cam, "_grid_restart_producer") as restart:
+            await cam._process_grid_restarts(conn, now=200.0)
+        assert 1 not in conn.pending_restarts
+        assert 1 not in conn.registered_entries
+        assert dead.viewer_count == 0
+        restart.assert_not_called()
+        assert 2 in conn.entries
+
+    @pytest.mark.asyncio
+    async def test_deleted_before_open_is_restarted(self, monkeypatch):
+        """The wall opened after the delete: the id now names a new printer."""
+        import backend.app.api.routes.camera as cam
+
+        conn = _grid_conn([1])
+        conn.entries.pop(1)
+        conn.pending_restarts[1] = (0, 0.0)
+        monkeypatch.setattr(cam._state, "forgotten_printers", {1: 50.0})
+        monkeypatch.setattr(cam._state, "fleet_cooldown_until", 0.0)
+        monkeypatch.setattr(cam._state, "per_printer_cooldown", {})
+
+        async def never_back(_conn, _pid):
+            return None
+
+        with patch.object(cam, "_grid_restart_producer", side_effect=never_back):
+            await cam._process_grid_restarts(conn, now=200.0)
+        assert 1 in conn.restart_tasks
+        for task, _a, _s in conn.restart_tasks.values():
+            await task
+
+
+class TestGridStreamOpenerRecheck:
+    """SECURITY.md section 2: an open wall re-checks who opened it."""
+
+    @pytest.mark.asyncio
+    async def test_drops_printers_out_of_scope(self):
+        from unittest.mock import AsyncMock
+
+        import backend.app.api.routes.camera as cam
+
+        conn = _grid_conn([1, 2])
+        conn.pending_restarts[3] = (0, 0.0)
+        allowed = AsyncMock(side_effect=lambda _opener, pid: pid != 2)
+        with patch.object(cam, "_opener_allowed", allowed):
+            assert await cam._grid_recheck(conn, cam.StreamOpener(auth_on=True, username="u")) is True
+        assert set(conn.entries) == {1}
+        assert 2 not in conn.registered_entries
+        assert set(conn.pending_restarts) == {3}
+
+    @pytest.mark.asyncio
+    async def test_unreadable_check_is_never_allowed(self):
+        from unittest.mock import AsyncMock
+
+        import backend.app.api.routes.camera as cam
+
+        conn = _grid_conn([1])
+        with patch.object(cam, "_opener_allowed", AsyncMock(return_value=None)):
+            assert await cam._grid_recheck(conn, cam.StreamOpener(auth_on=True, username="u")) is False
+        assert set(conn.entries) == {1}  # unknown drops nothing; the loop retries once, then ends
+
+    def test_opener_from_caller(self):
+        from unittest.mock import MagicMock
+
+        import backend.app.api.routes.camera as cam
+        from backend.app.models.user import User
+
+        key = MagicMock(id=7, key_prefix="bb_abc")
+        assert cam._grid_stream_opener(None, key).api_key_id == 7
+        user = User(username="alice")
+        opener = cam._grid_stream_opener(user, None)
+        assert opener.username == "alice" and opener.auth_on
+        assert cam._grid_stream_opener(None, None).auth_on is False

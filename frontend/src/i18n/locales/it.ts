@@ -1764,6 +1764,8 @@ export default {
       expand: 'Espandi',
       refresh: 'Aggiorna telecamere',
       retry: 'Riprova',
+      frozen: 'Bloccata',
+      weakSignal: 'Flusso debole',
       stats: {
         live: 'Telecamere in diretta',
         bandwidth: 'Larghezza di banda',

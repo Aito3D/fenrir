@@ -212,13 +212,18 @@ export const CameraGridCard = memo(function CameraGridCard({
 
   const stateKey = maintenance ? 'maintenance' : !connected ? 'offline' : (state && STATE_KEYS[state]) || 'idle';
   const stateColor = STATE_COLORS[stateKey];
+  const stateLabel = stateKey === 'maintenance' ? t('printers.maintenance.pillLabel') : t(`printers.status.${stateKey}`);
   const isRunning = state === 'RUNNING';
   const isPaused = state === 'PAUSE';
-  const textName = layout === 'compact' ? 'text-[11px]' : 'text-base';
-  const textXs = layout === 'compact' ? 'text-[9px]' : 'text-[11px]';
-  const iconSm = layout === 'compact' ? 'w-2.5 h-2.5' : 'w-3 h-3';
+  // Text grows with the tile (container queries on the Card): a fullscreen
+  // wall tile can be 900px wide, and it is read from across the room.
+  const textName = layout === 'compact' ? 'text-[11px] @lg:text-sm' : 'text-base @3xl:text-xl';
+  const textXs = layout === 'compact' ? 'text-[9px] @lg:text-[11px]' : 'text-[11px] @2xl:text-sm @4xl:text-base';
+  const iconSm = layout === 'compact' ? 'w-2.5 h-2.5' : 'w-3 h-3 @4xl:w-4 @4xl:h-4';
   const iconCtrl = layout === 'compact' ? 'w-3 h-3' : 'w-3.5 h-3.5';
-  const barH = layout === 'compact' ? 'h-1' : 'h-1.5';
+  const barH = layout === 'compact' ? 'h-1' : 'h-1.5 @2xl:h-2';
+  // Icon buttons on the tile: ~43px tap targets on touch screens.
+  const ctrlBtn = 'p-1 pointer-coarse:min-w-12 pointer-coarse:min-h-12 flex items-center justify-center rounded bg-white/10 transition-colors disabled:opacity-40';
   // The wall only interrupts for a stopped task (Bambu level 1); warnings and notices stay in the HMS modal.
   const rawTopError = hmsErrors?.length ? getTopHMSError(hmsErrors.filter(e => e.severity === 1)) : null;
   const topError = rawTopError && dismissedErrorDesc === rawTopError.description ? null : rawTopError;
@@ -247,14 +252,16 @@ export const CameraGridCard = memo(function CameraGridCard({
   return (
     <Card
       data-flip-key={printerId}
-      className={`relative group transition-[border-color,box-shadow] duration-500 ${highlightClass} ${spotlightClass}`}
+      className={`@container relative group transition-[border-color,box-shadow] duration-500 ${highlightClass} ${spotlightClass}`}
       style={blinkSyncStyle}
       ref={cardRef}
     >
       <div
-        className="relative w-full aspect-video bg-black overflow-hidden rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-bambu-green"
+        className="relative w-full aspect-video bg-black overflow-hidden rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         tabIndex={0}
-        aria-label={printerName}
+        role="button"
+        aria-pressed={!!spotlighted}
+        aria-label={`${printerName}, ${stateLabel}`}
         onClick={onSpotlight ? (e) => {
           // Ignore clicks bubbling from overlay buttons (pause/stop/dismiss)
           if ((e.target as HTMLElement).closest('button')) return;
@@ -303,25 +310,35 @@ export const CameraGridCard = memo(function CameraGridCard({
             style={mediaStyle(!!(connected && stale && !loading && !error && !reconnecting))}
           />
         )}
+        {/* The tile is always black, so its labels use fixed white tints, not the theme's muted grey. */}
         {connected && capped && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 animate-grid-fade-in">
-            <VideoOff className="w-6 h-6 text-bambu-gray/50" />
-            <span className={`${textXs} text-bambu-gray/50 text-center px-3`}>
+            <VideoOff className="w-6 h-6 text-white/60" />
+            <span className={`${textXs} text-white/70 text-center px-3`}>
               {t('printers.cameraGrid.wallCapped', { max: GRID_STREAM_MAX_PRINTERS })}
             </span>
           </div>
         )}
         {connected && loading && !reconnecting && !capped && (
           <div className="absolute inset-0 flex items-center justify-center">
-            <Loader2 className="w-8 h-8 text-white/60 animate-spin" />
+            <Loader2 className="w-8 h-8 text-white/60 animate-spin motion-reduce:animate-none" />
+          </div>
+        )}
+        {/* Frozen feed: the blur alone read as a soft live picture. */}
+        {connected && stale && !loading && !error && !reconnecting && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none animate-grid-fade-in">
+            <span className={`flex items-center gap-1 px-2 py-0.5 rounded bg-black/70 ${textXs} font-semibold uppercase tracking-wide text-yellow-300`}>
+              <VideoOff className={iconSm} />
+              {t('printers.cameraGrid.frozen')}
+            </span>
           </div>
         )}
         {connected && reconnecting && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/70 z-10 animate-grid-fade-in">
             <div className="text-center">
-              <WifiOff className="w-6 h-6 text-white/50 mx-auto mb-1.5" />
-              <p className="text-xs text-white/70 mb-0.5">{t('printers.cameraGrid.connectionLost')}</p>
-              <p className="text-[10px] text-white/40">
+              <WifiOff className="w-6 h-6 text-white/60 mx-auto mb-1.5" />
+              <p className="text-xs text-white/80 mb-0.5">{t('printers.cameraGrid.connectionLost')}</p>
+              <p className="text-[11px] text-white/60">
                 {t('printers.cameraGrid.reconnecting', { countdown: reconnectCountdown, attempt: reconnectAttempt })}
               </p>
             </div>
@@ -330,7 +347,7 @@ export const CameraGridCard = memo(function CameraGridCard({
         {connected && error && !reconnecting && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 animate-grid-fade-in">
             <AlertCircle className="w-8 h-8 text-red-400" />
-            <span className="text-xs text-white/50">
+            <span className="text-xs text-white/70">
               {terminalErrorStatus
                 ? t('printers.cameraGrid.streamRejected', { status: terminalErrorStatus })
                 : t('printers.cameraGrid.cameraUnavailable')}
@@ -338,7 +355,7 @@ export const CameraGridCard = memo(function CameraGridCard({
             {onRestart && (
               <button
                 onClick={onRestart}
-                className="mt-1 flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 transition-colors text-xs text-white/70 hover:text-white"
+                className="mt-1 flex items-center gap-1 px-3 py-1.5 pointer-coarse:py-3 rounded bg-white/10 hover:bg-white/20 transition-colors text-xs text-white/80 hover:text-white"
               >
                 <RefreshCw className="w-3 h-3" />
                 {t('printers.cameraGrid.retry')}
@@ -354,8 +371,8 @@ export const CameraGridCard = memo(function CameraGridCard({
         )}
         {!connected && !maintenance && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 animate-grid-fade-in">
-            <WifiOff className="w-6 h-6 text-bambu-gray/40" />
-            <span className={`${textXs} text-bambu-gray/40`}>{t('printers.status.offline')}</span>
+            <WifiOff className="w-6 h-6 text-white/50" />
+            <span className={`${textXs} text-white/60`}>{t('printers.status.offline')}</span>
           </div>
         )}
         {/* Paused: corner badge, not a full-screen cover — when a print pauses
@@ -371,16 +388,20 @@ export const CameraGridCard = memo(function CameraGridCard({
         {/* Printer name (top left) + temps while printing / status + controls (top right) */}
         <div className="absolute top-0 left-0 right-0 bg-gradient-to-b from-black/70 to-transparent px-3 py-1.5 flex items-center justify-between">
           <span className={`${textName} text-white font-medium drop-shadow-sm flex items-center gap-1 min-w-0`}>
-            {printerName}
-            {degraded && <span title={t('printers.cameraGrid.connectionLost')}><Signal className={`${iconSm} text-yellow-400 animate-pulse`} /></span>}
+            <span className="truncate" title={printerName}>{printerName}</span>
+            {degraded && (
+              <span className="shrink-0" title={t('printers.cameraGrid.weakSignal')} role="img" aria-label={t('printers.cameraGrid.weakSignal')}>
+                <Signal className={`${iconSm} text-yellow-400 motion-safe:animate-pulse`} />
+              </span>
+            )}
           </span>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             {/* Action buttons fade in on hover; always visible on touch devices */}
-            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
+            <div className="flex items-center gap-1 pointer-coarse:gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
               {connected && onExpand && (
                 <button
                   onClick={() => onExpand(printerId, printerName)}
-                  className="p-1 rounded bg-white/10 hover:bg-white/40 transition-colors"
+                  className={`${ctrlBtn} hover:bg-white/40`}
                   title={t('printers.cameraGrid.expand')}
                   aria-label={t('printers.cameraGrid.expand')}
                 >
@@ -391,7 +412,7 @@ export const CameraGridCard = memo(function CameraGridCard({
                 <button
                   onClick={() => onPause(printerId, printerName)}
                   disabled={!!controlLoading}
-                  className="p-1 rounded bg-white/10 hover:bg-white/40 transition-colors disabled:opacity-40"
+                  className={`${ctrlBtn} hover:bg-white/40`}
                   title={t('printers.pause')}
                   aria-label={t('printers.pause')}
                 >
@@ -404,7 +425,7 @@ export const CameraGridCard = memo(function CameraGridCard({
                 <button
                   onClick={() => onResume(printerId, printerName)}
                   disabled={!!controlLoading}
-                  className="p-1 rounded bg-white/10 hover:bg-white/40 transition-colors disabled:opacity-40"
+                  className={`${ctrlBtn} hover:bg-white/40`}
                   title={t('printers.resume')}
                   aria-label={t('printers.resume')}
                 >
@@ -417,7 +438,7 @@ export const CameraGridCard = memo(function CameraGridCard({
                 <button
                   onClick={() => onStop(printerId, printerName)}
                   disabled={!!controlLoading}
-                  className="p-1 rounded bg-white/10 hover:bg-red-500/60 transition-colors disabled:opacity-40"
+                  className={`${ctrlBtn} hover:bg-red-500/60`}
                   title={t('printers.stop')}
                   aria-label={t('printers.stop')}
                 >
@@ -429,7 +450,7 @@ export const CameraGridCard = memo(function CameraGridCard({
             </div>
             {(isRunning || isPaused) ? (
               connected && layout !== 'compact' && (nozzleTemp != null || bedTemp != null) && (
-                <div className="flex items-center gap-2 text-[10px] text-white/70 tabular-nums drop-shadow-sm">
+                <div className="flex items-center gap-2 text-[11px] @3xl:text-sm text-white/80 tabular-nums drop-shadow-sm">
                   {nozzleTemp != null && (
                     <span
                       className="flex items-center gap-0.5 cursor-default"
@@ -449,7 +470,7 @@ export const CameraGridCard = memo(function CameraGridCard({
                 </div>
               )
             ) : (
-              <span className={`${textXs} font-medium drop-shadow-sm uppercase ${stateColor} ${state === 'FAILED' ? 'animate-grid-opacity-blink' : ''}`} style={state === 'FAILED' ? blinkSyncStyle : undefined}>{stateKey === 'maintenance' ? t('printers.maintenance.pillLabel') : t(`printers.status.${stateKey}`)}</span>
+              <span className={`${textXs} font-medium drop-shadow-sm uppercase ${stateColor} ${state === 'FAILED' ? 'animate-grid-opacity-blink' : ''}`} style={state === 'FAILED' ? blinkSyncStyle : undefined}>{stateLabel}</span>
             )}
           </div>
         </div>
@@ -480,7 +501,7 @@ export const CameraGridCard = memo(function CameraGridCard({
                     {remainingTime > 0 ? formatDuration(remainingTime * 60) : '--'}
                     {remainingTime > 0 && (
                       <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-md bg-bambu-dark-tertiary text-white text-[10px] font-medium whitespace-nowrap opacity-0 scale-95 origin-bottom group-hover/eta:opacity-100 group-hover/eta:scale-100 transition-[opacity,transform] duration-150 shadow-lg border border-white/10 z-50">
-                        ETA {formatETA(remainingTime, timeFormat, t)}
+                        {t('streamOverlay.eta')} {formatETA(remainingTime, timeFormat, t)}
                         <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-bambu-dark-tertiary" />
                       </span>
                     )}
@@ -493,7 +514,7 @@ export const CameraGridCard = memo(function CameraGridCard({
                   </span>
                 )}
               </div>
-              <span>{Math.round(progress)}%</span>
+              <span className="font-semibold text-white">{Math.round(progress)}%</span>
             </div>
             <div className={`bg-white/20 rounded-full ${barH}`}>
               <div

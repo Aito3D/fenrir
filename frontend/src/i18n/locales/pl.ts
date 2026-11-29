@@ -1066,6 +1066,8 @@ export default {
       expand: 'Rozwiń',
       refresh: 'Odśwież kamery',
       retry: 'Ponów',
+      frozen: 'Zamrożony',
+      weakSignal: 'Słaby strumień',
       stats: {
         live: 'Kamery na żywo',
         bandwidth: 'Przepustowość',

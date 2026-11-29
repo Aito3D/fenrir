@@ -1747,6 +1747,8 @@ export default {
       expand: "Развернуть",
       refresh: "Обновить камеры",
       retry: "Повторить",
+      frozen: 'Зависло',
+      weakSignal: 'Слабый поток',
       stats: {
         live: "Активные камеры",
         bandwidth: "Пропускная способность",
