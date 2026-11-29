@@ -8,13 +8,12 @@ from pathlib import Path
 
 import pydantic
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import select
 
 from backend.app.models.aito_project import AitoProject
 from backend.app.models.aito_task import AitoTask
 from backend.app.schemas.aito import (
     AitoProjectCreate,
-    AitoProjectImportItem,
     AitoProjectResponse,
     AitoProjectUpdate,
     AitoShippingInput,
@@ -565,58 +564,6 @@ async def test_soft_delete_hides_but_keeps_row(async_client, db_session):
     assert (await async_client.get("/api/v1/aito/")).json() == []
     row = (await db_session.execute(select(AitoProject).where(AitoProject.id == a["id"]))).scalar_one()
     assert row.status == "deleted"
-
-
-@pytest.mark.asyncio
-async def test_import_only_on_empty_board(async_client):
-    payload = {"projects": [{"description": "legacy", "column": "print", "position": 0}]}
-    r = await async_client.post("/api/v1/aito/import", json=payload)
-    assert r.status_code == 201
-    assert (await async_client.get("/api/v1/aito/")).json()[0]["client_id"] is None
-    # second fire must 409 — board is no longer empty (soft-deleted rows count)
-    assert (await async_client.post("/api/v1/aito/import", json=payload)).status_code == 409
-
-
-@pytest.mark.asyncio
-# CI runs pytest with `--timeout=60 --timeout-method=thread`, and the thread
-# method hard-exits the xdist worker ("node down: Not properly terminated")
-# instead of failing the test. A thousand imports take ~37 s on an M-series
-# Mac and longer on a shared 4-vCPU runner, so this one test gets its own
-# ceiling — the assertion is about the cap being accepted, not about speed.
-@pytest.mark.timeout(240)
-async def test_import_accepts_a_thousand_projects(async_client):
-    """1000 mirrors library.py's BulkFileOperation.file_ids cap (T-037/T-049)
-    — a payload sitting exactly on it must still be accepted, not just one
-    under."""
-    payload = {"projects": [{"description": f"legacy {i}", "column": "print", "position": i} for i in range(1000)]}
-    r = await async_client.post("/api/v1/aito/import", json=payload)
-    assert r.status_code == 201
-    assert len(r.json()) == 1000
-
-
-@pytest.mark.asyncio
-async def test_import_rejects_more_than_a_thousand_projects(async_client):
-    payload = {"projects": [{"description": f"legacy {i}", "column": "print", "position": i} for i in range(1001)]}
-    r = await async_client.post("/api/v1/aito/import", json=payload)
-    assert r.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_import_accepts_a_project_description_at_the_cap(async_client):
-    """10_000 matches every other description cap in the module (T-011) —
-    AitoProjectImportItem.description was the one left uncapped."""
-    capped = "D" * 10_000
-    payload = {"projects": [{"description": capped, "column": "print", "position": 0}]}
-    r = await async_client.post("/api/v1/aito/import", json=payload)
-    assert r.status_code == 201
-    assert (await async_client.get("/api/v1/aito/")).json()[0]["description"] == capped
-
-
-@pytest.mark.asyncio
-async def test_import_rejects_an_over_cap_project_description(async_client):
-    payload = {"projects": [{"description": "D" * 10_001, "column": "print", "position": 0}]}
-    r = await async_client.post("/api/v1/aito/import", json=payload)
-    assert r.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -2023,60 +1970,6 @@ async def test_moving_a_project_does_not_mark_it_pending(async_client, db_sessio
 
 
 @pytest.mark.asyncio
-async def test_importing_legacy_projects_does_not_mark_them_pending(async_client):
-    """Legacy cards get the explicit 'unmanaged' ownership marker (Critical 1
-    fix), not 'idle' — 'idle' is also the state an ordinary project of ours
-    can sit in, so it cannot double as "never touch this"."""
-    payload = {"projects": [{"description": "legacy", "column": "print", "position": 0}]}
-    r = await async_client.post("/api/v1/aito/import", json=payload)
-    assert r.status_code == 201
-    assert r.json()[0]["quote_sync_state"] == "unmanaged"
-
-
-@pytest.mark.asyncio
-async def test_importing_legacy_projects_derives_column_from_the_rules(async_client):
-    """Important 5: import_legacy_projects used to write board_column straight
-    from item.column with quote_status left NULL, so a card could land in
-    `print` while the rules say `devis` — the same self-contradictory row
-    Critical 2 fixes for the sync worker. An imported card must land wherever
-    the rules put it, not wherever the legacy payload claims it was: with no
-    quote_status and no tasks, that is always `devis`, locked on `quote`."""
-    payload = {"projects": [{"description": "legacy", "column": "print", "position": 0}]}
-    r = await async_client.post("/api/v1/aito/import", json=payload)
-    assert r.status_code == 201
-    body = r.json()[0]
-    assert body["column"] == "devis"
-    assert body["move_lock"] == "quote"
-
-
-def test_import_item_schema_has_no_tasks_field():
-    """import_legacy_projects passes TaskSummary() unconditionally, which is
-    only correct because AitoProjectImportItem cannot carry tasks — imported
-    projects are task-free by construction. If someone adds a `tasks` field
-    to let legacy imports carry tasks, _to_response(p, TaskSummary()) would
-    silently report task_count=0, tasks_total=0.0, task_services=[] for cards
-    that do have tasks, and since the frontend writes that straight into the
-    board cache, badges would blank without any error. This test is the trip
-    wire: it must fail the day that field is added, pointing here so the
-    import loop gets updated to build a real TaskSummary."""
-    assert "tasks" not in AitoProjectImportItem.model_fields
-
-
-def test_import_item_schema_has_no_shipping_fields():
-    """Same trip wire as above, for shipping: import_legacy_projects passes
-    _to_response(p, TaskSummary(), {}) — an explicit EMPTY map, not a resolved
-    catalogue read — resting entirely on the claim that AitoProjectImportItem
-    cannot carry a shipment. If someone adds a `shipping_island` (or any other
-    `shipping_*`) field to let legacy imports carry one, that explicit {} would
-    silently report shipping_service_name=None for a card that does have a
-    shipment, and since the frontend writes that straight into the board
-    cache, the name would blank without any error. This test is the trip
-    wire: it must fail the day such a field is added, pointing here so the
-    import loop gets updated to resolve a real shipping_names map."""
-    assert not any(name.startswith("shipping_") for name in AitoProjectImportItem.model_fields)
-
-
-@pytest.mark.asyncio
 async def test_create_records_the_authenticated_creator(async_client):
     # There is no authenticated-client fixture in this suite, so the route's
     # own User dependency is overridden directly. Locating it by parameter
@@ -2702,47 +2595,6 @@ async def test_a_zoho_failure_still_writes_locally(async_client, db_session, mon
     # (see test_aito_quote_sync.py::test_an_unconfirmed_decline_is_still_selected_by_the_sweep).
     project = (await db_session.execute(select(AitoProject).where(AitoProject.id == p["id"]))).scalar_one()
     assert project.quote_status_confirmed is False
-
-
-@pytest.mark.asyncio
-async def test_importing_ten_projects_runs_no_task_queries(async_client, db_session):
-    """import_legacy_projects used to call _apply_rules in a loop, so it ran one
-    task SELECT per project — for rows that cannot exist, since imported
-    projects are task-free by construction."""
-    task_selects = 0
-    project_selects = 0
-
-    def count_task_selects(conn, cursor, statement, parameters, context, executemany):
-        nonlocal task_selects, project_selects
-        normalised = " ".join(statement.split()).lower()
-        if normalised.startswith("select") and "from aito_tasks" in normalised:
-            task_selects += 1
-        if normalised.startswith("select") and "from aito_projects" in normalised:
-            project_selects += 1
-
-    # db_session.get_bind() already resolves to the underlying sync Engine
-    # (identical to test_engine.sync_engine) rather than a Connection or
-    # AsyncEngine, because get_bind() on an AsyncSession unwraps straight to
-    # the sync engine. The async_client fixture's own sessions are bound to
-    # that same test_engine, so listening here also sees the requests made
-    # through the HTTP client below.
-    engine = db_session.get_bind()
-    event.listen(engine, "before_cursor_execute", count_task_selects)
-    try:
-        response = await async_client.post(
-            "/api/v1/aito/import",
-            json={"projects": [{"description": f"legacy {i}", "column": "devis", "position": i} for i in range(10)]},
-        )
-        assert response.status_code == 201
-    finally:
-        event.remove(engine, "before_cursor_execute", count_task_selects)
-
-    assert task_selects == 0, f"expected no aito_tasks SELECT, saw {task_selects}"
-    # Positive control: proves the listener actually observes the request's
-    # traffic. Without this, a conftest change that gave the HTTP client its
-    # own engine would silence the listener entirely and task_selects == 0
-    # would pass vacuously forever, hiding a real N+1 regression.
-    assert project_selects > 0, "expected the listener to observe aito_projects SELECTs, saw none"
 
 
 @pytest.mark.asyncio

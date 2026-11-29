@@ -16,7 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Qu
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from sqlalchemy import and_, case, delete, func, or_, select, update
+from sqlalchemy import Select, and_, case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -68,7 +68,6 @@ from backend.app.schemas.aito import (
     AitoPriority,
     AitoPriorityUpdate,
     AitoProjectCreate,
-    AitoProjectImport,
     AitoProjectMove,
     AitoProjectResponse,
     AitoProjectUpdate,
@@ -748,14 +747,18 @@ def _is_duplicate_active_quote_error(exc: IntegrityError) -> bool:
     race apart from unrelated IntegrityErrors that can surface from the same
     commit (e.g. `aito_events.zoho_comment_id`).
 
-    This match is SQLite error-text specific by construction, not a generic
-    constraint-name check: a different backend, or a future SQLite message
-    format, simply would not match. That is deliberate and fails CLOSED — a
+    PostgreSQL's message names the index itself, so that is matched too.
+    This match is error-text specific by construction, not a generic
+    constraint check: another backend, or a future message format, simply
+    would not match. That is deliberate and fails CLOSED — a
     non-match returns False, so both call sites `raise` the original
     IntegrityError unchanged instead of mis-reporting an unrelated failure as
     this 409.
     """
-    return "aito_projects.quote_id" in str(exc.orig)
+    message = str(exc.orig)
+    # PostgreSQL names the index instead: 'duplicate key value violates unique
+    # constraint "uq_aito_project_active_quote"'.
+    return "aito_projects.quote_id" in message or "uq_aito_project_active_quote" in message
 
 
 async def _active_in_column(db: AsyncSession, column: str, exclude_id: int | None = None) -> list[AitoProject]:
@@ -894,9 +897,9 @@ def _mark_pending_if_ours(project: AitoProject) -> None:
 
     Ownership is EXPLICIT, not inferred: ``quote_sync_state = "unmanaged"`` is
     the only signal for "this feature must never touch this project's quote",
-    and the only places that value is ever written are
-    ``import_legacy_projects`` and the one-time migration backfill for rows
-    that predate this column (``run_migrations`` in core/database.py). Every
+    and the only place that value is still written is the one-time migration
+    backfill for rows that predate this column (``run_migrations`` in
+    core/database.py; the removed legacy ``POST /import`` wrote it too). Every
     project this feature creates starts 'pending' (see ``create_project``'s
     unconditional ``_mark_pending`` call) and can move through
     'pending' / 'idle' / 'error' / 'locked' from there, but nothing in this
@@ -1128,6 +1131,28 @@ async def _broadcast_changed(
         logger.warning("aito_changed broadcast failed for %s on project %s", action, project_id, exc_info=True)
 
 
+# Projects whose invoice `create_invoice` is raising right now, held for the
+# whole `_invoice_lock` section. Books is billed from the lines it holds, so
+# a task, tax, priority or shipping edit landing during those 10s+ of calls
+# would be left off the invoice while `quote_invoiced` is still False.
+# Single-process only — the same assumption `_invoice_lock` already makes.
+_invoicing: set[int] = set()
+
+
+def _is_invoiced(project: AitoProject) -> bool:
+    """Invoiced in Books, or being invoiced by this process right now."""
+    return bool(project.quote_invoiced) or project.id in _invoicing
+
+
+@contextlib.asynccontextmanager
+async def _marked_invoicing(project_id: int):
+    _invoicing.add(project_id)
+    try:
+        yield
+    finally:
+        _invoicing.discard(project_id)
+
+
 def _reject_task_change_if_invoiced(project: AitoProject | None, fields: dict | None = None) -> None:
     """409 when the parent's estimate has been invoiced in Books.
 
@@ -1143,7 +1168,7 @@ def _reject_task_change_if_invoiced(project: AitoProject | None, fields: dict | 
     `quote_sync_state == "locked"`: the other lock (a push Books refused) is
     the operator's to fix and force-sync, and its tasks stay open.
     """
-    if project is None or not project.quote_invoiced:
+    if project is None or not _is_invoiced(project):
         return
     if fields is not None and all(key.endswith("_done") for key in fields):
         return
@@ -1218,6 +1243,30 @@ def _imported_created_at(quote_id: str | None, quote_date: str | None) -> dateti
     return parsed.replace(hour=12)
 
 
+async def _list_responses(db: AsyncSession, stmt: Select[AitoProject]) -> list[AitoProjectResponse]:
+    """The board-card responses for the projects ``stmt`` selects (board and trash lists)."""
+    projects = list((await db.execute(stmt)).scalars().all())
+    task_rows = await _tasks_by_project(db, [p.id for p in projects])
+    shipping_names = await _shipping_names(db)
+    external_url = await _external_url(db)
+    links = await current_links(db, [p.id for p in projects])
+    invoice_links = await current_links(db, [p.id for p in projects], kind="invoice")
+    terminals = await current_terminal_payments(db, [p.id for p in projects])
+    return [
+        _to_response(
+            p,
+            summarise(task_rows.get(p.id, ())),
+            shipping_names,
+            external_url,
+            link_view(links.get(p.id)),
+            link_view(invoice_links.get(p.id)),
+            terminal_view(terminals.get(p.id)),
+            search_text=task_search_text(task_rows.get(p.id, ())),
+        )
+        for p in projects
+    ]
+
+
 @router.get("/", response_model=list[AitoProjectResponse])
 async def list_projects(
     db: AsyncSession = Depends(get_db, scope="function"),
@@ -1237,26 +1286,7 @@ async def list_projects(
             AitoProject.board_column, _overdue_order(_today_iso()), _FLAG_ORDER, AitoProject.position, AitoProject.id
         )
     )
-    projects = list((await db.execute(stmt)).scalars().all())
-    task_rows = await _tasks_by_project(db, [p.id for p in projects])
-    shipping_names = await _shipping_names(db)
-    external_url = await _external_url(db)
-    links = await current_links(db, [p.id for p in projects])
-    invoice_links = await current_links(db, [p.id for p in projects], kind="invoice")
-    terminals = await current_terminal_payments(db, [p.id for p in projects])
-    return [
-        _to_response(
-            p,
-            summarise(task_rows.get(p.id, ())),
-            shipping_names,
-            external_url,
-            link_view(links.get(p.id)),
-            link_view(invoice_links.get(p.id)),
-            terminal_view(terminals.get(p.id)),
-            search_text=task_search_text(task_rows.get(p.id, ())),
-        )
-        for p in projects
-    ]
+    return await _list_responses(db, stmt)
 
 
 @router.get("/trash", response_model=list[AitoProjectResponse])
@@ -1270,26 +1300,7 @@ async def list_trash(
         .where(AitoProject.status == "deleted")
         .order_by(AitoProject.updated_at.desc(), AitoProject.id.desc())
     )
-    projects = list((await db.execute(stmt)).scalars().all())
-    task_rows = await _tasks_by_project(db, [p.id for p in projects])
-    shipping_names = await _shipping_names(db)
-    external_url = await _external_url(db)
-    links = await current_links(db, [p.id for p in projects])
-    invoice_links = await current_links(db, [p.id for p in projects], kind="invoice")
-    terminals = await current_terminal_payments(db, [p.id for p in projects])
-    return [
-        _to_response(
-            p,
-            summarise(task_rows.get(p.id, ())),
-            shipping_names,
-            external_url,
-            link_view(links.get(p.id)),
-            link_view(invoice_links.get(p.id)),
-            terminal_view(terminals.get(p.id)),
-            search_text=task_search_text(task_rows.get(p.id, ())),
-        )
-        for p in projects
-    ]
+    return await _list_responses(db, stmt)
 
 
 @router.get("/stats", response_model=AitoStatsResponse)
@@ -2308,7 +2319,7 @@ async def get_3mf_import(
 @router.delete("/import-3mf/{job_id}", status_code=204)
 async def cancel_3mf_import(
     job_id: int,
-    current_user: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_READ),
+    current_user: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_CREATE),
 ):
     """Stop the slice of an import this caller started, so an abandoned one frees its upload and slice slot.
     204 for an own job in any state (a finished one is left as is), 404 for anyone else's or an expired one."""
@@ -3000,7 +3011,7 @@ async def create_invoice(
     # is exactly what should happen. It is released before the post-create
     # re-read. In-process only, like those two — but the fact it protects is
     # now a committed FLAG, so a second process meets the 409 below anyway.
-    async with _invoice_lock:
+    async with _invoice_lock, _marked_invoicing(project_pk):
         # Re-read now that the lock is held: the guard in
         # `_project_ready_to_invoice` passed against a row the request ahead
         # of us may have flagged while we were waiting. This is where the
@@ -4185,57 +4196,6 @@ async def reorder_tasks(
     return [_task_to_response(by_id[task_id]) for task_id in payload.task_ids]
 
 
-@router.post("/import", response_model=list[AitoProjectResponse], status_code=201)
-async def import_legacy_projects(
-    payload: AitoProjectImport,
-    db: AsyncSession = Depends(get_db, scope="function"),
-    current_user: User | None = RequirePermissionIfAuthEnabled(Permission.AITO_CREATE),
-):
-    """One-time localStorage migration. Guard counts ALL rows (incl. soft-deleted)
-    so a double-fire can never duplicate the board."""
-    total = await db.scalar(select(func.count(AitoProject.id)))
-    if total:
-        raise HTTPException(status_code=409, detail="Aito board is not empty")
-    created = []
-    for item in payload.projects:
-        p = AitoProject(
-            description=item.description,
-            board_column=item.column,
-            position=item.position,
-            # Explicit ownership marker (see _mark_pending_if_ours): a legacy
-            # card must never be picked up by the Zoho sync worker, even after
-            # being edited, trashed and restored. 'idle' (the old default)
-            # does NOT mean this — it is also the state an ordinary project
-            # of ours can sit in — so this is spelled out here rather than
-            # inferred from quote_id being NULL.
-            quote_sync_state="unmanaged",
-        )
-        db.add(p)
-        created.append(p)
-    await db.flush()  # so each new row has an id for _apply_rules' column queries
-    for p in created:
-        # A legacy card's imported column is a hint, not a fact: with
-        # quote_status NULL and no tasks, the rules may derive somewhere else
-        # entirely (e.g. `devis`), and without this the card would land with
-        # board_column == item.column while move_lock says otherwise.
-        #
-        # TaskSummary() rather than a query: these projects are task-free by
-        # construction (the legacy localStorage board had no tasks), so the
-        # per-project SELECT this used to run could only ever return nothing.
-        await _apply_rules(db, p, TaskSummary())
-    await db.commit()
-    for p in created:
-        await db.refresh(p)
-    await _broadcast_changed("import", None, _actor(current_user))
-    # Imported projects are task-free by construction: the legacy localStorage
-    # board had no concept of tasks. Explicit empty map, not a resolved one:
-    # AitoProjectImportItem carries no shipping fields at all, so no imported
-    # project can have a shipment — an empty map is correct here, not merely
-    # a shortcut.
-    external_url = await _external_url(db)
-    return [_to_response(p, TaskSummary(), {}, external_url, None, None, None, search_text="") for p in created]
-
-
 @router.patch("/{project_id}/move", response_model=AitoProjectResponse)
 async def move_project(
     project_id: int,
@@ -4419,7 +4379,7 @@ async def _claim_expected_version(db: AsyncSession, project: AitoProject, expect
 
 async def _claim_active_projects(db: AsyncSession, project_ids: list[int]) -> bool:
     """Atomically claim the right to write these cards for a request that
-    checked they were active, for `merge_project` (T-126).
+    checked they were active, for `merge_project` (T-126) and `transfer_tasks`.
 
     Same no-op `UPDATE ... WHERE` claim as `_claim_expected_version`, keyed
     on `status = 'active'` instead of the version: it takes each row's write
@@ -4546,7 +4506,7 @@ async def update_project(
     shipping = _validated_shipping(fields, rates, current=project)
     if (
         shipping is not None
-        and project.quote_invoiced
+        and _is_invoiced(project)
         # What makes the quote's shipping line. The recipient's name and phone can still be corrected.
         and any(shipping[k] != getattr(project, k) for k in ("shipping_island", "shipping_service", "shipping_price"))
     ):
@@ -4728,7 +4688,7 @@ async def transfer_client(
     body's other fields are ignored.
     """
     project = await _get_active_project_or_404(db, project_id)
-    if project.quote_invoiced:
+    if _is_invoiced(project):
         raise HTTPException(status_code=409, detail="This project has been invoiced — it cannot change client")
     if payload.client_id == project.client_id:
         return await _project_response(db, project)
@@ -5875,6 +5835,14 @@ async def restore_project(
     return await _project_response(db, project, summary)
 
 
+async def _claim_cards_for_transfer(db: AsyncSession, project_ids: list[int]) -> None:
+    """`merge_project`'s claim, for `transfer_tasks`: a concurrent merge or
+    trash of either card after the checks above must not get tasks moved
+    onto (or billed from) a card that just left the board."""
+    if not await _claim_active_projects(db, project_ids):
+        raise HTTPException(status_code=409, detail="One of these cards was just merged or deleted — refresh")
+
+
 @router.post("/{project_id}/tasks/transfer", response_model=AitoTaskTransferResponse)
 async def transfer_tasks(
     project_id: int,
@@ -5920,6 +5888,7 @@ async def transfer_tasks(
             raise HTTPException(status_code=403, detail="Splitting creates a card and requires aito:create")
         if not staying:
             raise HTTPException(status_code=409, detail="A card cannot split off every task")
+        await _claim_cards_for_transfer(db, [source.id])
         highest_card = await db.scalar(
             select(func.max(AitoProject.position)).where(
                 AitoProject.board_column == "devis", AitoProject.status == "active"
@@ -5953,10 +5922,8 @@ async def transfer_tasks(
         await auto_watch(db, target.id, current_user.id if current_user else None)
     else:
         target = await _get_active_project_or_404(db, payload.target_project_id)
-        if target.quote_invoiced:
-            raise HTTPException(
-                status_code=409, detail="This project has been invoiced — its tasks can no longer be changed"
-            )
+        _reject_task_change_if_invoiced(target)
+        await _claim_cards_for_transfer(db, [source.id, target.id])
 
     keep_ticks = target.quote_status == "accepted"
     next_position = await _next_task_position(db, target.id)
@@ -6056,7 +6023,7 @@ async def merge_project(
         raise HTTPException(status_code=409, detail="A project cannot be merged into itself")
     _reject_task_change_if_invoiced(target)
     source = await _get_active_project_or_404(db, payload.source_project_id)
-    if source.quote_invoiced:
+    if _is_invoiced(source):
         raise HTTPException(status_code=409, detail="This project has been invoiced — its tasks stay on it")
     # The checks above read rows that a concurrent merge may trash before this
     # one writes (two operators, a client retry, A<-B racing B<-A). Claim

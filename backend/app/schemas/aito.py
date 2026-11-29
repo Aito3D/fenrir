@@ -244,6 +244,15 @@ class AitoTaskCreate(AitoTaskBase):
     impression_weight_g: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     impression_cost: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     impression_discount_pct: float | None = Field(default=None, gt=0, le=100, allow_inf_nan=False)
+    # Integer caps, same per-request-model placement as above: SQLite/Postgres
+    # integers stop at 2^63 (2^31 for ids), and a bigger value 500s on write.
+    impression_printer_id: int | None = Field(default=None, le=2**31 - 1)
+    impression_filament_id: int | None = Field(default=None, le=2**31 - 1)
+    impression_time_min: int | None = Field(default=None, ge=0, le=10_000_000)
+    impression_quantity: int | None = Field(default=None, ge=1, le=100_000)
+    scan_quantity: int | None = Field(default=None, ge=1, le=100_000)
+    modelisation_quantity: int | None = Field(default=None, ge=1, le=100_000)
+    usinage_quantity: int | None = Field(default=None, ge=1, le=100_000)
 
 
 class AitoTaskUpdate(AitoTaskBase):
@@ -267,6 +276,14 @@ class AitoTaskUpdate(AitoTaskBase):
     impression_weight_g: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     impression_cost: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     impression_discount_pct: float | None = Field(default=None, gt=0, le=100, allow_inf_nan=False)
+    # See AitoTaskCreate.
+    impression_printer_id: int | None = Field(default=None, le=2**31 - 1)
+    impression_filament_id: int | None = Field(default=None, le=2**31 - 1)
+    impression_time_min: int | None = Field(default=None, ge=0, le=10_000_000)
+    impression_quantity: int | None = Field(default=None, ge=1, le=100_000)
+    scan_quantity: int | None = Field(default=None, ge=1, le=100_000)
+    modelisation_quantity: int | None = Field(default=None, ge=1, le=100_000)
+    usinage_quantity: int | None = Field(default=None, ge=1, le=100_000)
 
 
 class AitoTaskResponse(AitoTaskBase):
@@ -438,25 +455,6 @@ class AitoProjectCreate(AitoShippingInput, AitoClientSocialInput, _OptionalClien
         if self.quote_status in ("accepted", "declined") and self.quote_id is None:
             raise ValueError("quote_status 'accepted'/'declined' requires a quote_id (import only)")
         return self
-
-
-class AitoProjectImportItem(BaseModel):
-    # 10_000 matches every other description in this module (see
-    # AitoProjectCreate.description) — this was the one left uncapped.
-    description: str = Field(min_length=1, max_length=10_000)
-    column: AitoColumn
-    position: int = Field(ge=0)
-
-
-class AitoProjectImport(BaseModel):
-    # 1000 mirrors library.py's BulkFileOperation.file_ids cap — the
-    # codebase's existing precedent for a one-shot batch import, not the
-    # per-task-list 50 above (a different shape: this is a one-time
-    # localStorage-board migration, not a project a human builds row by row
-    # in a drawer). No current frontend code calls this route at all; 1000 is
-    # a generous ceiling on a legacy migration board that was, in practice,
-    # always a small, actively-curated Kanban rather than an archive.
-    projects: list[AitoProjectImportItem] = Field(max_length=1000)
 
 
 class AitoProjectMove(BaseModel):
