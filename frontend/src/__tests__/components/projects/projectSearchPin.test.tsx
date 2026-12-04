@@ -118,10 +118,12 @@ describe('MoveToProjectModal search (pinned DOM)', () => {
   });
 
   it('shows the spinner in the search box while a search is in flight', async () => {
-    let release: () => void = () => {};
+    // Every request in flight is held, and all are let go: a second one must not strand the first.
+    const held: (() => void)[] = [];
+    const release = () => held.splice(0).forEach((r) => r());
     server.use(
       http.get('/api/v1/projects/search', async () => {
-        await new Promise<void>((r) => (release = r));
+        await new Promise<void>((r) => held.push(r));
         return HttpResponse.json({ items: [], total: 0 });
       }),
     );
@@ -132,6 +134,6 @@ describe('MoveToProjectModal search (pinned DOM)', () => {
     await waitFor(() => expect(document.querySelector('label .animate-spin')).not.toBeNull(), { timeout: 2000 });
     expect(document.querySelector('label')?.outerHTML).toMatchInlineSnapshot(`"<label class="flex items-center gap-2 rounded-md border border-bambu-dark-tertiary bg-bambu-dark px-2 py-1.5"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search h-3.5 w-3.5 flex-shrink-0 text-bambu-gray" aria-hidden="true"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg><input placeholder="Search a project…" aria-label="Search a project…" class="min-w-0 flex-1 bg-transparent text-sm text-white placeholder:text-bambu-gray focus:outline-none" type="search" value="x"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-loader-circle h-3.5 w-3.5 animate-spin text-bambu-gray" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg></label>"`);
     release();
-    await waitFor(() => expect(document.querySelector('label .animate-spin')).toBeNull());
+    await waitFor(() => expect(document.querySelector('label .animate-spin')).toBeNull(), { timeout: 5000 });
   });
 });

@@ -6,6 +6,7 @@ import pytest
 
 from backend.app.services import order_board_actions as actions, order_board_sync as sync
 from backend.app.services.order_board_actions import create as create_module
+from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import zoho_service
 from backend.tests.unit.test_order_board_actions import events_of
 from backend.tests.unit.test_order_board_quote_sync import quote
@@ -99,7 +100,7 @@ async def test_create_quote_sends_inclusive_item_level_payload_and_stores_it(db_
             "create",
             {
                 "customer_id": "c1",
-                "date": TODAY.isoformat(),
+                "date": org_today(),  # the org's day (Tahiti), not the server's
                 "is_inclusive_tax": True,
                 "discount_type": "item_level",
                 "is_discount_before_tax": True,

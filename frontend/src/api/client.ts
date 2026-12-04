@@ -11711,7 +11711,10 @@ export const api = {
     const items = (await response.json()) as LibraryFileListItem[];
     const header = response.headers.get('X-Total-Count');
     const parsed = header === null ? NaN : Number(header);
-    const total = Number.isFinite(parsed) ? parsed : p.offset + items.length;
+    // Without the header, count the listing's own rows only: versions listed
+    // from elsewhere (#3628) come on top of every page, and counting them
+    // made the total grow with each page, so paging never ended.
+    const total = Number.isFinite(parsed) ? parsed : p.offset + items.filter((f) => !f.variant_elsewhere).length;
     return { items, total };
   },
   /** Distinct file types in a scope — feeds the type dropdown now that the
