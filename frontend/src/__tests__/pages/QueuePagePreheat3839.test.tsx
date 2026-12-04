@@ -137,8 +137,11 @@ describe('QueuePage — a job heating its printer (#3839)', () => {
 
       // Ten minutes on, the soak has ten minutes less: the finish stays put.
       const eta = within(mine).getByTestId('queue-item-eta').textContent ?? '';
-      const finish = start + 6 * 3600_000;
-      const expected = [-1, 0, 1].map((m) => `ETA ${formatETA(m, 'system', i18n.t, finish)}`);
+      // Counted from the row's own clock, as the row does: measured from the
+      // finish itself, the text lost its "Tomorrow" whenever the finish fell
+      // after midnight, and the test failed every evening.
+      const tenOn = start + 10 * 60_000;
+      const expected = [-1, 0, 1].map((m) => `ETA ${formatETA(350 + m, 'system', i18n.t, tenOn)}`);
       expect(expected).toContain(eta);
     } finally {
       vi.useRealTimers();
