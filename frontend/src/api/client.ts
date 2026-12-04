@@ -766,6 +766,36 @@ export interface UsbCamera {
   formats?: string[];
 }
 
+/** A queue job heating the printer before its upload (#3839). Times are ISO UTC. */
+export interface QueuePreheat {
+  queue_item_id: number;
+  created_by_id?: number | null;
+  job_name: string | null;
+  stage: 'preheat' | 'soak';
+  bed_target: number;
+  /** 0 when the job wants no chamber temperature. */
+  chamber_target: number;
+  /** The chamber target is waited for (the printer has a sensor). */
+  chamber_measured: boolean;
+  started_at: string;
+  wait_ends_at: string | null;
+  soak_seconds: number;
+  soak_ends_at: string | null;
+  /** The wait ended at the limit before the targets were reached. */
+  timed_out: boolean;
+  bed_reached: number | null;
+  chamber_reached: number | null;
+}
+
+export interface PreheatNote {
+  kind: 'max_wait';
+  waited_seconds: number;
+  bed: number;
+  bed_target: number;
+  chamber: number | null;
+  chamber_target: number;
+}
+
 export interface PrinterStatus {
   id: number;
   name: string;
@@ -892,6 +922,8 @@ export interface PrinterStatus {
   // Queue: printer is awaiting user ack that the build plate was cleared after a
   // finished/failed print. Persisted across restarts (#961).
   awaiting_plate_clear: boolean;
+  // A queue job heating this printer before it is sent (#3839).
+  queue_preheat?: QueuePreheat | null;
   // AMS drying support
   supports_drying: boolean;
   // The AMS can dry, but only from the printer's own screen (P1 series, #2533).
@@ -1462,10 +1494,15 @@ export interface ProjectAttachment {
   uploaded_at: string;
 }
 
-// Completed-run count for one library file inside a project (#1897)
+// Print status of one library file inside a project (#1897). The counters
+// after completed_count are optional: an older backend sends only that one.
 export interface ProjectFileProgress {
   file_id: number;
-  completed_count: number;
+  completed_count: number; // completed runs, rejected ones excluded
+  queued_count?: number; // pending queue items
+  printing_count?: number; // queue items printing now
+  failed_count?: number; // failed / aborted / cancelled / stopped runs
+  rejected_count?: number; // completed runs the user rejected
 }
 
 export interface ArchivePreview {
@@ -1915,6 +1952,8 @@ export interface AppSettings {
   // after queue_max_wait_hours (null = no limit) a skipped job gets priority.
   queue_loaded_filament_first: boolean;
   queue_max_wait_hours: number | null;
+  // Read the AMS spools loaded during a print before a queued job starts (#3131).
+  queue_reread_unidentified_spools: boolean;
   // Preheat / heat-soak before queued prints (#1468). Master toggle is the
   // default for new queue items; per-item PrintQueueItem.preheat_override can
   // flip the decision per print. Chamber target derives from the loaded AMS
@@ -2012,8 +2051,23 @@ export interface AppSettings {
 export type LabelPrinterType = '' | 'brother_ql';
 export const LABEL_PRINTER_MODELS = ['QL-800', 'QL-810W', 'QL-820NWB'] as const;
 export type LabelPrinterModel = (typeof LABEL_PRINTER_MODELS)[number];
-export const LABEL_PRINTER_TAPES = ['12', '29', '38', '50', '54', '62'] as const;
+export const LABEL_PRINTER_TAPES = ['12', '29', '38', '50', '54', '62', '29x90'] as const;
 export type LabelPrinterTape = (typeof LABEL_PRINTER_TAPES)[number];
+
+// Brother DK continuous tape part numbers, shared by settings and label dialogs.
+export const LABEL_PRINTER_TAPE_PARTS: Readonly<Partial<Record<string, string>>> = {
+  '12': 'DK-22214',
+  '29': 'DK-22210',
+  '38': 'DK-22225',
+  '50': 'DK-22223',
+  '54': 'DK-22211',
+  '62': 'DK-22205',
+};
+
+// Nominal fixed media dimensions; the backend determines the printable area.
+export const LABEL_PRINTER_DIE_CUT: Readonly<Partial<Record<string, { width: number; length: number; part: string }>>> = {
+  '29x90': { width: 29, length: 90, part: 'DK-11201' },
+};
 
 export type AppSettingsUpdate = Partial<Omit<AppSettings, 'octoeverywhere_api_key_configured'>>;
 
@@ -2446,7 +2500,14 @@ export interface SliceRequest {
   // One flow per slicer extruder (#3136); omitted, the backend reads it from
   // the printers, and slices for Standard when none says.
   nozzle_volume_type?: ('Standard' | 'High Flow')[];
+  // Dual-nozzle printers (#3814): the side each filament prints from, one per
+  // filament_presets entry: 1 left, 2 right, 0 Fenrir picks. Omitted, it
+  // picks every one.
+  filament_map?: NozzleSide[];
 }
+
+// A filament_map entry: 1 left nozzle, 2 right nozzle, 0 Fenrir's pick (#3814).
+export type NozzleSide = 0 | 1 | 2;
 
 // GET /api/v1/slicer/presets — unified listing across cloud / local / standard.
 export type SlicerCloudStatus = 'ok' | 'not_authenticated' | 'expired' | 'unreachable';
@@ -2513,6 +2574,10 @@ export interface LoadedSpoolPrinter {
   // Slice dialog's nozzle flow default (#3136). flow is null when the printer
   // reports a material (X1 / P1) or nothing. Absent from an older backend.
   nozzles?: { extruder_id: number; diameter: string | null; flow: string | null }[];
+  // A nozzle rack's (H2C) nozzles, carriage and dock, all extruder 0: the
+  // carriage prints with whichever a part needs, so its flow is the one they
+  // share at the profile's size. Empty or absent elsewhere.
+  rack?: { extruder_id: number; diameter: string | null; flow: string | null }[];
 }
 export interface LoadedSpoolsResponse {
   printers: LoadedSpoolPrinter[];
@@ -2544,6 +2609,8 @@ export interface SlicerPipeline {
   process_preset: PresetRef;
   filament_presets: PresetRef[];
   bed_type: string | null;
+  // The nozzle side per filament (#3814); null: Fenrir picks them all.
+  filament_map?: NozzleSide[] | null;
   target_kind: 'specific_printer' | 'printer_class';
   target_printer_id: number | null;
   target_model_class: string | null;
@@ -2559,6 +2626,7 @@ export interface SlicerPipelineCreateRequest {
   process_preset: PresetRef;
   filament_presets: PresetRef[];
   bed_type?: string | null;
+  filament_map?: NozzleSide[] | null;
 }
 export type SlicerPipelineUpdateRequest = Partial<SlicerPipelineCreateRequest> & {
   target_kind?: 'specific_printer' | 'printer_class';
@@ -3321,6 +3389,11 @@ export interface PrintQueueItem {
     position: number;
     // This alternative's slice clears its own plate (#3576)
     clears_plate: boolean;
+    // This alternative's own filament needs, checked for its model (#3815)
+    required_filament_types?: string[] | null;
+    filament_overrides?: PrintQueueItem['filament_overrides'];
+    // The plate this alternative prints (#3846)
+    plate_id?: number | null;
   }>;
   // Either archive_id OR library_file_id must be set (archive created at print start)
   archive_id: number | null;
@@ -3365,6 +3438,8 @@ export interface PrintQueueItem {
   clears_plate: boolean;
   preheat_override: 'inherit' | 'on' | 'off';
   preheat_chamber_target_override: number | null;
+  // The preheat's max wait ran out before its targets and the job went anyway (#3839).
+  preheat_note?: PreheatNote | null;
   status: 'pending' | 'slicing' | 'slice_failed' | 'printing' | 'completed' | 'failed' | 'skipped' | 'cancelled';
   /** Set only while status is 'slicing' (server-side slice of a project revision). */
   slice_job_id?: number | null;
@@ -3412,6 +3487,7 @@ export interface PrintQueueItem {
   been_jumped?: boolean;
   // Auto-print G-code injection
   gcode_injection?: boolean;
+  label?: string | null;  // The user's own label, such as an order number (#3847)
   cleanup_library_after_dispatch?: boolean;
   /** Which rack position each filament group prints from, on a nozzle-rack
    *  machine (#1784): `{ [group_id]: 1-based position }`. Re-checked against
@@ -3535,6 +3611,7 @@ export interface PrintQueueItemCreate {
   preheat_chamber_target_override?: number | null;
   // Auto-print G-code injection
   gcode_injection?: boolean;
+  label?: string | null;  // The user's own label, such as an order number (#3847)
   // Batch: create multiple copies (creates a batch if > 1)
   quantity?: number;
   // Existing batch to add this item into (multi-plate auto-batch flow).
@@ -3632,6 +3709,7 @@ export interface PrintQueueItemUpdate {
   preheat_chamber_target_override?: number | null;
   // Auto-print G-code injection
   gcode_injection?: boolean;
+  label?: string | null;  // The user's own label, such as an order number (#3847)
   cost_center_id?: number | null;
   estimated_cost?: number | null;
   /** Which rack position each filament group prints from, on a nozzle-rack
@@ -3663,6 +3741,7 @@ export interface PrintQueueBulkUpdate {
   preheat_chamber_target_override?: number | null;
   // Auto-print G-code injection
   gcode_injection?: boolean;
+  label?: string | null;  // The user's own label, such as an order number (#3847)
   cost_center_id?: number | null;
   estimated_cost?: number | null;
 }
@@ -5227,12 +5306,16 @@ export interface UpdateStatus {
 }
 
 // Maintenance types
+// "hours" = print hours, "days" = calendar days, "prints" = number of prints,
+// "grams" = grams of filament printed (#3086).
+export type MaintenanceIntervalType = 'hours' | 'days' | 'prints' | 'grams';
+
 export interface MaintenanceType {
   id: number;
   name: string;
   description: string | null;
   default_interval_hours: number;
-  interval_type: 'hours' | 'days';  // "hours" = print hours, "days" = calendar days
+  interval_type: MaintenanceIntervalType;  // "hours" = print hours, "days" = calendar days
   icon: string | null;
   wiki_url: string | null;  // Documentation link
   is_system: boolean;
@@ -5243,7 +5326,7 @@ export interface MaintenanceTypeCreate {
   name: string;
   description?: string | null;
   default_interval_hours?: number;
-  interval_type?: 'hours' | 'days';
+  interval_type?: MaintenanceIntervalType;
   icon?: string | null;
   wiki_url?: string | null;
 }
@@ -5259,12 +5342,16 @@ export interface MaintenanceStatus {
   maintenance_type_wiki_url: string | null;  // Custom wiki URL from type
   enabled: boolean;
   interval_hours: number;  // For hours type: print hours; for days type: number of days
-  interval_type: 'hours' | 'days';
+  interval_type: MaintenanceIntervalType;
   current_hours: number;
   hours_since_maintenance: number;
   hours_until_due: number;
   days_since_maintenance: number | null;  // For days type
   days_until_due: number | null;  // For days type
+  // For the counted types (#3086): prints, or grams of filament, since the
+  // task was last done, and what is left of the interval.
+  count_since_maintenance?: number | null;
+  count_until_due?: number | null;
   is_due: boolean;
   is_warning: boolean;
   last_performed_at: string | null;
@@ -7348,6 +7435,8 @@ export interface QueueHistoryFilters {
   printerId?: number | null;
   status?: string;
   location?: string;
+  /** Part of the job's own label (#3847). */
+  label?: string;
 }
 
 export interface QueueHistoryParams extends QueueHistoryFilters {
@@ -7370,6 +7459,7 @@ function queueHistorySearch(params: QueueHistoryParams): URLSearchParams {
   if (params.printerId) search.set('printer_id', String(params.printerId));
   if (params.status) search.set('status', params.status);
   if (params.location) search.set('location', params.location);
+  if (params.label) search.set('label', params.label);
   if (params.sortBy) search.set('sort_by', params.sortBy);
   if (params.reverse) search.set('reverse', 'true');
   if (params.limit !== undefined) search.set('limit', String(params.limit));
@@ -8074,6 +8164,8 @@ export const api = {
         }>;
       }>;
       is_multi_plate: boolean;
+      // The bed the file was prepared for (#3813); null when it does not say.
+      build_volume?: { x: number; y: number; z: number } | null;
     }>(`/printers/${printerId}/files/plates?path=${encodeURIComponent(path)}`),
   getPrinterFilePlateThumbnail: (printerId: number, plateIndex: number, path: string) =>
     withMediaToken(`${API_BASE}/printers/${printerId}/files/plate-thumbnail/${plateIndex}?path=${encodeURIComponent(path)}`),
@@ -9315,6 +9407,9 @@ export const api = {
     request<PrintQueueItem>(`/queue/${id}/retry-slice`, { method: 'POST' }),
   stopQueueItem: (id: number) =>
     request<{ message: string }>(`/queue/${id}/stop`, { method: 'POST' }),
+  /** End a job's preheat or heat soak and send it now (#3839). 409 when it is not heating. */
+  startQueueItemNow: (id: number) =>
+    request<{ message: string }>(`/queue/${id}/start-now`, { method: 'POST' }),
   /**
    * Start a staged queue item. The backend re-checks live filament deficit
    * for the assigned spool and, when short, returns 409 with a structured
@@ -10268,7 +10363,7 @@ export const api = {
   restoreDefaultMaintenanceTypes: () =>
     request<{ restored: number }>(`/maintenance/types/restore-defaults`, { method: 'POST' }),
   getMaintenanceOverview: () => request<PrinterMaintenanceOverview[]>('/maintenance/overview'),
-  updateMaintenanceItem: (itemId: number, data: { custom_interval_hours?: number | null; custom_interval_type?: 'hours' | 'days' | null; enabled?: boolean }) =>
+  updateMaintenanceItem: (itemId: number, data: { custom_interval_hours?: number | null; custom_interval_type?: MaintenanceIntervalType | null; enabled?: boolean }) =>
     request<MaintenanceStatus>(`/maintenance/items/${itemId}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
@@ -11361,7 +11456,7 @@ export const api = {
   },
   getProjectArchives: (id: number, limit = 100, offset = 0) =>
     request<Archive[]>(`/projects/${id}/archives?limit=${limit}&offset=${offset}`),
-  // Completed-run counts per library file (#1897); files with 0 runs are omitted
+  // Per-file print status (#1897); files with every counter at 0 are omitted
   getProjectFileProgress: (id: number) =>
     request<ProjectFileProgress[]>(`/projects/${id}/file-progress`),
   addArchivesToProject: (projectId: number, archiveIds: number[]) =>

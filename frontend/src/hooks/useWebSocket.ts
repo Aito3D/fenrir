@@ -420,6 +420,8 @@ export function useWebSocket() {
         // like the archive refresh below: a batch starts several jobs in a row.
         debouncedInvalidate('queue');
         queryClient.invalidateQueries({ queryKey: ['queue-todo'] });
+        // A queued job started: the project page's per-file status (#1897).
+        debouncedInvalidate('project-file-progress');
         break;
 
       case 'missing_spool_assignment': {
@@ -461,6 +463,8 @@ export function useWebSocket() {
         debouncedInvalidate('archive');
         debouncedInvalidate('archive-runs');
         debouncedInvalidate('calendar-runs');
+        // A run ended: completed / failed / printing per project file (#1897).
+        debouncedInvalidate('project-file-progress');
         // Last: these refreshes run 500 ms apart, and the fork's sidebar badge
         // ('queue') keeps its place in the line (#3615 put this one first).
         debouncedInvalidate('queue-todo');
@@ -745,6 +749,9 @@ export function useWebSocket() {
         // single refetch rather than N cancel-and-restart cycles.
         debouncedInvalidate('queue');
         queryClient.invalidateQueries({ queryKey: ['queue-todo'] });
+        // A job left the queue for the printer, or failed to: the project
+        // page's per-file queued / printing counts (#1897).
+        debouncedInvalidate('project-file-progress');
         window.dispatchEvent(new CustomEvent('fenrir:dispatch-toast', { detail: message }));
         break;
       case 'queue_item_uploading':

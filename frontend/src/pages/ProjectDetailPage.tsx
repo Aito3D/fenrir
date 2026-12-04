@@ -48,6 +48,13 @@ import { StatusBadge } from '../components/projects/detail/StatusBadge';
 import { SubProjectsPanel } from '../components/projects/detail/SubProjectsPanel';
 import { LinkedFoldersPanel } from '../components/projects/detail/LinkedFoldersPanel';
 import { useProjectLinkedFiles } from '../components/projects/detail/useProjectLinkedFiles';
+import {
+  NO_COUNTS,
+  availableFileFilters,
+  matchesFileFilter,
+  plannedSets,
+  type FileFilter,
+} from '../utils/projectFileProgress';
 
 type TFunction = (key: string, options?: Record<string, unknown>) => string;
 
@@ -193,15 +200,40 @@ export function ProjectDetailPage() {
   const { linkedFolders, allProjectFiles, projectFilesLoading, filesByFolder, progressByFileId } =
     useProjectLinkedFiles(projectId);
 
+  const printableCounts = useMemo(
+    () =>
+      (allProjectFiles ?? [])
+        .filter((f) => isSlicedLibraryFile(f))
+        .map((f) => progressByFileId.get(f.id) ?? NO_COUNTS),
+    [allProjectFiles, progressByFileId],
+  );
+
   // Complete sets (#1897): the number of finished assemblies — the minimum
   // completed count across the project's printable files, capped at the target.
+  // Planned sets count printing and queued jobs as finished.
   const completeSets = useMemo(() => {
     const target = project?.target_sets;
-    if (!target || !allProjectFiles) return null;
-    const printable = allProjectFiles.filter((f) => isSlicedLibraryFile(f));
-    if (printable.length === 0) return null;
-    return Math.min(...printable.map((f) => Math.min(progressByFileId.get(f.id) ?? 0, target)));
-  }, [project?.target_sets, allProjectFiles, progressByFileId]);
+    if (!target || printableCounts.length === 0) return null;
+    return Math.min(...printableCounts.map((c) => Math.min(c.completed, target)));
+  }, [project?.target_sets, printableCounts]);
+
+  const plannedSetCount = useMemo(() => {
+    const target = project?.target_sets;
+    return target ? plannedSets(printableCounts, target) : null;
+  }, [project?.target_sets, printableCounts]);
+
+  // File list filter, with how many printable files each one would show.
+  const [fileFilter, setFileFilter] = useState<FileFilter>('all');
+  const fileFilterCounts = useMemo(
+    () =>
+      availableFileFilters(project?.target_sets).map((filter) => ({
+        filter,
+        count: printableCounts.filter((c) => matchesFileFilter(c, project?.target_sets, filter)).length,
+      })),
+    [printableCounts, project?.target_sets],
+  );
+  // A filter the project no longer offers (its target was cleared) shows everything.
+  const activeFileFilter: FileFilter = fileFilterCounts.some((f) => f.filter === fileFilter) ? fileFilter : 'all';
 
   const currencyCode = settings?.currency || 'USD';
   const currency = getCurrencySymbol(currencyCode);
@@ -424,7 +456,7 @@ export function ProjectDetailPage() {
             </Button>
           </div>
         </div>
-        <ProjectKpiStrip project={project} completeSets={completeSets} currency={currency} />
+        <ProjectKpiStrip project={project} completeSets={completeSets} plannedSets={plannedSetCount} currency={currency} />
       </header>
 
       {/* Workspace + side rail: two columns on xl, the rail after the main column below */}
@@ -473,6 +505,9 @@ export function ProjectDetailPage() {
               filesLoading={projectFilesLoading}
               progressByFileId={progressByFileId}
               targetSets={project.target_sets}
+              fileFilters={printableCounts.length > 0 ? fileFilterCounts : []}
+              activeFileFilter={activeFileFilter}
+              onFileFilter={setFileFilter}
               onPrint={setPrintFile}
             />
           )}

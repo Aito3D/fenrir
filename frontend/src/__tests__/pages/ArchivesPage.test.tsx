@@ -1191,6 +1191,8 @@ describe('ArchivesPage', () => {
     const revokeObjectURL = URL.revokeObjectURL;
     URL.createObjectURL = () => 'blob:export';
     URL.revokeObjectURL = () => {};
+    // The download link's click would navigate, which jsdom does not implement.
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     try {
       render(<ArchivesPage />);
       fireEvent.change(await screen.findByDisplayValue('All Archives'), { target: { value: 'failed' } });
@@ -1201,6 +1203,7 @@ describe('ArchivesPage', () => {
     } finally {
       URL.createObjectURL = createObjectURL;
       URL.revokeObjectURL = revokeObjectURL;
+      click.mockRestore();
     }
   });
 

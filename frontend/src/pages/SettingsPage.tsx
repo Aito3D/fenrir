@@ -1,5 +1,5 @@
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Plus, Plug, AlertTriangle, RotateCcw, Bell, Download, RefreshCw, ExternalLink, Globe, Droplets, Thermometer, FileText, Edit2, Pencil, Send, CheckCircle, XCircle, History, Trash2, Zap, TrendingUp, Calendar, DollarSign, Receipt, Power, PowerOff, Key, Copy, Database, X, Shield, Printer, Cylinder, Wifi, Home, Video, Users, Lock, Unlock, ChevronDown, Save, Mail, Flame, Layers, ListOrdered, Code, Search, Scale, Settings as SettingsIcon, ScanEye, Cog, QrCode, Heart, Briefcase, PackageCheck, Workflow, UploadCloud, MonitorPlay, Info, FolderKanban, Lightbulb } from 'lucide-react';
+import { Loader2, Plus, Plug, AlertTriangle, RotateCcw, Bell, Download, RefreshCw, ExternalLink, Globe, Droplets, Thermometer, FileText, Edit2, Pencil, Send, CheckCircle, XCircle, History, Trash2, Zap, TrendingUp, Calendar, DollarSign, Receipt, Power, PowerOff, Key, Copy, Database, X, Shield, Printer, Cylinder, Wifi, Home, Video, Users, Lock, Unlock, ChevronDown, Save, Mail, Flame, Layers, ListOrdered, Nfc, Code, Search, Scale, Settings as SettingsIcon, ScanEye, Cog, QrCode, Heart, Briefcase, PackageCheck, Workflow, UploadCloud, MonitorPlay, Info, FolderKanban, Lightbulb } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
@@ -114,6 +114,7 @@ registerSettingsSearch({ labelKey: 'settings.inventoryColoursTitle', labelFallba
 registerSettingsSearch({ labelKey: 'settings.concurrentUploadsTitle', labelFallback: 'Concurrent Uploads', tab: 'queue', keywords: 'concurrent parallel upload transfer ftp queue slow farm simultaneous', anchor: 'card-concurrent-uploads' });
 registerSettingsSearch({ labelKey: 'settings.gcodeInjection', labelFallback: 'G-code Injection', tab: 'queue', keywords: 'gcode injection start end autoprint farmloop swapmod autoclear printflow', anchor: 'card-gcode' });
 registerSettingsSearch({ labelKey: 'settings.slicerCard', labelFallback: 'Slicer', tab: 'queue', keywords: 'slicer orcaslicer bambustudio orca bambu api sidecar url docker preferred', anchor: 'card-slicer' });
+registerSettingsSearch({ labelKey: 'settings.rereadSpoolsTitle', labelFallback: 'Read New AMS Spools Before a Job', tab: 'queue', keywords: 'rfid tag read re-read reread ams spool loaded during print unidentified unknown slot queue', anchor: 'card-reread-spools' }); // (#3131)
 registerSettingsSearch({ labelKey: 'settings.loadedFilamentFirstTitle', labelFallback: 'Loaded Filament First', tab: 'queue', keywords: 'loaded filament first skip wait priority spool reserve starvation queue', anchor: 'card-loaded-filament' });
 registerSettingsSearch({ labelKey: 'settings.queueDrying', tab: 'queue', keywords: 'drying presets temperature time humidity ams', anchor: 'card-drying' });
 registerSettingsSearch({ labelKey: 'settings.filamentChecks', tab: 'filament', keywords: 'filament check warning runout remaining', anchor: 'card-filamentchecks' });
@@ -256,6 +257,11 @@ function settingsSecretDestinations(settings: { ha_token_from_env?: boolean }): 
     ...(settings.ha_token_from_env ? {} : { ha_token: ['ha_url'] }),
   };
 }
+
+// The write-only secrets this page saves: the server answers each with the
+// placeholder once it is set (#3809).
+const PAGE_SECRETS = ['mqtt_password', 'ha_token', 'prometheus_token'] as const;
+type PageSecret = (typeof PAGE_SECRETS)[number];
 
 /** Under a secret input showing the placeholder: kept, or to be entered again. */
 function SecretHint({ name, value, reenter }: { name: string; value: unknown; reenter: string[] }) {
@@ -1214,6 +1220,10 @@ export function SettingsPage() {
   // any of the ~30 other observers of the key -- indistinguishable from an edit,
   // and reverted it a few hundred ms later with no user interaction at all.
   const serverBaselineRef = useRef<AppSettings | null>(null);
+  // #3809: for each secret the server now holds, the value typed for it here.
+  // The server only ever answers the placeholder, so this is what tells the
+  // field's text apart from an unsaved change.
+  const savedSecretsRef = useRef<Partial<Record<PageSecret, string>>>({});
 
   // Sync local state when settings load
   useEffect(() => {
@@ -1260,13 +1270,24 @@ export function SettingsPage() {
 
   const updateMutation = useMutation({
     mutationFn: api.updateSettings,
-    onSuccess: (data) => {
+    onSuccess: (data, sent) => {
       // #2716: the row we just saved becomes the snapshot to diff against.
       // The setQueryData below would normally get the effect above to do this,
       // but only if react-query hands back a new object; setting it here means
       // the baseline never lags behind a save regardless.
       serverBaselineRef.current = data;
       queryClient.setQueryData(['settings'], data);
+      // A saved secret comes back as the placeholder, never as what was typed
+      // (#3809): remember what it stands for, so the typed value still in the
+      // field doesn't read as a change and get saved again every second. The
+      // field itself is left alone -- it may still have focus, and swapping in
+      // the placeholder there would turn the next keystroke into "********x".
+      for (const key of PAGE_SECRETS) {
+        const value = sent[key];
+        if (data[key] === SECRET_PLACEHOLDER && typeof value === 'string' && value !== SECRET_PLACEHOLDER) {
+          savedSecretsRef.current[key] = value;
+        }
+      }
       // Choosing a price sensor reads it on save; show that price (#1251).
       if (data.energy_price_source === 'homeassistant') {
         setLocalSettings(prev => (prev ? { ...prev, energy_cost_per_kwh: data.energy_cost_per_kwh } : prev));
@@ -1337,6 +1358,12 @@ export function SettingsPage() {
       return;
     }
 
+    // A secret field holding the text it was saved with is not a change, though
+    // the server shows it as the placeholder (#3809).
+    const secretChanged = (key: PageSecret) =>
+      baseline[key] !== localSettings[key] &&
+      !(baseline[key] === SECRET_PLACEHOLDER && localSettings[key] === savedSecretsRef.current[key]);
+
     // Check if there are actual changes
     const hasChanges =
       baseline.auto_archive !== localSettings.auto_archive ||
@@ -1391,7 +1418,7 @@ export function SettingsPage() {
       baseline.mqtt_broker !== localSettings.mqtt_broker ||
       baseline.mqtt_port !== localSettings.mqtt_port ||
       baseline.mqtt_username !== localSettings.mqtt_username ||
-      baseline.mqtt_password !== localSettings.mqtt_password ||
+      secretChanged('mqtt_password') ||
       baseline.mqtt_topic_prefix !== localSettings.mqtt_topic_prefix ||
       baseline.mqtt_use_tls !== localSettings.mqtt_use_tls ||
       baseline.mqtt_ha_discovery_enabled !== localSettings.mqtt_ha_discovery_enabled ||
@@ -1400,7 +1427,7 @@ export function SettingsPage() {
       baseline.external_url !== localSettings.external_url ||
       baseline.ha_enabled !== localSettings.ha_enabled ||
       baseline.ha_url !== localSettings.ha_url ||
-      baseline.ha_token !== localSettings.ha_token ||
+      secretChanged('ha_token') ||
       Number(baseline.library_disk_warning_gb ?? 5) !== Number(localSettings.library_disk_warning_gb ?? 5) ||
       (baseline.camera_light_mode ?? 'off') !== (localSettings.camera_light_mode ?? 'off') ||
       Number(baseline.camera_light_delay ?? 2) !== Number(localSettings.camera_light_delay ?? 2) ||
@@ -1412,7 +1439,7 @@ export function SettingsPage() {
       (baseline.slicer_stall_timeout_minutes ?? 15) !== (localSettings.slicer_stall_timeout_minutes ?? 15) ||
       (baseline.bambu_studio_api_url ?? '') !== (localSettings.bambu_studio_api_url ?? '') ||
       baseline.prometheus_enabled !== localSettings.prometheus_enabled ||
-      baseline.prometheus_token !== localSettings.prometheus_token ||
+      secretChanged('prometheus_token') ||
       (baseline.user_notifications_enabled ?? true) !== (localSettings.user_notifications_enabled ?? true) ||
       (baseline.notification_submitter_email_enabled ?? false) !== (localSettings.notification_submitter_email_enabled ?? false) ||
       (baseline.default_bed_levelling ?? 'auto') !== (localSettings.default_bed_levelling ?? 'auto') ||
@@ -1429,6 +1456,7 @@ export function SettingsPage() {
       (baseline.require_plate_clear ?? false) !== (localSettings.require_plate_clear ?? false) ||
       (baseline.queue_max_concurrent_uploads ?? 4) !== (localSettings.queue_max_concurrent_uploads ?? 4) ||
       (baseline.queue_loaded_filament_first ?? false) !== (localSettings.queue_loaded_filament_first ?? false) ||
+      (baseline.queue_reread_unidentified_spools ?? false) !== (localSettings.queue_reread_unidentified_spools ?? false) ||
       (baseline.queue_max_wait_hours ?? null) !== (localSettings.queue_max_wait_hours ?? null) ||
       (baseline.model_dispatch_order ?? 'fewest_hours') !== (localSettings.model_dispatch_order ?? 'fewest_hours') ||
       (baseline.filament_override_inventory ?? false) !== (localSettings.filament_override_inventory ?? false) ||
@@ -1583,6 +1611,7 @@ export function SettingsPage() {
         require_plate_clear: localSettings.require_plate_clear,
         queue_max_concurrent_uploads: localSettings.queue_max_concurrent_uploads,
         queue_loaded_filament_first: localSettings.queue_loaded_filament_first ?? false,
+        queue_reread_unidentified_spools: localSettings.queue_reread_unidentified_spools ?? false,
         // null = no limit; never default to 48 here or clearing the field would not stick (#3587)
         queue_max_wait_hours: localSettings.queue_max_wait_hours ?? null,
         model_dispatch_order: localSettings.model_dispatch_order,
@@ -6812,6 +6841,38 @@ export function SettingsPage() {
                 <p className="text-xs text-bambu-gray mt-1">
                   {t('settings.maxWaitHoursHelp', 'Once a job has been in the queue this long (counted from when it was queued or its scheduled start), it gets priority: the next printer it could use is kept free for it until its filament is loaded, and you get one notification. Leave empty for no limit; you are then notified once when a job starts waiting.')}
                 </p>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Read the AMS spools loaded during a print before a queued job starts (#3131). */}
+          <Card id="card-reread-spools">
+            <CardHeader>
+              <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                <Nfc className="w-4 h-4 text-bambu-green" />
+                {t('settings.rereadSpoolsTitle', 'Read New AMS Spools Before a Job')}
+              </h3>
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-center justify-between">
+                <div className="flex-1 mr-4">
+                  <p className="text-sm text-white">
+                    {t('settings.rereadSpools', 'Read spools loaded during a print before the next job')}
+                  </p>
+                  <p className="text-xs text-bambu-gray mt-1">
+                    {t('settings.rereadSpoolsDescription', 'The AMS does not read the tag of a spool put in while it prints. With this on, before the queue uses a printer, the AMS reads every spool it holds but has not read yet, so jobs are matched to the spools as they are. The printer is held meanwhile, for about two minutes at most. Nothing is read while filament is loaded, and jobs start either way.')}
+                  </p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={localSettings.queue_reread_unidentified_spools ?? false}
+                    onChange={(e) => updateSetting('queue_reread_unidentified_spools', e.target.checked)}
+                    className="sr-only peer"
+                    aria-label={t('settings.rereadSpools', 'Read spools loaded during a print before the next job')}
+                  />
+                  <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
+                </label>
               </div>
             </CardContent>
           </Card>

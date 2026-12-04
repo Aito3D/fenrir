@@ -28,7 +28,10 @@ def _db(rows=None, *, lookup_error=None):
     db = MagicMock()
     result = MagicMock()
     result.all.return_value = rows or []
-    db.execute = AsyncMock(side_effect=lookup_error) if lookup_error else AsyncMock(return_value=result)
+    # Second read: the jobs' alternatives (#3815), none here.
+    no_variants = MagicMock()
+    no_variants.all.return_value = []
+    db.execute = AsyncMock(side_effect=lookup_error) if lookup_error else AsyncMock(side_effect=[result, no_variants])
     db.rollback = AsyncMock()
     return db
 

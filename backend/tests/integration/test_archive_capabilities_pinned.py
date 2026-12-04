@@ -105,7 +105,9 @@ async def test_source_mesh_colours_and_volume_win(async_client, archive_factory,
     assert body["has_source"] is True
     # The source's 256x256 reads as "unset", so the sliced file's area applies;
     # its own z (250) stays because the source volume differed from the default.
-    assert body["build_volume"] == {"x": 180, "y": 180, "z": 250}
+    # Since #3813 one file states the whole bed: the source says 256 x 256 (the
+    # default), so the sliced file's bed replaces it, height included.
+    assert body["build_volume"] == {"x": 180, "y": 180, "z": 256}
     assert body["filament_colors"] == ["#ABCDEF"]
 
 
@@ -153,11 +155,11 @@ async def test_sliced_project_colours_are_the_last_fallback(async_client, archiv
     assert body["filament_colors"] == ["#111111", "#222222"]
 
 
-async def test_a_non_string_area_coordinate_skips_the_sliced_config(
+async def test_a_non_string_area_coordinate_is_skipped_alone(
     async_client, archive_factory, printer_factory, db_session
 ):
-    """An int in printable_area raised inside the block's try, so nothing from
-    that config applied -- neither the height nor the colours."""
+    """An int in printable_area is skipped on its own (#3813): the two corners
+    left span no area, the height and the colours still apply."""
     body = await _caps(
         async_client,
         archive_factory,
@@ -169,5 +171,5 @@ async def test_a_non_string_area_coordinate_skips_the_sliced_config(
             )
         },
     )
-    assert body["build_volume"] == {"x": 256, "y": 256, "z": 256}
-    assert body["filament_colors"] == []
+    assert body["build_volume"] == {"x": 256, "y": 256, "z": 300}
+    assert body["filament_colors"] == ["#333333"]

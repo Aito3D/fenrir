@@ -258,8 +258,13 @@ export function PartViewerModal({ subject, title, onClose, onPrint, onOpenInSlic
   // ---------- the bed, the colours, the facts ----------
   const printerName = bedOverride ?? (subject.kind === 'revision' ? ((subject.revision.print_profile?.printer_model as string | undefined) ?? null) : null) ?? embeddedPrinter ?? sources?.facts?.sliced_for_model ?? null;
   const buildVolume = useMemo(
-    () => (subject.kind === 'archive' && archiveCaps.data && !bedOverride ? archiveCaps.data.build_volume : buildVolumeFor(bedOverride, printerName, ...(sources?.printerHints ?? []))),
-    [subject.kind, archiveCaps.data, bedOverride, printerName, sources],
+    () => {
+      if (subject.kind === 'archive' && archiveCaps.data && !bedOverride) return archiveCaps.data.build_volume;
+      // The bed the file itself states comes with its plates (#3813).
+      const stated = bedOverride ? null : platesQuery.data?.build_volume;
+      return stated ?? buildVolumeFor(bedOverride, printerName, ...(sources?.printerHints ?? []));
+    },
+    [subject.kind, archiveCaps.data, bedOverride, printerName, sources, platesQuery.data],
   );
   const activePlate = useMemo(() => plates.find((p) => p.index === selectedPlateId) ?? plates[0] ?? null, [plates, selectedPlateId]);
   const filamentColors = useMemo(() => {

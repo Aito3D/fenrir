@@ -28,13 +28,21 @@ function KpiValue({ tone = 'text-white', testId, children }: { tone?: string; te
   );
 }
 
-function Bar({ percent, colour, thick }: { percent: number; colour: string; thick?: boolean }) {
+/** `plannedPercent`: a paler segment after the bar, for what is printing or queued (#1897). */
+function Bar({ percent, colour, thick, plannedPercent = 0 }: { percent: number; colour: string; thick?: boolean; plannedPercent?: number }) {
   return (
-    <div className={`${thick ? 'h-1.5' : 'h-1'} overflow-hidden rounded-full bg-bambu-dark`}>
+    <div className={`${thick ? 'h-1.5' : 'h-1'} flex overflow-hidden rounded-full bg-bambu-dark`}>
       <div
-        className="h-full rounded-full transition-all duration-500"
+        className={`h-full ${plannedPercent > 0 ? 'rounded-l-full' : 'rounded-full'} transition-all duration-500`}
         style={{ width: `${Math.min(Math.max(percent, 0), 100)}%`, backgroundColor: percent >= 100 ? DONE_COLOUR : colour }}
       />
+      {plannedPercent > 0 && (
+        <div
+          className="h-full bg-blue-500/50 transition-all duration-500"
+          data-testid="planned-sets-segment"
+          style={{ width: `${Math.min(plannedPercent, 100)}%` }}
+        />
+      )}
     </div>
   );
 }
@@ -155,15 +163,18 @@ function TargetBars({
   stats,
   colour,
   completeSets,
+  plannedSets,
 }: {
   project: Project;
   stats: ProjectStats | undefined;
   colour: string;
   completeSets: number | null;
+  plannedSets: number | null;
 }) {
   const { t } = useTranslation();
   const platesPercent = stats?.progress_percent ?? 0;
   const sets = completeSets ?? 0;
+  const planned = Math.max(plannedSets ?? 0, sets);
   return (
     <div className="grid gap-3 sm:grid-cols-2" data-testid="project-targets">
       {project.target_count ? (
@@ -187,11 +198,22 @@ function TargetBars({
         <div className="min-w-0">
           <div className="mb-1 flex items-center justify-between gap-2 text-xs">
             <span className="text-bambu-gray">{t('projectDetail.progress.setsProgress')}</span>
-            <span className="font-medium text-white">
-              {`${sets} / ${project.target_sets} ${t('projectDetail.progress.sets')}`}
-            </span>
+            <div className="flex items-center gap-2 font-medium text-white">
+              {/* Planned sets: printing and queued jobs counted as finished */}
+              {planned > sets && (
+                <span className="font-normal text-blue-700 dark:text-blue-400" title={t('projectDetail.progress.plannedHint')}>
+                  {t('projectDetail.progress.plannedSets', { count: planned })}
+                </span>
+              )}
+              <span>{`${sets} / ${project.target_sets} ${t('projectDetail.progress.sets')}`}</span>
+            </div>
           </div>
-          <Bar percent={(sets / project.target_sets) * 100} colour={colour} thick />
+          <Bar
+            percent={(sets / project.target_sets) * 100}
+            colour={colour}
+            thick
+            plannedPercent={((planned - sets) / project.target_sets) * 100}
+          />
           <p className="mt-1 text-[11px] text-bambu-gray/70">{t('projectDetail.progress.setsHint')}</p>
         </div>
       ) : null}
@@ -258,10 +280,12 @@ function RollupRow({
 export function ProjectKpiStrip({
   project,
   completeSets,
+  plannedSets = null,
   currency,
 }: {
   project: Project;
   completeSets: number | null;
+  plannedSets?: number | null;
   currency: string;
 }) {
   const stats = project.stats;
@@ -274,7 +298,7 @@ export function ProjectKpiStrip({
   return (
     <div className="mt-4 space-y-3" data-testid="project-kpis">
       {stats ? <KpiTiles project={project} stats={stats} colour={colour} money={money} /> : null}
-      {hasTargets ? <TargetBars project={project} stats={stats} colour={colour} completeSets={completeSets} /> : null}
+      {hasTargets ? <TargetBars project={project} stats={stats} colour={colour} completeSets={completeSets} plannedSets={plannedSets} /> : null}
       {rollup ? (
         <RollupRow rollup={rollup} descendantCount={project.descendant_count} colour={colour} money={money} />
       ) : null}

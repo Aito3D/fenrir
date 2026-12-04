@@ -11,10 +11,10 @@ from backend.app.services import print_scheduler as ps
 @pytest.fixture
 async def awake_scheduler():
     ps.scheduler._loop = asyncio.get_running_loop()
-    ps.scheduler._wake_event.clear()
+    ps.scheduler._wake.clear()
     yield ps.scheduler
     ps.scheduler._loop = None
-    ps.scheduler._wake_event.clear()
+    ps.scheduler._wake.clear()
 
 
 @pytest.mark.asyncio
@@ -24,7 +24,7 @@ async def test_queueing_a_job_wakes_the_scheduler(db_session, printer_factory, a
     await db_session.commit()
     await asyncio.sleep(0)  # wake() is scheduled with call_soon_threadsafe
 
-    assert awake_scheduler._wake_event.is_set()
+    assert awake_scheduler._wake.is_set()
 
 
 @pytest.mark.asyncio
@@ -38,7 +38,7 @@ async def test_the_schedulers_own_commits_do_not_wake_it(db_session, printer_fac
         ps._in_scheduler.reset(token)
     await asyncio.sleep(0)
 
-    assert not awake_scheduler._wake_event.is_set()
+    assert not awake_scheduler._wake.is_set()
 
 
 @pytest.mark.asyncio
@@ -49,7 +49,7 @@ async def test_a_rolled_back_change_does_not_wake_it(db_session, printer_factory
     await db_session.rollback()
     await asyncio.sleep(0)
 
-    assert not awake_scheduler._wake_event.is_set()
+    assert not awake_scheduler._wake.is_set()
 
 
 @pytest.mark.asyncio

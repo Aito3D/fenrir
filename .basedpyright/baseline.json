@@ -350,14 +350,6 @@
                 }
             },
             {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 23,
-                    "endColumn": 49,
-                    "lineCount": 1
-                }
-            },
-            {
                 "code": "reportAttributeAccessIssue",
                 "range": {
                     "startColumn": 32,
@@ -1964,14 +1956,6 @@
                 "range": {
                     "startColumn": 20,
                     "endColumn": 38,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 34,
-                    "endColumn": 50,
                     "lineCount": 1
                 }
             }
@@ -5063,14 +5047,6 @@
                 "code": "reportAssignmentType",
                 "range": {
                     "startColumn": 27,
-                    "endColumn": 70,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 55,
                     "endColumn": 70,
                     "lineCount": 1
                 }

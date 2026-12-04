@@ -6,42 +6,14 @@ import type { LibraryFileListItem, LibraryFolder } from '../../../api/client';
 import { isSlicedLibraryFile } from '../../../utils/libraryFiles';
 import { fileTypeBadgeTone } from '../files/fileTypeBadge';
 import { ProjectPanel } from './ProjectPanel';
+import { FileProgressBadge } from './FileProgressBadge';
+import { NO_COUNTS, matchesFileFilter, type FileCounts, type FileFilter } from '../../../utils/projectFileProgress';
 
 const BADGE_CLS: Record<ReturnType<typeof fileTypeBadgeTone>, string> = {
   source: 'bg-bambu-green/20 text-bambu-green',
   sliced: 'bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400',
   other: 'bg-bambu-gray/20 text-bambu-gray',
 };
-
-/** Per-file print progress (#1897): a printed-count badge without a copies-per-file
- *  target, a done / target bar with one. */
-function FileProgress({ done, target }: { done: number; target: number | null }) {
-  const { t } = useTranslation();
-  if (!target) {
-    // No copies-per-file target — show a plain printed-count badge
-    return done > 0 ? (
-      <span
-        className="shrink-0 text-xs px-1.5 py-0.5 rounded-full bg-bambu-dark text-bambu-gray"
-        title={t('projectDetail.files.printedCount', { count: done })}
-      >
-        {done}×
-      </span>
-    ) : null;
-  }
-  const pct = Math.min((done / target) * 100, 100);
-  const textColor = done >= target ? 'text-status-ok' : done > 0 ? 'text-status-warning' : 'text-bambu-gray';
-  const barColor = done >= target ? 'bg-status-ok' : done > 0 ? 'bg-status-warning' : 'bg-bambu-gray';
-  return (
-    <div className="shrink-0 w-20" title={t('projectDetail.files.progressTooltip', { done, target })}>
-      <p className={`text-xs font-medium text-right ${textColor}`}>
-        {done} / {target}
-      </p>
-      <div className="h-1 bg-bambu-dark rounded-full overflow-hidden mt-1">
-        <div className={`h-full ${barColor}`} style={{ width: `${pct}%` }} />
-      </div>
-    </div>
-  );
-}
 
 /** Linked File Manager folders with their printable files: each folder links to
  *  the File Manager, each sliced file shows its progress and a Print button. */
@@ -51,13 +23,20 @@ export function LinkedFoldersPanel({
   filesLoading,
   progressByFileId,
   targetSets,
+  fileFilters,
+  activeFileFilter,
+  onFileFilter,
   onPrint,
 }: {
   folders: LibraryFolder[];
   filesByFolder: Map<number, LibraryFileListItem[]>;
   filesLoading: boolean;
-  progressByFileId: Map<number, number>;
+  progressByFileId: Map<number, FileCounts>;
   targetSets: number | null;
+  /** Print status filters (#1897) with how many printable files each shows; empty hides the row. */
+  fileFilters: { filter: FileFilter; count: number }[];
+  activeFileFilter: FileFilter;
+  onFileFilter: (filter: FileFilter) => void;
   onPrint: (file: LibraryFileListItem) => void;
 }) {
   const { t } = useTranslation();
@@ -74,9 +53,39 @@ export function LinkedFoldersPanel({
         </Link>
         {' '}{t('projectDetail.files.forQuickAccess')}
       </p>
+      {/* Print status filter (#1897), over the printable files */}
+      {fileFilters.length > 0 && (
+        <div className="flex flex-wrap gap-1 mb-3" role="group" aria-label={t('projectDetail.files.filter.label')}>
+          {fileFilters.map(({ filter, count }) => {
+            const active = filter === activeFileFilter;
+            return (
+              <button
+                key={filter}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onFileFilter(filter)}
+                className={`text-xs px-2 py-1 rounded-full transition-colors ${
+                  active ? 'bg-bambu-green text-white' : 'bg-bambu-dark text-bambu-gray hover:text-white'
+                }`}
+              >
+                {t(`projectDetail.files.filter.${filter}`)}
+                <span className="ml-1 opacity-70">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="space-y-4">
         {folders.map((folder) => {
-          const files = filesByFolder.get(folder.id) ?? [];
+          const folderFiles = filesByFolder.get(folder.id) ?? [];
+          const files =
+            activeFileFilter === 'all'
+              ? folderFiles
+              : folderFiles.filter(
+                  (f) =>
+                    isSlicedLibraryFile(f) &&
+                    matchesFileFilter(progressByFileId.get(f.id) ?? NO_COUNTS, targetSets, activeFileFilter),
+                );
           return (
             <div key={folder.id}>
               {/* Folder header — links to File Manager */}
@@ -103,7 +112,7 @@ export function LinkedFoldersPanel({
                 </div>
               ) : files.length === 0 ? (
                 <p className="text-bambu-gray/60 text-xs italic px-3">
-                  {t('projectDetail.files.noFiles')}
+                  {folderFiles.length > 0 ? t('projectDetail.files.noMatch') : t('projectDetail.files.noFiles')}
                 </p>
               ) : (
                 <div className="space-y-1 pl-3">
@@ -138,7 +147,9 @@ export function LinkedFoldersPanel({
                         </div>
 
                         {/* Per-file print progress (#1897) */}
-                        {printable && <FileProgress done={progressByFileId.get(file.id) ?? 0} target={targetSets} />}
+                        {printable && (
+                          <FileProgressBadge counts={progressByFileId.get(file.id) ?? NO_COUNTS} target={targetSets} t={t} />
+                        )}
 
                         {/* Print actions for sliced files */}
                         {printable && (

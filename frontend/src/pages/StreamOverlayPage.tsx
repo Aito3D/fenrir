@@ -257,7 +257,7 @@ export function StreamOverlayPage() {
     config.showModel ? mapModelCode(printer?.model ?? null) : null,
   ].filter(Boolean).join(' · ');
   const status = kiosk ? overlay : statusData;
-  const { imageKey, closing, imgRef, handleStreamError } = useOverlayCameraRecovery(id > 0 && config.showCamera && status != null);
+  const { imageKey, closing, imgRef, handleStreamError, handleStreamLoad, frozenRef, frozen } = useOverlayCameraRecovery(id > 0 && config.showCamera && status != null);
   // The classic artwork feeds `streamUrl` below to both renderers (canvas via
   // useMjpegStream when logged in, plain <img> in kiosk mode). Version 2
   // (#3183) draws its camera as a plain <img> in both modes, and an <img>
@@ -461,7 +461,7 @@ export function StreamOverlayPage() {
       customLogo={customLogo}
       progressBackground={progressBackground}
       size={config.size}
-      camera={config.showCamera ? { url: closing ? undefined : overlayCameraUrl, rotation: printer?.camera_rotation ?? 0, onError: handleStreamError, imgRef } : null}
+      camera={config.showCamera ? { url: closing ? undefined : overlayCameraUrl, rotation: printer?.camera_rotation ?? 0, onError: handleStreamError, onLoad: handleStreamLoad, imgRef, frozenRef, frozen } : null}
       name={config.showPrinter ? printer?.name ?? null : null}
       model={config.showModel ? mapModelCode(printer?.model ?? null) || null : null}
       filename={config.showFilename && status.current_print ? formatPrintName(status.current_print.replace(/\.gcode\.3mf$|\.3mf$|\.gcode$/i, ''), status.gcode_file, t) : null}
@@ -478,13 +478,12 @@ export function StreamOverlayPage() {
 
   const dimensions = config.layout ? OVERLAY_DIMENSIONS[config.layout] : null;
   const rotation = printer?.camera_rotation ?? 0;
-  const cameraStyle = dimensions ? {
+  const cameraStyle: React.CSSProperties | undefined = dimensions ? {
     left: '50%', top: '50%', maxWidth: 'none',
     width: sideways ? dimensions.height : dimensions.width,
     height: sideways ? dimensions.width : dimensions.height,
     transform: `translate(-50%, -50%) rotate(${rotation}deg)`,
   } : windowBox ? {
-    // A sideways camera filling the window: the window's sides swapped (#3362).
     left: '50%', top: '50%', maxWidth: 'none',
     width: windowBox.height,
     height: windowBox.width,
@@ -502,6 +501,7 @@ export function StreamOverlayPage() {
           <img
             ref={attachImg}
             key={imageKey}
+            onLoad={handleStreamLoad}
             onError={handleStreamError}
             alt={t('camera.cameraStream')}
             className="absolute inset-0 w-full h-full object-contain"
@@ -514,6 +514,16 @@ export function StreamOverlayPage() {
             style={cameraStyle}
           />
         )
+      )}
+      {/* The last frame, over the camera while a renewal reopens it (#3837). */}
+      {config.showCamera && (
+        <canvas
+          ref={frozenRef}
+          hidden={!frozen}
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-contain"
+          style={cameraStyle}
+        />
       )}
 
       {/* Channel branding above the Fenrir mark. */}

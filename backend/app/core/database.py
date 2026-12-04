@@ -730,6 +730,7 @@ async def init_db():
         settings,
         shopping_list,
         slicer_pipeline,
+        slicer_preset_resolution,
         slot_preset,
         smart_plug,
         smart_plug_energy_snapshot,
@@ -3719,6 +3720,14 @@ async def _run_migrations(conn):
     else:
         await _safe_execute(conn, "ALTER TABLE print_queue ADD COLUMN dispatching_at TIMESTAMP")
 
+    # Migration: a preheat that ran out of time before its targets (#3839).
+    # TEXT on both dialects. After the print_queue_new2 recreate, as above.
+    await _safe_execute(conn, "ALTER TABLE print_queue ADD COLUMN preheat_note TEXT")
+
+    # Migration: the user's own label on a queue job, such as an order number
+    # (#3847). After the print_queue_new2 recreate, as above.
+    await _safe_execute(conn, "ALTER TABLE print_queue ADD COLUMN label VARCHAR(100)")
+
     # Migration: Add HA energy sensor entity columns to smart_plugs
     await _safe_execute(conn, "ALTER TABLE smart_plugs ADD COLUMN ha_power_entity VARCHAR(100)")
     await _safe_execute(conn, "ALTER TABLE smart_plugs ADD COLUMN ha_energy_today_entity VARCHAR(100)")
@@ -4196,6 +4205,18 @@ async def _run_migrations(conn):
     # Migration: Add SpoolBuddy scale weight tracking columns to spool table
     await _safe_execute(conn, "ALTER TABLE spool ADD COLUMN last_scale_weight INTEGER")
     await _safe_execute(conn, "ALTER TABLE spool ADD COLUMN last_weighed_at DATETIME")
+    # Cleanup: update-spool-weight stored a decimal scale reading as is, and
+    # SQLite keeps 577.4 in an INTEGER column as a REAL, which the int response
+    # field then rejected: every inventory list returned 500 (#3799). Rounded
+    # half up, as the route now does. Postgres could never store such a value.
+    if is_sqlite():
+        async with conn.begin_nested():
+            await conn.execute(
+                text(
+                    "UPDATE spool SET last_scale_weight = CAST(ROUND(last_scale_weight) AS INTEGER) "
+                    "WHERE typeof(last_scale_weight) = 'real'"
+                )
+            )
 
     # Migration: Add cost tracking fields to spool table
     await _safe_execute(conn, "ALTER TABLE spool ADD COLUMN cost_per_kg REAL")
@@ -7581,6 +7602,29 @@ async def _run_migrations(conn):
                     "(SELECT id FROM print_queue WHERE clears_plate = TRUE AND status = 'pending')"
                 )
             )
+
+    # Migration: each video's size in a timelapse baseline read during the
+    # print (#3788). Nullable, no default: every existing baseline was read at
+    # print start or not at all.
+    for _table in ("print_archives", "print_log_entries"):
+        await _safe_execute(conn, f"ALTER TABLE {_table} ADD COLUMN timelapse_baseline_sizes JSON")
+
+    # Migration: print and filament counters for maintenance (#3086), on the
+    # printer and, as of the last reset, on each task. NOT NULL with the
+    # models' server default; no backfill: they count from the upgrade on.
+    float_type = "REAL" if is_sqlite() else "DOUBLE PRECISION"
+    await _safe_execute(conn, "ALTER TABLE printers ADD COLUMN print_count INTEGER NOT NULL DEFAULT 0")
+    await _safe_execute(conn, f"ALTER TABLE printers ADD COLUMN filament_grams_total {float_type} NOT NULL DEFAULT '0'")
+    await _safe_execute(
+        conn, "ALTER TABLE printer_maintenance ADD COLUMN last_performed_prints INTEGER NOT NULL DEFAULT 0"
+    )
+    await _safe_execute(
+        conn, f"ALTER TABLE printer_maintenance ADD COLUMN last_performed_grams {float_type} NOT NULL DEFAULT '0'"
+    )
+
+    # Migration: a pipeline's nozzle side per filament (#3814). Nullable TEXT
+    # (JSON), no default: a pipeline without one lets Fenrir pick, as before.
+    await _safe_execute(conn, "ALTER TABLE slicer_pipelines ADD COLUMN filament_map_json TEXT")
 
     await _backfill_archive_run_photos(conn)
     await _migrate_h3c_queue_tray_ids(conn)

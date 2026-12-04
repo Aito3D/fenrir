@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../../api/client';
 import type { LibraryFileListItem } from '../../../api/client';
 import { projectKeys } from '../projectQueries';
+import { hasActivePrints, toFileCounts, type FileCounts } from '../../../utils/projectFileProgress';
 
 /** The project's linked File Manager folders, their files and the per-file
  *  completed-run counts (#1897). The page reads them for the complete-sets
@@ -34,16 +35,20 @@ export function useProjectLinkedFiles(projectId: number) {
     return map;
   }, [allProjectFiles]);
 
-  // Per-file completed-run counts (#1897); a file absent from the response has 0
+  // Per-file print status (#1897); a file absent from the response has 0 of
+  // everything. Queue changes made on other pages send no websocket event, so
+  // while anything is queued or printing the page polls (visible tab only).
   const { data: fileProgress } = useQuery({
     queryKey: projectKeys.fileProgress(projectId),
     queryFn: () => api.getProjectFileProgress(projectId),
     enabled: projectId > 0,
+    refetchInterval: (query) => (hasActivePrints(query.state.data) ? 30_000 : false),
+    refetchIntervalInBackground: false,
   });
 
   const progressByFileId = useMemo(() => {
-    const map = new Map<number, number>();
-    for (const row of fileProgress ?? []) map.set(row.file_id, row.completed_count);
+    const map = new Map<number, FileCounts>();
+    for (const row of fileProgress ?? []) map.set(row.file_id, toFileCounts(row));
     return map;
   }, [fileProgress]);
 

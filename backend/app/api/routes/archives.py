@@ -86,12 +86,14 @@ from backend.app.utils.local_time import day_zone, local_date_end, local_date_st
 from backend.app.utils.threemf_tools import (
     default_plate_gcode_name,
     expand_to_project_slots,
+    extract_build_volume_from_3mf,
     extract_embedded_presets_from_3mf,
     extract_nozzle_mapping_from_3mf,
     extract_project_filaments_from_3mf,
     names_carry_gcode,
     select_plate_gcode_name,
 )
+from backend.app.utils.timelapse_baseline import baseline_names_now
 
 logger = logging.getLogger(__name__)
 
@@ -3559,7 +3561,7 @@ async def get_archive_printer_media(
         if not any_timelapse_directory_available:
             response["warnings"].append("timelapse_unavailable")
         if videos:
-            baseline = set(archive.timelapse_baseline or [])
+            baseline = baseline_names_now(archive.timelapse_baseline or [], archive.timelapse_baseline_sizes, videos)
             eligible = [
                 file
                 for file in videos
@@ -4020,7 +4022,7 @@ async def scan_timelapse(
         claimed = await _claimed_timelapse_stems(db, archive.printer_id, archive_id)
     video_files = [f for f in video_files if Path(f.get("name", "")).stem not in claimed]
     if used_baseline:
-        baseline = set(archive.timelapse_baseline)
+        baseline = baseline_names_now(archive.timelapse_baseline or [], archive.timelapse_baseline_sizes, video_files)
         candidates = [f for f in video_files if f.get("name", "") not in baseline]
         if len(candidates) == 1:
             matching_file = candidates[0]
@@ -4898,36 +4900,6 @@ def _read_project_settings(zf: zipfile.ZipFile, names: list[str]) -> dict | None
         return None  # Skip malformed project_settings.config
 
 
-def _apply_printable_volume(config_data: dict, volume: dict) -> None:
-    """Set *volume*'s x/y from ``printable_area`` and z from
-    ``printable_height``, each only when it parses."""
-    # Parse printable_area: ['0x0', '256x0', '256x256', '0x256']
-    printable_area = config_data.get("printable_area", [])
-    if printable_area and len(printable_area) >= 3:
-        max_x = 0
-        max_y = 0
-        for coord in printable_area:
-            if "x" in coord:
-                parts = coord.split("x")
-                if len(parts) == 2:
-                    try:
-                        x, y = int(parts[0]), int(parts[1])
-                        max_x = max(max_x, x)
-                        max_y = max(max_y, y)
-                    except ValueError:
-                        pass  # Skip non-numeric printable_area coordinate
-        if max_x > 0 and max_y > 0:
-            volume["x"] = max_x
-            volume["y"] = max_y
-
-    printable_height = config_data.get("printable_height")
-    if printable_height:
-        try:
-            volume["z"] = int(printable_height)
-        except (ValueError, TypeError):
-            pass  # Skip unparseable printable_height value
-
-
 def _source_3mf_info(zf_path: Path) -> tuple[bool, list[str], dict]:
     """Mesh presence, filament colours and build volume of a source 3MF."""
     found_mesh = False
@@ -4937,10 +4909,10 @@ def _source_3mf_info(zf_path: Path) -> tuple[bool, list[str], dict]:
         with zipfile.ZipFile(zf_path, "r") as zf:
             names = zf.namelist()
             found_mesh = _zip_has_mesh(zf, names)
+            volume = extract_build_volume_from_3mf(zf) or volume  # #3813
             config_data = _read_project_settings(zf, names)
             if config_data is not None:
                 try:
-                    _apply_printable_volume(config_data, volume)
                     for color in config_data.get("filament_colour", []) or []:
                         if color and isinstance(color, str):
                             colors.append(color)
@@ -5046,18 +5018,17 @@ async def get_archive_capabilities(
             if not filament_colors:
                 filament_colors = _slice_info_filament_colors(zf, names) or filament_colors
 
-            # Extract build volume from sliced file if not already set from
-            # source, and its project colours as the last fallback. One guard
-            # for both, as before: a malformed value skips the rest.
+            # Build volume from the sliced file when the source did not state one
             if build_volume["x"] == 256 and build_volume["y"] == 256:
+                build_volume = extract_build_volume_from_3mf(zf) or build_volume
+            # Its project colours as the last fallback
+            if not filament_colors:
                 config_data = _read_project_settings(zf, names)
                 if config_data is not None:
                     try:
-                        _apply_printable_volume(config_data, build_volume)
-                        if not filament_colors:
-                            for color in config_data.get("filament_colour", []) or []:
-                                if color and isinstance(color, str):
-                                    filament_colors.append(color)
+                        for color in config_data.get("filament_colour", []) or []:
+                            if color and isinstance(color, str):
+                                filament_colors.append(color)
                     except Exception:
                         pass  # Skip malformed project_settings.config
 
@@ -5390,10 +5361,13 @@ async def get_archive_plates(
     # offered in the SliceModal for a cross-printer re-slice. Same payload the
     # library plates endpoint returns — SliceModal reads one shape for both.
     design_overrides: list[dict] = []
+    # The bed the file was prepared for, for the preview grid (#3813).
+    build_volume: dict[str, float] | None = None
 
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
             namelist = zf.namelist()
+            build_volume = extract_build_volume_from_3mf(zf)
             embedded_presets = extract_embedded_presets_from_3mf(zf)
             if _PROJECT_SETTINGS_PATH in namelist:
                 try:
@@ -5451,6 +5425,7 @@ async def get_archive_plates(
                     "filename": archive.filename,
                     "plates": [],
                     "is_multi_plate": False,
+                    "build_volume": build_volume,
                 }
 
             plate_indices.sort()
@@ -5667,6 +5642,7 @@ async def get_archive_plates(
         "embedded_printer": embedded_presets["printer"],
         "embedded_process": embedded_presets["process"],
         "design_overrides": design_overrides,
+        "build_volume": build_volume,
     }
 
 
@@ -5904,16 +5880,26 @@ async def get_filament_requirements(
                 project_filaments = extract_project_filaments_from_3mf(zf)
                 used_slot_ids: set[int] = set()
                 if project_filaments and plate_id is not None:
-                    preview = await _try_preview_slice_filaments(
-                        db,
-                        kind="archive",
-                        source_id=archive_id,
-                        plate_id=plate_id,
-                        file_path=file_path,
-                        request_id=request_id,
-                    )
-                    if preview is not None:
-                        used_slot_ids = {f["slot_id"] for f in preview}
+                    # The slots the slice job keeps when the file names them:
+                    # it copies the lowest of these over every other slot, so
+                    # the modal must offer exactly these. A preview slice on
+                    # the file's own settings can disagree, and then the slot
+                    # the job printed with was the one the modal greyed out
+                    # (#3797). The preview only answers files that don't say.
+                    from backend.app.services.slicer_3mf_convert import plate_used_slots
+
+                    used_slot_ids = plate_used_slots(file_path.read_bytes(), plate_id) or set()
+                    if not used_slot_ids:
+                        preview = await _try_preview_slice_filaments(
+                            db,
+                            kind="archive",
+                            source_id=archive_id,
+                            plate_id=plate_id,
+                            file_path=file_path,
+                            request_id=request_id,
+                        )
+                        if preview is not None:
+                            used_slot_ids = {f["slot_id"] for f in preview}
                 fallback_all_used = not used_slot_ids
                 for f in project_filaments:
                     f["used_in_plate"] = fallback_all_used or f["slot_id"] in used_slot_ids

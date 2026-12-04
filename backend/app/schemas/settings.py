@@ -79,7 +79,7 @@ def validate_label_printer_value(field: str, v: str | None) -> str | None:
             raise ValueError(f"Label printer model must be one of: {', '.join(MODELS)}")
     elif field == "label_printer_tape":
         if value and value not in TAPES:
-            raise ValueError(f"Label printer tape must be one of: {', '.join(TAPES)} (mm)")
+            raise ValueError(f"Label printer media size must be one of: {', '.join(TAPES)}")
     return value
 
 
@@ -655,6 +655,13 @@ class AppSettings(BaseModel):
             "so jobs behind it that fit can run first (#3587)"
         ),
     )
+    queue_reread_unidentified_spools: bool = Field(
+        default=False,
+        description=(
+            "Before a queued job starts, have the AMS read the spools it holds but has not read, "
+            "such as ones loaded during a print (#3131)"
+        ),
+    )
     queue_max_wait_hours: int | None = Field(
         default=QUEUE_MAX_WAIT_HOURS_DEFAULT,
         ge=QUEUE_MAX_WAIT_HOURS_MIN,
@@ -881,7 +888,9 @@ class AppSettings(BaseModel):
         ),
     )
     label_printer_model: str = Field(default="QL-820NWB", description="Label printer model")
-    label_printer_tape: str = Field(default="50", description="Width in mm of the continuous tape loaded")
+    label_printer_tape: str = Field(
+        default="50", description="Loaded label media size (continuous width or die-cut dimensions)"
+    )
     # Derived from type and host; read-only.
     label_printer_configured: bool = Field(default=False, description="A label printer is set up")
 
@@ -1123,6 +1132,7 @@ class AppSettingsUpdate(BaseModel):
     require_plate_clear: bool | None = None
     queue_shortest_first: bool | None = None
     queue_loaded_filament_first: bool | None = None
+    queue_reread_unidentified_spools: bool | None = None
     queue_max_wait_hours: int | None = Field(default=None, ge=QUEUE_MAX_WAIT_HOURS_MIN, le=QUEUE_MAX_WAIT_HOURS_MAX)
     filament_override_inventory: bool | None = None
     queue_max_concurrent_uploads: int | None = Field(default=None, ge=1, le=16)
