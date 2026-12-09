@@ -13,6 +13,8 @@ const payload = (o: Partial<ResultResponse> = {}): ResultResponse => ({
   ],
   costsSince: '2026-07-01',
   breakEven: { amount: 500_000, reached: 0.6, day: '2026-11-25', projected: true },
+  filamentGap: null,
+  stock: [],
   ...o,
 });
 const show = (p: ResultResponse) => {
@@ -98,5 +100,25 @@ describe('RevenueResult', () => {
     expect(await screen.findByText('Result this month')).toBeInTheDocument();
     expect(screen.queryByText('Real result (Zoho)')).toBeNull();
     expect(screen.queryByText(/≈/)).toBeNull();
+  });
+
+  it('shows the stock at cost and at sale price with its change, and the filament gap', async () => {
+    show(payload({
+      stock: [{ day: '2026-11-08', cost: 800_000, sale: 1_300_000, noCost: 0 }, { day: '2026-12-08', cost: 950_000, sale: 1_500_000, noCost: 2 }],
+      filamentGap: { months: [{ month: '2026-10', books: 84_444, printed: 70_000 }, { month: '2026-11', books: 165_061, printed: 150_000 }], books: 249_505, printed: 220_000 },
+    }));
+    const tile = (label: string) => screen.getByText(label).closest('div')!.parentElement!;
+    expect(within(tile(await screen.findByText('Stock at cost').then(() => 'Stock at cost'))).getByText('950.000 FCP')).toBeInTheDocument();
+    expect(screen.getByText('+150.000 FCP since 08/11/2026')).toBeInTheDocument();
+    expect(within(tile('Stock at sale price')).getByText('1.500.000 FCP')).toBeInTheDocument();
+    expect(screen.getByText('Margin held in stock: 550.000 FCP')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Stock at cost over time' })).toBeInTheDocument();
+    expect(screen.getByText('In stock with no known cost, not counted: 2')).toBeInTheDocument();
+    expect(screen.getByText(/249\.505 FCP taken out of stock in Zoho, 220\.000 FCP printed, gap \+29\.505 FCP/)).toBeInTheDocument();
+  });
+
+  it('says when no stock value was read yet', async () => {
+    show(payload());
+    expect(await screen.findByText('The stock value appears after the next read of the Zoho items.')).toBeInTheDocument();
   });
 });

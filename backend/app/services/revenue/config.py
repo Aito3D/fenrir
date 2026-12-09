@@ -10,6 +10,9 @@ REVENUE_PASSAGE_CUSTOMER_NAMES = ["client de passage"]
 # Zoho sales account 70610000 « O'SEA Prestation de service Aito 3D »: an item sold on it is a service.
 REVENUE_SERVICE_ACCOUNT_ID = "66407000004504242"
 
+# Zoho expense account 60220000 « Achats stockés - Fournitures consommables »: the filament destocked for printing.
+REVENUE_FILAMENT_ACCOUNT_ID = "66407000000072209"
+
 REVENUE_NATURES = [
     "3D Printers",
     "3D Printer Accessories",

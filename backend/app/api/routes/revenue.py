@@ -30,6 +30,7 @@ from backend.app.services.revenue import (
     products,
     result,
     series,
+    stock,
     store,
     sync,
 )
@@ -791,6 +792,7 @@ async def get_result(
             production.FIXED_ACCOUNTS_CACHE_KEY,
             production.LABOR_KEY,
             production.DEPRECIATION_KEY,
+            stock.STOCK_HISTORY_KEY,
         )
         return "|".join([str(await store.get_setting(conn, k)) for k in keys])
 
@@ -816,8 +818,10 @@ async def get_result(
         # The whole month's labour, days still to come included.
         labor = sum(production.labor_by_day(await production.read_labor(conn), next_month, month_start).values())
         assets = production.selected_assets(await production.read_depreciation(conn))
-        return result.build_result(
-            buckets("month", start),
+        months = buckets("month", start)
+        books = (await production.read_fixed_cache(conn))["months"]
+        built = result.build_result(
+            months,
             buckets("day", month_start),
             fixed,
             today,
@@ -827,6 +831,11 @@ async def get_result(
             sum(production.depreciation_by_day(assets, next_month, month_start).values()),
             charges[today[:7]].goods if today[:7] in charges else 0.0,
         )
+        return {
+            **built,
+            "filamentGap": stock.filament_gap(months, books, today, costs.first_day),
+            "stock": await stock.read_stock_history(conn),
+        }
 
     return await _respond(request, user, build, now=now, extra_stamp=stamp, by_minute=True)
 

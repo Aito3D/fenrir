@@ -470,6 +470,10 @@ export interface ResultResponse {
   costsSince: string | null;
   /** Null when no contribution rate can be computed (no sales, costs above sales, or no charges). */
   breakEven: { amount: number; reached: number; day: string | null; projected: boolean } | null;
+  /** The last closed months' filament: booked out of stock in Zoho against the grams printed. Null when no month compares. */
+  filamentGap: { months: Array<{ month: string; books: number; printed: number }>; books: number; printed: number } | null;
+  /** In-scope stock value per day an item sweep ran, oldest first; `noCost` items are in neither amount. */
+  stock: Array<{ day: string; cost: number; sale: number; noCost: number }>;
 }
 
 export interface PvmResponse {

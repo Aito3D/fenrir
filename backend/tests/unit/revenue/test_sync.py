@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.app.core import database
 from backend.app.core.database import Base, _set_sqlite_pragmas, load_all_models
-from backend.app.services.revenue import store, sync
+from backend.app.services.revenue import stock, store, sync
 from backend.app.services.revenue.config import SYNC
 from backend.app.services.revenue.series import RevenueLine
 from backend.app.services.zoho import (
@@ -501,6 +501,8 @@ async def test_refresh_items_maps_zoho_fields_and_stamps(zoho, engine):
             "purchase_rate": 1000,
             "cf_prix_dealer_usd_unformatted": "",
             "status": "active",
+            "stock_on_hand": 3,
+            "rate": 1500,
         }
         return [row], page < 2
 
@@ -511,6 +513,10 @@ async def test_refresh_items_maps_zoho_fields_and_stamps(zoho, engine):
     async with store.snapshot(engine) as conn:
         scope = await store.read_scope_items(conn)
         assert await store.items_synced_at(conn) == now.isoformat()
+        # Two items, 3 in stock each: the sweep leaves the day's stock value behind.
+        assert await stock.read_stock_history(conn) == [
+            {"day": sync.org_today(now), "cost": 6000, "sale": 9000, "noCost": 0}
+        ]
     assert sorted(scope) == ["i1", "i2"]
     assert (scope["i1"].brand, scope["i1"].nature, scope["i1"].tax_percentage) == ("SUNLU", "Filaments", 16)
     assert scope["i1"].account_id == "acc1"

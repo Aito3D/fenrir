@@ -244,6 +244,15 @@ minute of the current month, then one table each.
   francs. Repairs, which the wear rate carried, are no longer in the result once depreciation is on: type them as a
   fixed cost if they matter.
 
+- **Stock value.** Each Zoho item sweep stores the day's in-scope stock in the `revenue_stock_history` setting
+  (`stock.py`): `stock_on_hand` × unit cost (dealer price, else purchase rate) and × `rate`. An item in stock without
+  a cost is in neither amount and counted in `noCost`; scope is by item facts only, manual decisions are not read.
+  `/result` carries the history as `stock` (`[{day, cost, sale, noCost}]`). Buying stock is never a charge here: the
+  goods' cost is counted when they sell, the filament when it is printed.
+- **Filament gap.** `filamentGap` compares, over the last 3 closed months, what Zoho booked on account 60220000
+  (`REVENUE_FILAMENT_ACCOUNT_ID`, read from the fixed-accounts cache) with the print log's filament. That account
+  must keep a 0 % share in the fixed costs: the filament is already in `variable`.
+
 Reads: `GET /api/v1/revenue/result`, `GET|PUT /api/v1/revenue/fixed-accounts`
 (`{month, readAt, accounts: [{id, code, name, active, flag, month, year, usual, percent, type, goodsShare}]}`; PUT takes
 `{accounts: {id: {percent, type, goodsShare}}}`), `POST /api/v1/revenue/fixed-accounts/refresh?scope=current|all`
