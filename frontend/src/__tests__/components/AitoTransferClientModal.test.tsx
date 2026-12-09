@@ -87,14 +87,24 @@ describe('TransferClientModal', () => {
     expect(transfer).toBeEnabled();
   });
 
-  it('never offers to create a new client from the search', async () => {
-    mockZoho();
+  it('creates a new client from the search and transfers the card to it', async () => {
+    const puts = mockZoho();
+    const dupont = contact({ id: 'n1', name: 'Jean DUPONT', mobile: '+689-87123456' });
+    server.use(http.post('/api/v1/zoho/contacts', () => HttpResponse.json(dupont, { status: 201 })));
     const user = userEvent.setup();
     render(<TransferClientModal project={project} onClose={vi.fn()} />);
-    await user.type(screen.getByRole('combobox'), 'pac');
-    await screen.findByRole('option', { name: /PACIFIC MARINE/ });
-    expect(screen.queryByText('Create new client')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /new client/i })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('combobox'), 'dup');
+    await user.click(await screen.findByRole('button', { name: /create new client/i }));
+    // The form owns the footer while it is open.
+    expect(screen.queryByRole('button', { name: 'Transfer' })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText(/first name/i), 'Jean');
+    await user.type(screen.getByLabelText(/last name/i), 'Dupont');
+    await user.type(screen.getByLabelText(/phone/i), '87123456');
+    await user.click(screen.getByRole('button', { name: /create/i }));
+    expect(await screen.findByText('From ACME SARL to Jean DUPONT')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Transfer' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].body).toMatchObject({ client_id: 'n1', client_name: 'Jean DUPONT' });
   });
 
   it('PUTs the mapped contact, toasts, hands the card to onDone and closes', async () => {

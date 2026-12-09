@@ -308,6 +308,7 @@ export default {
     linkCopyFailed: 'Не вдалося скопіювати посилання',
     printJobTicket: 'Друк робочого листа',
     transferClient: 'Передати іншому клієнту…',
+    wrongClient: "Не той клієнт?",
     watchCard: 'Стежити за карткою…',
     watchingCard: 'Стежу…',
     transferClientTitle: 'Передати іншому клієнту',

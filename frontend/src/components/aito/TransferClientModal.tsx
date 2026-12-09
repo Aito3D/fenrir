@@ -17,6 +17,7 @@ import { AitoDialogShell } from './AitoDialogShell';
 import { AitoDialogFooter } from './AitoDialogFooter';
 import { ClientCombobox } from './ClientCombobox';
 import { ContactPersonPicker } from './ContactPersonPicker';
+import { NewContactForm } from './NewContactForm';
 import { useAitoZohoStatus } from '../../hooks/useAitoZohoStatus';
 
 /** A beat past .animate-modal-out's 150ms — the margin MergeProjectModal gives. */
@@ -37,8 +38,8 @@ function transferBody(draft: ClientDraft) {
 }
 
 /** Hand the card to another Zoho contact (spec A5): the drawer's client search
- *  (without "create new" — a new contact is made from the drawer) plus its
- *  walk-in reset, a "From … to …" line once a client is picked, and one PUT.
+ *  (with its "create new" row, which swaps in the drawer's new-contact form:
+ *  the created contact becomes the pick) plus its walk-in reset, a "From … to …" line once a client is picked, and one PUT.
  *
  *  Rendered by the panel over itself (z-[110]), like MergeProjectModal. On
  *  success the answer is written straight into the board cache, which is
@@ -58,6 +59,7 @@ export function TransferClientModal({
   const { showToast } = useToast();
   const [draft, setDraft] = useState<ClientDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   // The company whose person list answered empty or failed: nothing will be
   // auto-picked for it, so Transfer stops waiting and sends no person.
   const [noPersonFor, setNoPersonFor] = useState<string | null>(null);
@@ -128,15 +130,27 @@ export function TransferClientModal({
           the input as an absolute layer and must be free to cover the
           footer rather than scroll inside a short box. */}
       <div className="space-y-3 px-6 pb-4">
+        {creating ? (
+          // The form's social pair is dropped: transfer-client does not accept it.
+          <NewContactForm
+            onCancel={() => setCreating(false)}
+            onCreated={(contact) => {
+              choose(draftFromContact(contact, defaultId));
+              setCreating(false);
+            }}
+          />
+        ) : (
         <ClientCombobox
           clientName={draft?.name ?? ''}
+          onCreateNew={() => setCreating(true)}
           onSelect={(contact: ZohoContact) => choose(draftFromContact(contact, defaultId))}
           // The reset arrow is the drawer's walk-in choice; hidden when
           // the walk-in is already the card's client or the pick.
           onReset={() => choose(defaultClientDraft(defaultId, defaultName))}
           showReset={defaultId !== '' && project.client_id !== defaultId && draft?.id !== defaultId}
         />
-        {draft && draft.isCompany && !draft.isDefault && (
+        )}
+        {!creating && draft && draft.isCompany && !draft.isDefault && (
           <ContactPersonPicker
             key={draft.id}
             contactId={draft.id}
@@ -148,21 +162,22 @@ export function TransferClientModal({
             variant="sheet"
           />
         )}
-        {changed && (
+        {!creating && changed && (
           <p className="animate-rise text-sm text-white">
             {t('aito.transferClientFromTo', { from: project.client_name ?? t('aito.noClient'), to: draft.name })}
           </p>
         )}
       </div>
 
-      <AitoDialogFooter
+      {/* The new-contact form brings its own Cancel / Create row. */}
+      {!creating && <AitoDialogFooter
         error={error}
         pending={transfer.isPending}
         onCancel={requestClose}
         confirmLabel={t('aito.transferClientConfirm')}
         confirmDisabled={!changed || personPending || transfer.isPending}
         onConfirm={() => draft && transfer.mutate(draft)}
-      />
+      />}
     </AitoDialogShell>
   );
 }

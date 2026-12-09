@@ -307,6 +307,7 @@ export default {
     linkCopyFailed: '无法复制链接',
     printJobTicket: '打印工单',
     transferClient: '转给其他客户…',
+    wrongClient: "不是这位客户？",
     watchCard: '关注此卡片…',
     watchingCard: '已关注…',
     transferClientTitle: '转给其他客户',

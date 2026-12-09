@@ -307,6 +307,7 @@ export default {
     linkCopyFailed: 'Bağlantı kopyalanamadı',
     printJobTicket: 'İş fişini yazdır',
     transferClient: 'Başka bir müşteriye aktar…',
+    wrongClient: "Doğru müşteri değil mi?",
     watchCard: 'Bu kartı izle…',
     watchingCard: 'İzleniyor…',
     transferClientTitle: 'Başka bir müşteriye aktar',

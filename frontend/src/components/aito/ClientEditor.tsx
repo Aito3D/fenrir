@@ -534,18 +534,6 @@ export function ClientEditor({
         </>
       )}
       {!hasName && <p className="text-xs text-bambu-gray">{t('aito.clientNameRequired')}</p>}
-      {/* Invoiced cards are locked to their client (transfer_client 409s). */}
-      {onChangeClient && !project.quote_invoiced && (
-        <button
-          type="button"
-          onClick={onChangeClient}
-          className={`flex items-center gap-1.5 rounded-md text-[.8rem] text-bambu-green-light hover:text-white ${focusRingCls}`}
-        >
-          <UserRoundPen className="h-3.5 w-3.5" aria-hidden="true" />
-          {t('aito.transferClient')}
-        </button>
-      )}
-
       <div>
         <label htmlFor="panel-client-phone" className={fieldLabelCls}>
           {t('aito.clientPhone')}
@@ -652,6 +640,24 @@ export function ClientEditor({
           </button>
         </span>
       </div>
+
+      {/* Swapping the client is a different job from editing this one, so it
+          sits apart, below the save row: renaming here to "change client"
+          would rewrite the Books contact on every one of its cards.
+          Invoiced cards are locked to their client (transfer_client 409s). */}
+      {onChangeClient && !project.quote_invoiced && (
+        <div className="flex items-center justify-between gap-2.5 border-t border-bambu-dark-tertiary pt-3 text-[.8rem]">
+          <span className="min-w-0 truncate text-bambu-gray">{t('aito.wrongClient')}</span>
+          <button
+            type="button"
+            onClick={onChangeClient}
+            className={`flex flex-shrink-0 items-center gap-1.5 rounded-md text-bambu-green-light hover:text-white ${focusRingCls}`}
+          >
+            <UserRoundPen className="h-3.5 w-3.5" aria-hidden="true" />
+            {t('aito.transferClient')}
+          </button>
+        </div>
+      )}
     </form>
   );
 }

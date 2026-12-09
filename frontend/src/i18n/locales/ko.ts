@@ -307,6 +307,7 @@ export default {
     linkCopyFailed: '링크를 복사할 수 없습니다',
     printJobTicket: '작업 전표 인쇄',
     transferClient: '다른 고객에게 이전…',
+    wrongClient: "다른 고객인가요?",
     watchCard: '이 카드 관찰…',
     watchingCard: '관찰 중…',
     transferClientTitle: '다른 고객에게 이전',

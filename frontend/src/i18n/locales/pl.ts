@@ -10737,6 +10737,7 @@ export default {
     linkCopyFailed: 'Nie udało się skopiować linku',
     printJobTicket: 'Drukuj kartę zlecenia',
     transferClient: 'Przenieś do innego klienta…',
+    wrongClient: "To nie ten klient?",
     watchCard: 'Obserwuj tę kartę…',
     watchingCard: 'Obserwowanie…',
     transferClientTitle: 'Przenieś do innego klienta',

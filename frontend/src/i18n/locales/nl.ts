@@ -10738,6 +10738,7 @@ export default {
     linkCopyFailed: 'Kon de link niet kopiëren',
     printJobTicket: 'Werkbon afdrukken',
     transferClient: 'Overdragen aan een andere klant…',
+    wrongClient: "Niet de juiste klant?",
     watchCard: 'Deze kaart volgen…',
     watchingCard: 'Gevolgd…',
     transferClientTitle: 'Overdragen aan een andere klant',

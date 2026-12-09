@@ -307,6 +307,7 @@ export default {
     linkCopyFailed: 'リンクをコピーできませんでした',
     printJobTicket: '作業票を印刷',
     transferClient: '別の顧客へ移管…',
+    wrongClient: "顧客が違いますか？",
     watchCard: 'このカードをウォッチ…',
     watchingCard: 'ウォッチ中…',
     transferClientTitle: '別の顧客へ移管',

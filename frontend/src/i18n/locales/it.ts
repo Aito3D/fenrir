@@ -307,6 +307,7 @@ export default {
     linkCopyFailed: 'Impossibile copiare il link',
     printJobTicket: 'Stampa scheda di lavoro',
     transferClient: 'Trasferisci a un altro cliente…',
+    wrongClient: "Non è il cliente giusto?",
     watchCard: 'Segui questa scheda…',
     watchingCard: 'Seguita…',
     transferClientTitle: 'Trasferisci a un altro cliente',

@@ -307,6 +307,7 @@ export default {
     linkCopyFailed: 'Link konnte nicht kopiert werden',
     printJobTicket: 'Auftragszettel drucken',
     transferClient: 'An einen anderen Kunden übertragen…',
+    wrongClient: "Nicht der richtige Kunde?",
     watchCard: 'Diese Karte beobachten…',
     watchingCard: 'Beobachtet…',
     transferClientTitle: 'An einen anderen Kunden übertragen',

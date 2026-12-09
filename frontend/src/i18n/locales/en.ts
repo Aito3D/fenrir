@@ -310,6 +310,7 @@ export default {
     linkCopyFailed: 'Could not copy the link',
     printJobTicket: 'Print job ticket',
     transferClient: 'Transfer to another client…',
+    wrongClient: "Not the right client?",
     watchCard: 'Watch this card…',
     watchingCard: 'Watching…',
     transferClientTitle: 'Transfer to another client',

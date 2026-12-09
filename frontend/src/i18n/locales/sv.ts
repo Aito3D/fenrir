@@ -10771,6 +10771,7 @@ errors: {
     linkCopyFailed: 'Kunde inte kopiera länken',
     printJobTicket: 'Skriv ut arbetsorder',
     transferClient: 'Överför till en annan kund…',
+    wrongClient: "Fel kund?",
     watchCard: 'Bevaka det här kortet…',
     watchingCard: 'Bevakas…',
     transferClientTitle: 'Överför till en annan kund',
