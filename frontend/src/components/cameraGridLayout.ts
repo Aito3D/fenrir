@@ -128,3 +128,39 @@ export function computeWallFit(opts: {
   }
   return best;
 }
+
+/** Minutes two prints' ETAs must differ before their wall tiles swap places. */
+export const ETA_SWAP_THRESHOLD_MIN = 5;
+
+/**
+ * Hysteresis for the wall's active-print order: ETAs tick every update, so a
+ * plain sort makes tiles with close finish times trade places every few
+ * seconds. Start from the order on screen (`prevIds`) and swap neighbours only
+ * when the later one finishes at least `threshold` minutes sooner. Newcomers
+ * enter at their exact-ETA slot. `sorted` must be ETA-ascending.
+ */
+export function stabilizeEtaOrder<T extends { id: number; remainingTime: number | null }>(
+  sorted: T[],
+  prevIds: readonly number[],
+  threshold = ETA_SWAP_THRESHOLD_MIN,
+): T[] {
+  const eta = (p: T) => p.remainingTime ?? 0;
+  const prevPos = new Map(prevIds.map((id, i) => [id, i]));
+  const out = sorted.filter(p => prevPos.has(p.id)).sort((a, b) => prevPos.get(a.id)! - prevPos.get(b.id)!);
+  for (const p of sorted) {
+    if (prevPos.has(p.id)) continue;
+    const at = out.findIndex(q => eta(q) > eta(p));
+    out.splice(at === -1 ? out.length : at, 0, p);
+  }
+  // Each swap fixes a strict inversion of the true ETA order, so this ends.
+  for (let swapped = true; swapped; ) {
+    swapped = false;
+    for (let i = 0; i + 1 < out.length; i++) {
+      if (eta(out[i + 1]) <= eta(out[i]) - threshold) {
+        [out[i], out[i + 1]] = [out[i + 1], out[i]];
+        swapped = true;
+      }
+    }
+  }
+  return out;
+}

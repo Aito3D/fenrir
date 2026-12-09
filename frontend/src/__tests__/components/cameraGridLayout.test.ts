@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeWallFit } from '../../components/cameraGridLayout';
+import { computeWallFit, stabilizeEtaOrder } from '../../components/cameraGridLayout';
 
 describe('computeWallFit', () => {
   it('returns null for degenerate inputs', () => {
@@ -59,5 +59,26 @@ describe('computeWallFit', () => {
     // rows fit; with abundant height, cols=1 always gives the widest tile.
     const fit = computeWallFit({ count: 3, width: 900, height: 100000, gap: 8 })!;
     expect(fit.cols).toBe(1);
+  });
+});
+
+describe('stabilizeEtaOrder', () => {
+  const p = (id: number, remainingTime: number) => ({ id, remainingTime });
+  const ids = (list: { id: number }[]) => list.map(x => x.id);
+
+  it('keeps the on-screen order while ETAs differ by less than 5 min', () => {
+    expect(ids(stabilizeEtaOrder([p(2, 58), p(1, 60)], [1, 2]))).toEqual([1, 2]);
+  });
+
+  it('swaps once the later tile finishes 5 min sooner', () => {
+    expect(ids(stabilizeEtaOrder([p(2, 55), p(1, 60)], [1, 2]))).toEqual([2, 1]);
+  });
+
+  it('puts a newcomer at its exact-ETA slot', () => {
+    expect(ids(stabilizeEtaOrder([p(1, 10), p(3, 20), p(2, 30)], [1, 2]))).toEqual([1, 3, 2]);
+  });
+
+  it('drops printers that left the active tier', () => {
+    expect(ids(stabilizeEtaOrder([p(2, 30)], [1, 2]))).toEqual([2]);
   });
 });

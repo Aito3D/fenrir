@@ -15,7 +15,7 @@ import { useFlipReorder } from '../hooks/useFlipReorder';
 import { useIdleHide } from '../hooks/useIdleHide';
 import { useStaggeredEntrance } from '../hooks/useStaggeredEntrance';
 import type { GridLayout } from './cameraGridLayout';
-import { GRID_LAYOUT_COLS, GRID_STREAM_MAX_PRINTERS, computeWallFit } from './cameraGridLayout';
+import { GRID_LAYOUT_COLS, GRID_STREAM_MAX_PRINTERS, computeWallFit, stabilizeEtaOrder } from './cameraGridLayout';
 import { CameraGridCard } from './cameraGrid/CameraGridCard';
 import type { GridCardHandlers } from './cameraGrid/CameraGridCard';
 import { WebRTCGridCard } from './cameraGrid/WebRTCGridCard';
@@ -308,6 +308,7 @@ export function CameraGrid({
   // models → MJPEG grid. gridPrinters keeps the full sorted list for rendering
   // — tiles interleave both stream types so the order stays correct across
   // mixed fleets.
+  const prevActiveIdsRef = useRef<number[]>([]);
   const { gridPrinters, mjpegPrinters, webrtcPrinters } = useMemo(() => {
     const sorted = [...printers].sort((a, b) => {
       const ta = etaTier(a);
@@ -319,6 +320,12 @@ export function CameraGrid({
       }
       return a.name.localeCompare(b.name);
     });
+    // Active prints keep their on-screen order until ETAs differ enough (see stabilizeEtaOrder).
+    const activeCount = sorted.findIndex(p => etaTier(p) !== 0);
+    const split = activeCount === -1 ? sorted.length : activeCount;
+    const active = stabilizeEtaOrder(sorted.slice(0, split), prevActiveIdsRef.current);
+    prevActiveIdsRef.current = active.map(p => p.id);
+    sorted.splice(0, split, ...active);
     if (cameraEngine !== 'go2rtc') {
       return { gridPrinters: sorted, mjpegPrinters: sorted, webrtcPrinters: [] as GridPrinter[] };
     }
