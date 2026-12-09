@@ -14364,6 +14364,11 @@ async def lifespan(app: FastAPI):
 
     announcements_service.start()
 
+    # Revenue stock value: today's stock a few times a day and the past month ends, without a page visit.
+    from backend.app.services.revenue import stock as revenue_stock
+
+    revenue_stock.start()
+
     from backend.app.services.printer_media import start_printer_download_cleanup
 
     start_printer_download_cleanup()
@@ -14471,6 +14476,10 @@ async def lifespan(app: FastAPI):
     from backend.app.services import announcements as announcements_service
 
     announcements_service.stop()
+
+    from backend.app.services.revenue import stock as revenue_stock
+
+    revenue_stock.stop()
     from backend.app.services.printer_media import stop_printer_download_cleanup
 
     await stop_printer_download_cleanup()

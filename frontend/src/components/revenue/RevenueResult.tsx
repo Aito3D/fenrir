@@ -11,11 +11,14 @@ const dayMonth = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
 const DASH = '—';
 const signed = (n: number) => `${n > 0 ? '+' : ''}${formatFcp(n)}`;
 
-/** The stock at cost over its snapshots; a flat line would say nothing, so two points at least. */
-function StockTrend({ points, label }: { points: number[]; label: string }) {
-  const min = Math.min(...points);
-  const span = Math.max(...points) - min || 1;
-  const path = points.map((v, i) => `${(i / (points.length - 1)) * 100},${28 - ((v - min) / span) * 26}`).join(' ');
+/** The stock at cost over its readings, placed by date: month ends first, then every day. Two points at least. */
+function StockTrend({ points, label }: { points: Array<{ day: string; cost: number }>; label: string }) {
+  const costs = points.map((p) => p.cost);
+  const min = Math.min(...costs);
+  const span = Math.max(...costs) - min || 1;
+  const t0 = Date.parse(points[0].day);
+  const days = Date.parse(points[points.length - 1].day) - t0 || 1;
+  const path = points.map((p) => `${((Date.parse(p.day) - t0) / days) * 100},${28 - ((p.cost - min) / span) * 26}`).join(' ');
   return (
     <svg role="img" aria-label={label} viewBox="0 0 100 30" preserveAspectRatio="none" className="h-8 w-full text-bambu-green">
       <polyline points={path} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
@@ -102,7 +105,7 @@ export function RevenueResult({ version }: { version: unknown }) {
                 <Tile label={t('revenue.result.stockSale')} value={formatFcp(now.sale)}
                   hint={t('revenue.result.stockMargin', { amount: formatFcp(now.sale - now.cost) })} />
               </div>
-              {stock.length > 1 && <StockTrend points={stock.map((s) => s.cost)} label={t('revenue.result.stockTrend')} />}
+              {stock.length > 1 && <StockTrend points={stock} label={t('revenue.result.stockTrend')} />}
               {now.noCost > 0 && <p className={NOTE}>{t('revenue.result.stockNoCost', { n: now.noCost })}</p>}
             </>
           ) : <p className={NOTE}>{t('revenue.result.stockEmpty')}</p>}

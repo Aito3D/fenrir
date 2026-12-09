@@ -244,11 +244,15 @@ minute of the current month, then one table each.
   francs. Repairs, which the wear rate carried, are no longer in the result once depreciation is on: type them as a
   fixed cost if they matter.
 
-- **Stock value.** Each Zoho item sweep stores the day's in-scope stock in the `revenue_stock_history` setting
-  (`stock.py`): `stock_on_hand` × unit cost (dealer price, else purchase rate) and × `rate`. An item in stock without
-  a cost is in neither amount and counted in `noCost`; scope is by item facts only, manual decisions are not read.
-  `/result` carries the history as `stock` (`[{day, cost, sale, noCost}]`). Buying stock is never a charge here: the
-  goods' cost is counted when they sell, the filament when it is printed.
+- **Stock value.** `stock.py` reads Zoho's inventory valuation report (`/reports/inventoryvaluation` with
+  `filter_by=TransactionDate.CustomDate&to_date=…`, which answers the quantities in stock as of any day; without
+  `filter_by` Books ignores the date). A loop started with the app reads today's stock every 6 hours and fills the
+  month ends of the last 12 months once (about 4 calls a day read, through the sync's lane and pacing), so no page
+  visit is needed. Quantities are valued at today's prices: unit cost (dealer price, else purchase rate) and `rate`,
+  kept in `revenue_items`. Scope follows the item rules and the manual decisions. An item in stock without a cost
+  is in neither amount and counted in `noCost`. The history lives in the `revenue_stock_history` setting and
+  `/result` carries it as `stock` (`[{day, cost, sale, noCost}]`). Buying stock is never a charge here: the goods'
+  cost is counted when they sell, the filament when it is printed.
 - **Filament gap.** `filamentGap` compares, over the last 3 closed months, what Zoho booked on account 60220000
   (`REVENUE_FILAMENT_ACCOUNT_ID`, read from the fixed-accounts cache) with the print log's filament. That account
   must keep a 0 % share in the fixed costs: the filament is already in `variable`.

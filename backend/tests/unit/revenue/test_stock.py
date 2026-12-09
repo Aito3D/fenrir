@@ -1,39 +1,38 @@
+from datetime import datetime, timezone
+
 from backend.app.services.revenue.config import REVENUE_FILAMENT_ACCOUNT_ID
-from backend.app.services.revenue.stock import filament_gap, stock_snapshot
+from backend.app.services.revenue.scope import RevenueDecision, ScopeItem
+from backend.app.services.revenue.stock import days_to_read, filament_gap, stock_value
 
 
-def _item(**over) -> dict:
-    return {
-        "item_id": "1",
-        "name": "PLA Basic",
-        "brand": "Bambu Lab",
-        "stock_on_hand": 4,
-        "rate": 3000,
-        "purchase_rate": 1500,
-        "cf_prix_dealer_usd_unformatted": 2000,
-        **over,
+def _item(item_id: str, **over) -> ScopeItem:
+    return ScopeItem(**{"item_id": item_id, "name": "PLA Basic", "brand": "Bambu Lab", "unit_cost": 2000, **over})
+
+
+def test_stock_value_counts_in_scope_items_at_dealer_cost_and_sale_price():
+    items = {
+        "1": _item("1"),
+        "2": _item("2", brand="Hobie"),  # the sailing business: out of scope
+        "3": _item("3", unit_cost=None),
+        "4": _item("4", brand="Hobie"),  # out by its brand, in by a manual decision
+        "5": _item("5"),  # in by its brand, out by a manual decision
     }
+    decisions = {"4": RevenueDecision("4", True, ""), "5": RevenueDecision("5", False, "")}
+    quantities = {"1": 4, "2": 9, "3": 1, "4": 1, "5": 7, "unknown": 3, "1b": 0}
+    rates = {"1": 3000, "4": None}
+    assert stock_value(quantities, items, decisions, rates) == {"cost": 10000, "sale": 12000, "noCost": 1}
 
 
-def test_snapshot_values_in_scope_stock_at_dealer_cost_and_sale_price():
-    snap = stock_snapshot(
-        [
-            _item(),
-            _item(item_id="2", brand="Hobie"),  # the sailing business: out of scope
-            _item(item_id="3", stock_on_hand=0),
-            _item(item_id="4", stock_on_hand=-2),  # oversold in Zoho: not a stock
-            _item(item_id="5", purchase_rate=None, cf_prix_dealer_usd_unformatted=None),
-        ]
-    )
-    assert snap == {"cost": 8000, "sale": 12000, "noCost": 1}
-
-
-def test_snapshot_reads_zoho_strings_and_blanks():
-    assert stock_snapshot([_item(stock_on_hand="2.0", rate="", brand=" Bambu Lab ")]) == {
-        "cost": 4000,
-        "sale": 0,
-        "noCost": 0,
-    }
+def test_days_to_read_asks_for_today_then_the_missing_month_ends_newest_first():
+    now = datetime(2026, 12, 9, 6, tzinfo=timezone.utc)
+    assert days_to_read({}, "2026-12-08", now) == ["2026-12-08", "2026-11-30", "2026-10-31"]
+    fresh = {"2026-12-08": {"readAt": "2026-12-09T03:00:00+00:00"}, "2026-11-30": {}}
+    assert days_to_read(fresh, "2026-12-08", now) == ["2026-10-31", "2026-09-30", "2026-08-31"]
+    stale = {"2026-12-08": {"readAt": "2026-12-08T20:00:00+00:00"}}
+    assert days_to_read(stale, "2026-12-08", now)[0] == "2026-12-08"
+    done = {d: {} for d in ["2025-12-31", "2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31"]}
+    done |= {d: {} for d in ["2026-06-30", "2026-07-31", "2026-08-31", "2026-09-30", "2026-10-31", "2026-11-30"]}
+    assert days_to_read({**fresh, **done}, "2026-12-08", now) == []
 
 
 def _bucket(month: str, filament: float) -> dict:

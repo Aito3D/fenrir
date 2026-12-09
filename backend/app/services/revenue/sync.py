@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 from backend.app.core import database
 from backend.app.core.tasks import spawn_background_task
-from backend.app.services.revenue import cash, stock, store
+from backend.app.services.revenue import cash, store
 from backend.app.services.revenue.config import REVENUE_HISTORY_START, REVENUE_LINE_FORMAT, SYNC
 from backend.app.services.revenue.dates import days_between, org_today
 from backend.app.services.revenue.series import RevenueLine
@@ -216,6 +216,7 @@ def _item_row(it: dict) -> dict:
         "tax_percentage": _optional_float(it.get("tax_percentage")),
         "purchase_rate": _optional_float(it.get("purchase_rate")),
         "dealer_price": _optional_float(it.get("cf_prix_dealer_usd_unformatted")),
+        "rate": _optional_float(it.get("rate")),
         "status": it.get("status"),
     }
 
@@ -365,11 +366,10 @@ async def refresh_revenue_items(db, now: datetime) -> bool:
     else:
         raise ZohoUpstreamError(f"Zoho item listing has more than {ITEM_PAGE_CAP} pages")
     # A listing that shifts between pages can repeat an item; the last copy wins.
-    unique = list({it["item_id"]: it for it in items if it.get("item_id")}.values())
-    if not unique:
+    rows = list({it["item_id"]: _item_row(it) for it in items if it.get("item_id")}.values())
+    if not rows:
         return False
-    await store.replace_items(db, [_item_row(it) for it in unique], now)
-    await stock.save_stock_day(db, org_today(now), stock.stock_snapshot(unique))
+    await store.replace_items(db, rows, now)
     return True
 
 

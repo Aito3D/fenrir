@@ -95,6 +95,10 @@ class FakeZoho:
         self.item_pages.append(page)
         return await self.items(page)
 
+    async def inventory_valuation_page(self, db, to_date, page):
+        self.stock_calls.append((to_date, page))
+        return self.stock_pages[page - 1], page < len(self.stock_pages)
+
 
 @pytest.fixture
 async def engine(tmp_path, monkeypatch):
@@ -128,6 +132,7 @@ def zoho(engine, sleeps, monkeypatch):
         "sales_by_item_by_customer",
         "get_contact",
         "list_items_page_all",
+        "inventory_valuation_page",
         "sales_by_item_range",
         "list_customer_payments_page",
         "list_unpaid_invoices_page",
@@ -501,8 +506,6 @@ async def test_refresh_items_maps_zoho_fields_and_stamps(zoho, engine):
             "purchase_rate": 1000,
             "cf_prix_dealer_usd_unformatted": "",
             "status": "active",
-            "stock_on_hand": 3,
-            "rate": 1500,
         }
         return [row], page < 2
 
@@ -513,10 +516,6 @@ async def test_refresh_items_maps_zoho_fields_and_stamps(zoho, engine):
     async with store.snapshot(engine) as conn:
         scope = await store.read_scope_items(conn)
         assert await store.items_synced_at(conn) == now.isoformat()
-        # Two items, 3 in stock each: the sweep leaves the day's stock value behind.
-        assert await stock.read_stock_history(conn) == [
-            {"day": sync.org_today(now), "cost": 6000, "sale": 9000, "noCost": 0}
-        ]
     assert sorted(scope) == ["i1", "i2"]
     assert (scope["i1"].brand, scope["i1"].nature, scope["i1"].tax_percentage) == ("SUNLU", "Filaments", 16)
     assert scope["i1"].account_id == "acc1"
@@ -1305,3 +1304,26 @@ async def test_cash_detail_step_waits_for_the_first_item_listing(zoho, engine):
     await seed_items()
     await refresh_cash()
     assert [c for c in zoho.cash_calls if c[0] == "invoice"] == [("invoice", "open")]
+
+
+async def test_stock_refresh_reads_today_and_past_month_ends_without_a_page_visit(zoho, engine, monkeypatch):
+    async def items(page):
+        row = {"item_id": "i1", "name": "PLA", "brand": "SUNLU", "purchase_rate": 1000, "rate": 1500}
+        return [row], False
+
+    zoho.items = items
+    zoho.stock_calls = []
+    # Largest first: the page stops at the first empty item, the second page is never asked for.
+    zoho.stock_pages = [
+        [{"item_id": "i1", "quantity_available": 3}, {"item_id": "gone", "quantity_available": 0}],
+        [{"item_id": "never", "quantity_available": 0}],
+    ]
+    monkeypatch.setattr(stock, "org_today", lambda now=None: TODAY)
+    now = datetime.now(timezone.utc)
+    assert await stock.refresh(now) == stock.DAYS_PER_PASS
+    assert zoho.item_pages == [1]  # the item table was empty: swept once
+    assert [page for _, page in zoho.stock_calls] == [1] * stock.DAYS_PER_PASS
+    async with store.snapshot(engine) as conn:
+        history = await stock.read_stock_history(conn)
+    assert history[-1] == {"day": TODAY, "cost": 3000, "sale": 4500, "noCost": 0}
+    assert len(history) == stock.DAYS_PER_PASS and history[0]["day"] < history[1]["day"] < TODAY

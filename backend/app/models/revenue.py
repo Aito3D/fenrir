@@ -85,6 +85,7 @@ class RevenueItem(Base):
     tax_percentage: Mapped[float | None] = mapped_column(Float, nullable=True)
     purchase_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     dealer_price: Mapped[float | None] = mapped_column(Float, nullable=True)  # cf_prix_dealer_usd_unformatted
+    rate: Mapped[float | None] = mapped_column(Float, nullable=True)  # sale price
     status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     fetched_at: Mapped[str] = mapped_column(String(40))
 

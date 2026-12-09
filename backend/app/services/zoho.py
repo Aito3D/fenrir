@@ -1005,6 +1005,27 @@ class ZohoService:
         )
         return body.get("items") or [], bool((body.get("page_context") or {}).get("has_more_page"))
 
+    async def inventory_valuation_page(self, db: AsyncSession, to_date: str, page: int) -> tuple[list[dict], bool]:
+        """Stock as of `to_date`, largest quantities first ({item_id, quantity_available, asset_value}), plus has-more.
+
+        Without `filter_by` Books ignores the date and answers for the current month.
+        """
+        body = await self._request(
+            db,
+            "GET",
+            "/reports/inventoryvaluation",
+            params={
+                "filter_by": "TransactionDate.CustomDate",
+                "to_date": to_date,
+                "sort_column": "quantity_available",
+                "sort_order": "D",
+                "page": page,
+                "per_page": 200,
+            },
+        )
+        rows = [r for group in body.get("inventory_valuation") or [] for r in group.get("inventory_valuation") or []]
+        return rows, bool((body.get("page_context") or {}).get("has_more_page"))
+
     async def list_items_page_all(self, db: AsyncSession, page: int) -> tuple[list[dict], bool]:
         """One unfiltered page of Books items (200 per page), plus a has-more flag."""
         body = await self._request(db, "GET", "/items", params={"page": page, "per_page": 200})
