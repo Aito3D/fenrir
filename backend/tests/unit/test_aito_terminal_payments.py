@@ -804,9 +804,11 @@ async def test_apply_refreshes_the_row_after_accept_quote_rolls_back(db_session,
 
 
 @pytest.mark.asyncio
-async def test_concurrent_starts_are_serialized_by_the_lock(file_engine):
+async def test_concurrent_starts_are_serialized_by_the_lock(file_engine, monkeypatch):
     """Two starts that straddle the guard-then-insert must not both reserve
     a row: `_start_lock` serialises the check. See FINDING 6."""
+    # a contended asyncio.Lock binds to its loop; an earlier test's loop would raise RuntimeError here
+    monkeypatch.setattr(svc, "_start_lock", asyncio.Lock())
     # file_engine: two sessions committing at once need a connection each (see the fixture)
     maker = async_sessionmaker(file_engine, class_=AsyncSession, expire_on_commit=False)
     async with maker() as s0:
