@@ -474,6 +474,22 @@ export interface ResultResponse {
   filamentGap: { months: Array<{ month: string; books: number; printed: number }>; books: number; printed: number } | null;
   /** In-scope stock value per day an item sweep ran, oldest first; `noCost` items are in neither amount. */
   stock: Array<{ day: string; cost: number; sale: number; noCost: number }>;
+  /** What today's stock is made of, largest at cost first; null before the first read. */
+  stockDetail: {
+    day: string;
+    byBrand: StockGroup[];
+    byNature: StockGroup[];
+    top: Array<{ name: string; units: number; cost: number; sale: number }>;
+    noCost: Array<{ name: string; units: number }>;
+  } | null;
+}
+
+export interface StockGroup {
+  name: string;
+  items: number;
+  units: number;
+  cost: number;
+  sale: number;
 }
 
 export interface PvmResponse {

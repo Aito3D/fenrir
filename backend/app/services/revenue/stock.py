@@ -25,6 +25,8 @@ from backend.app.services.zoho import ZohoNotConfiguredError, ZohoUpstreamError,
 logger = logging.getLogger(__name__)
 
 STOCK_HISTORY_KEY = "revenue_stock_history"
+STOCK_DETAIL_KEY = "revenue_stock_detail"
+TOP_LINES = 15
 GAP_MONTHS = 3
 HISTORY_MONTHS = 12
 PAGE_CAP = 30  # 6 000 items in stock; the org holds ~800
@@ -33,6 +35,34 @@ ITEMS_TTL = timedelta(days=1)
 DAYS_PER_PASS = 3
 LOOP_INTERVAL_S = 3600
 FIRST_PASS_DELAY_S = 120
+
+
+def _lines(
+    quantities: dict[str, float],
+    items: dict[str, ScopeItem],
+    decisions: dict[str, RevenueDecision],
+    rates: dict[str, float | None],
+) -> tuple[list[dict], list[dict]]:
+    """The in-scope items in stock as (valued lines, lines without a known cost), both at today's prices."""
+    valued, no_cost = [], []
+    for item_id, qty in quantities.items():
+        item = items.get(item_id)
+        if qty <= 0 or not classify_revenue_item(item, decisions.get(item_id)).included:
+            continue
+        if item is None or item.unit_cost is None:
+            no_cost.append({"name": item.name if item else item_id, "units": qty})
+            continue
+        valued.append(
+            {
+                "name": item.name,
+                "brand": item.brand or "",
+                "nature": item.nature or "",
+                "units": qty,
+                "cost": qty * item.unit_cost,
+                "sale": qty * (rates.get(item_id) or 0),
+            }
+        )
+    return valued, no_cost
 
 
 def stock_value(
@@ -47,18 +77,43 @@ def stock_value(
     valued here like a sale's cost is. An item in stock without a known cost is left out of both sides, so the gap
     between them stays a margin, and counted in `noCost`.
     """
-    cost = sale = 0.0
-    no_cost = 0
-    for item_id, qty in quantities.items():
-        item = items.get(item_id)
-        if qty <= 0 or not classify_revenue_item(item, decisions.get(item_id)).included:
-            continue
-        if item is None or item.unit_cost is None:
-            no_cost += 1
-            continue
-        cost += qty * item.unit_cost
-        sale += qty * (rates.get(item_id) or 0)
-    return {"cost": round(cost), "sale": round(sale), "noCost": no_cost}
+    valued, no_cost = _lines(quantities, items, decisions, rates)
+    return {
+        "cost": round(sum(v["cost"] for v in valued)),
+        "sale": round(sum(v["sale"] for v in valued)),
+        "noCost": len(no_cost),
+    }
+
+
+def _grouped(valued: list[dict], key: str) -> list[dict]:
+    groups: dict[str, dict] = {}
+    for v in valued:
+        g = groups.setdefault(v[key], {"name": v[key], "items": 0, "units": 0.0, "cost": 0.0, "sale": 0.0})
+        g["items"] += 1
+        for k in ("units", "cost", "sale"):
+            g[k] += v[k]
+    rows = sorted(groups.values(), key=lambda g: -g["cost"])
+    return [{**g, "units": round(g["units"]), "cost": round(g["cost"]), "sale": round(g["sale"])} for g in rows]
+
+
+def stock_detail(
+    quantities: dict[str, float],
+    items: dict[str, ScopeItem],
+    decisions: dict[str, RevenueDecision],
+    rates: dict[str, float | None],
+) -> dict:
+    """What the stock is made of: by brand, by nature, its largest lines at cost and the items without a cost."""
+    valued, no_cost = _lines(quantities, items, decisions, rates)
+    top = sorted(valued, key=lambda v: -v["cost"])[:TOP_LINES]
+    return {
+        "byBrand": _grouped(valued, "brand"),
+        "byNature": _grouped(valued, "nature"),
+        "top": [
+            {"name": v["name"], "units": round(v["units"]), "cost": round(v["cost"]), "sale": round(v["sale"])}
+            for v in top
+        ],
+        "noCost": [{"name": n["name"], "units": round(n["units"])} for n in no_cost],
+    }
 
 
 def days_to_read(history: dict[str, dict], today: str, now: datetime) -> list[str]:
@@ -100,6 +155,20 @@ async def read_stock_history(conn: AsyncConnection) -> list[dict]:
     ]
 
 
+async def read_stock_detail(conn: AsyncConnection) -> dict | None:
+    """{day, byBrand, byNature, top, noCost} of the last read of today's stock; None before the first one."""
+    raw = (await conn.execute(select(Settings.value).where(Settings.key == STOCK_DETAIL_KEY))).scalar_one_or_none()
+    return json.loads(raw) if raw else None
+
+
+async def _put(db, key: str, value: dict) -> None:
+    row = (await db.execute(select(Settings).where(Settings.key == key))).scalar_one_or_none()
+    if row is None:
+        db.add(Settings(key=key, value=json.dumps(value)))
+    else:
+        row.value = json.dumps(value)
+
+
 async def refresh(now: datetime | None = None) -> int:
     """Reads the days `days_to_read` asks for and stores their value; returns how many were read."""
     now = now or datetime.now(timezone.utc)
@@ -107,6 +176,9 @@ async def refresh(now: datetime | None = None) -> int:
     async with sync._lane, database.async_session() as db:
         async with store.snapshot() as conn:
             days = days_to_read(await _read_history(conn), today, now)
+            # The detail only exists for today's last read: an upgrade or a new day asks for one.
+            if today not in days and ((await read_stock_detail(conn)) or {}).get("day") != today:
+                days = [today, *days][:DAYS_PER_PASS]
             synced_at = await store.items_synced_at(conn)
         if not days:
             return 0
@@ -121,14 +193,13 @@ async def refresh(now: datetime | None = None) -> int:
             decisions = {d.item_id: d for d in await store.read_decisions(conn)}
             rates = {r.item_id: r.rate for r in await conn.execute(select(RevenueItem.item_id, RevenueItem.rate))}
         for day in days:
-            snap = stock_value(await _quantities(db, day), items, decisions, rates)
+            quantities = await _quantities(db, day)
             row = (await db.execute(select(Settings).where(Settings.key == STOCK_HISTORY_KEY))).scalar_one_or_none()
             history = json.loads(row.value) if row and row.value else {}
-            history[day] = {**snap, "readAt": now.isoformat()}
-            if row is None:
-                db.add(Settings(key=STOCK_HISTORY_KEY, value=json.dumps(history)))
-            else:
-                row.value = json.dumps(history)
+            history[day] = {**stock_value(quantities, items, decisions, rates), "readAt": now.isoformat()}
+            await _put(db, STOCK_HISTORY_KEY, history)
+            if day == today:
+                await _put(db, STOCK_DETAIL_KEY, {"day": day, **stock_detail(quantities, items, decisions, rates)})
             await db.commit()
     return len(days)
 

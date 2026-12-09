@@ -793,6 +793,7 @@ async def get_result(
             production.LABOR_KEY,
             production.DEPRECIATION_KEY,
             stock.STOCK_HISTORY_KEY,
+            stock.STOCK_DETAIL_KEY,
         )
         return "|".join([str(await store.get_setting(conn, k)) for k in keys])
 
@@ -835,6 +836,7 @@ async def get_result(
             **built,
             "filamentGap": stock.filament_gap(months, books, today, costs.first_day),
             "stock": await stock.read_stock_history(conn),
+            "stockDetail": await stock.read_stock_detail(conn),
         }
 
     return await _respond(request, user, build, now=now, extra_stamp=stamp, by_minute=True)

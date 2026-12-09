@@ -21,6 +21,7 @@ import { RevenueCalendar } from '../components/revenue/RevenueCalendar';
 import { RevenueMenu } from '../components/revenue/RevenueMenu';
 import { RevenueReview } from '../components/revenue/RevenueReview';
 import { RevenueResult } from '../components/revenue/RevenueResult';
+import { RevenueStock } from '../components/revenue/RevenueStock';
 import { RevenueBridge } from '../components/revenue/RevenueBridge';
 import { RevenueCohorts } from '../components/revenue/RevenueCohorts';
 import { RevenueCharges } from '../components/revenue/RevenueCharges';
@@ -569,6 +570,7 @@ export function RevenuePage() {
                 onDrill={data.granularity !== 'day' ? drill : undefined} drillDepth={drillStack.length} onBack={drillBack} today={today} />
               {/* Whole-business figures: a filtered page would show numbers that ignore its filter. */}
               {unfiltered && can.margin && <RevenueResult version={data} />}
+              {unfiltered && can.margin && <RevenueStock version={data} />}
               {(() => {
                 const table = (
                   <RevenueTable buckets={data.buckets} granularity={data.granularity} taxMode={active.taxMode} canMargin={can.margin} filterParams={filterParams} version={data}

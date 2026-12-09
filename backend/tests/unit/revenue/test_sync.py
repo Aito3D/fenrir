@@ -1330,3 +1330,6 @@ async def test_stock_refresh_reads_today_and_past_month_ends_without_a_page_visi
         history = await stock.read_stock_history(conn)
     assert history[-1] == {"day": TODAY, "cost": 3000, "sale": 4500, "noCost": 0}
     assert len(history) == stock.DAYS_PER_PASS and history[0]["day"] < history[1]["day"] < TODAY
+    async with store.snapshot(engine) as conn:
+        detail = await stock.read_stock_detail(conn)
+    assert detail["day"] == TODAY and detail["top"] == [{"name": "PLA", "units": 3, "cost": 3000, "sale": 4500}]

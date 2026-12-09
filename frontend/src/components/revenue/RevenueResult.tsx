@@ -11,29 +11,12 @@ const dayMonth = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
 const DASH = '—';
 const signed = (n: number) => `${n > 0 ? '+' : ''}${formatFcp(n)}`;
 
-/** The stock at cost over its readings, placed by date: month ends first, then every day. Two points at least. */
-function StockTrend({ points, label }: { points: Array<{ day: string; cost: number }>; label: string }) {
-  const costs = points.map((p) => p.cost);
-  const min = Math.min(...costs);
-  const span = Math.max(...costs) - min || 1;
-  const t0 = Date.parse(points[0].day);
-  const days = Date.parse(points[points.length - 1].day) - t0 || 1;
-  const path = points.map((p) => `${((Date.parse(p.day) - t0) / days) * 100},${28 - ((p.cost - min) / span) * 26}`).join(' ');
-  return (
-    <svg role="img" aria-label={label} viewBox="0 0 100 30" preserveAspectRatio="none" className="h-8 w-full text-bambu-green">
-      <polyline points={path} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
-}
-
 /** « Do I make money? »: revenue minus every cost per month, and the sales the month needs to cover its charges. */
 export function RevenueResult({ version }: { version: unknown }) {
   const { t } = useTranslation();
   const { data, error } = useRevenueResource<ResultResponse>('/api/v1/revenue/result', version);
   const month = data?.months[data.months.length - 1];
   const be = data?.breakEven ?? null;
-  const stock = data?.stock ?? [];
-  const now = stock[stock.length - 1];
   const gap = data?.filamentGap ?? null;
   return (
     <Panel title={t('revenue.result.title')}>
@@ -96,19 +79,6 @@ export function RevenueResult({ version }: { version: unknown }) {
               </tbody>
             </table>
           </div>
-          {/* Buying stock turns cash into goods, it is not a loss: the result above never counts a purchase, this shows where the money sits. */}
-          {now ? (
-            <>
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(13.5rem,1fr))] gap-2">
-                <Tile label={t('revenue.result.stockCost')} value={formatFcp(now.cost)}
-                  hint={stock.length > 1 ? t('revenue.result.stockSince', { delta: signed(now.cost - stock[0].cost), day: `${dayMonth(stock[0].day)}/${stock[0].day.slice(0, 4)}` }) : undefined} />
-                <Tile label={t('revenue.result.stockSale')} value={formatFcp(now.sale)}
-                  hint={t('revenue.result.stockMargin', { amount: formatFcp(now.sale - now.cost) })} />
-              </div>
-              {stock.length > 1 && <StockTrend points={stock} label={t('revenue.result.stockTrend')} />}
-              {now.noCost > 0 && <p className={NOTE}>{t('revenue.result.stockNoCost', { n: now.noCost })}</p>}
-            </>
-          ) : <p className={NOTE}>{t('revenue.result.stockEmpty')}</p>}
           {gap && (
             <p className={NOTE}>
               {t('revenue.result.filamentGap', {

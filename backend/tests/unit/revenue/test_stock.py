@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from backend.app.services.revenue.config import REVENUE_FILAMENT_ACCOUNT_ID
 from backend.app.services.revenue.scope import RevenueDecision, ScopeItem
-from backend.app.services.revenue.stock import days_to_read, filament_gap, stock_value
+from backend.app.services.revenue.stock import days_to_read, filament_gap, stock_detail, stock_value
 
 
 def _item(item_id: str, **over) -> ScopeItem:
@@ -21,6 +21,26 @@ def test_stock_value_counts_in_scope_items_at_dealer_cost_and_sale_price():
     quantities = {"1": 4, "2": 9, "3": 1, "4": 1, "5": 7, "unknown": 3, "1b": 0}
     rates = {"1": 3000, "4": None}
     assert stock_value(quantities, items, decisions, rates) == {"cost": 10000, "sale": 12000, "noCost": 1}
+
+
+def test_stock_detail_groups_by_brand_and_nature_largest_first():
+    items = {
+        "1": _item("1", name="PLA", nature="Filaments"),
+        "2": _item("2", name="PETG", brand="SUNLU", nature="Filaments", unit_cost=1000),
+        "3": _item("3", name="Nozzle", nature="3D Printer Replacement Parts"),
+        "4": _item("4", name="No cost", unit_cost=None),
+    }
+    detail = stock_detail({"1": 4, "2": 2, "3": 1, "4": 5}, items, {}, {"1": 3000, "2": 1500, "3": 2500})
+    assert detail["byBrand"] == [
+        {"name": "Bambu Lab", "items": 2, "units": 5, "cost": 10000, "sale": 14500},
+        {"name": "SUNLU", "items": 1, "units": 2, "cost": 2000, "sale": 3000},
+    ]
+    assert [(g["name"], g["cost"]) for g in detail["byNature"]] == [
+        ("Filaments", 10000),
+        ("3D Printer Replacement Parts", 2000),
+    ]
+    assert detail["top"][0] == {"name": "PLA", "units": 4, "cost": 8000, "sale": 12000}
+    assert detail["noCost"] == [{"name": "No cost", "units": 5}]
 
 
 def test_days_to_read_asks_for_today_then_the_missing_month_ends_newest_first():

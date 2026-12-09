@@ -253,6 +253,9 @@ minute of the current month, then one table each.
   is in neither amount and counted in `noCost`. The history lives in the `revenue_stock_history` setting and
   `/result` carries it as `stock` (`[{day, cost, sale, noCost}]`). Buying stock is never a charge here: the goods'
   cost is counted when they sell, the filament when it is printed.
+  Today's read also stores what the stock is made of in `revenue_stock_detail` (`stockDetail` in `/result`:
+  `{day, byBrand, byNature, top, noCost}`, groups and the 15 largest lines by cost). The « Valeur du stock » panel
+  (`RevenueStock.tsx`, under the result) draws the history and that detail.
 - **Filament gap.** `filamentGap` compares, over the last 3 closed months, what Zoho booked on account 60220000
   (`REVENUE_FILAMENT_ACCOUNT_ID`, read from the fixed-accounts cache) with the print log's filament. That account
   must keep a 0 % share in the fixed costs: the filament is already in `variable`.

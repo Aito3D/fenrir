@@ -751,8 +751,17 @@ async def test_result_needs_margin_and_carries_twelve_months(async_client, reven
     url = f"{URL}/result"
     assert (await async_client.get(url, headers=tokens["read"])).status_code == 403
     body = (await async_client.get(url, headers=tokens["read_margin"])).json()
-    assert set(body) == {"fixedMonthly", "charges", "months", "costsSince", "breakEven", "filamentGap", "stock"}
-    assert body["filamentGap"] is None and body["stock"] == []
+    assert set(body) == {
+        "fixedMonthly",
+        "charges",
+        "months",
+        "costsSince",
+        "breakEven",
+        "filamentGap",
+        "stock",
+        "stockDetail",
+    }
+    assert body["filamentGap"] is None and body["stock"] == [] and body["stockDetail"] is None
     assert len(body["months"]) == 12
     assert set(body["months"][0]) == {
         "month",
