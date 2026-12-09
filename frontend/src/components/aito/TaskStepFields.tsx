@@ -71,6 +71,7 @@ function StepDescriptionInput({
     <div className="mt-3">
       <AiTextField
         multiline
+        rows={4}
         label={`${label} ${placeholder}`}
         placeholder={placeholder}
         value={value}

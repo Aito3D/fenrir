@@ -1097,7 +1097,9 @@ export function ProjectDetailPanel({
         // and both spanning the full width, so without it their corners paint
         // over this element's radius and the panel reads as a rectangle with
         // four notched corners.
-        className="bg-bambu-dark rounded-[.85rem] overflow-hidden w-full max-w-[100rem] border border-bambu-dark-tertiary flex flex-col min-h-[min(720px,calc(100vh-2rem))] max-h-[calc(100vh-2rem)] focus:outline-none"
+        // `dvh`, not `vh`: on iPad Safari 100vh is taller than the visible area, so the
+        // card covered the whole backdrop and there was nothing left to tap to close it.
+        className="bg-bambu-dark rounded-[.85rem] overflow-hidden w-full max-w-[100rem] border border-bambu-dark-tertiary flex flex-col min-h-[min(720px,calc(100dvh-5rem))] max-h-[calc(100dvh-5rem)] focus:outline-none"
       >
         <PanelHeader
           project={project}

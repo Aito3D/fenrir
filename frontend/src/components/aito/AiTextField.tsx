@@ -265,7 +265,7 @@ export function AiTextField({
       placeholder={placeholder}
       rows={rows}
       autoFocus={autoFocus}
-      className={`${aiInputCls} ${padRight} resize-none`}
+      className={`${aiInputCls} ${padRight} resize-y`}
     />
   ) : (
     <input

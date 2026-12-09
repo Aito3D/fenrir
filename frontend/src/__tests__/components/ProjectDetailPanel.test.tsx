@@ -2908,7 +2908,7 @@ describe('ProjectDetailPanel scroll architecture', () => {
   it('caps the panel at the viewport and lets the body flex inside it', () => {
     show();
     const dialog = screen.getByRole('dialog');
-    expect(dialog.className).toContain('max-h-[calc(100vh-2rem)]');
+    expect(dialog.className).toContain('max-h-[calc(100dvh-5rem)]');
     expect(dialog.className).toContain('flex-col');
   });
 
