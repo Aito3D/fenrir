@@ -377,7 +377,9 @@ export function TaskRow({
           : 'grid grid-rows-[1fr]'
       }
     >
-    <div className={removing ? 'min-h-0 overflow-hidden' : 'min-h-0'}>
+    {/* `min-w-0`: a grid item's auto minimum is its min-content, so a long
+        unbroken title (a pasted URL) would widen the card past the column. */}
+    <div className={removing ? 'min-h-0 min-w-0 overflow-hidden' : 'min-h-0 min-w-0'}>
     {orderId === undefined ? (
       card
     ) : (
