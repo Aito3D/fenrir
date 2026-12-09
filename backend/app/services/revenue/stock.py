@@ -110,8 +110,11 @@ async def refresh(now: datetime | None = None) -> int:
             synced_at = await store.items_synced_at(conn)
         if not days:
             return 0
+        async with store.snapshot() as conn:
+            rates = {r.item_id: r.rate for r in await conn.execute(select(RevenueItem.item_id, RevenueItem.rate))}
         # Scope, cost and sale price come from the item table, which otherwise only moves while /revenue is read.
-        if not synced_at or now - datetime.fromisoformat(synced_at) > ITEMS_TTL:
+        # A table swept before it kept the sale price has none: every stock would be worth 0 at sale.
+        if not synced_at or now - datetime.fromisoformat(synced_at) > ITEMS_TTL or not any(rates.values()):
             await sync.refresh_revenue_items(db, now)
         async with store.snapshot() as conn:
             items = await store.read_scope_items(conn)

@@ -1320,8 +1320,11 @@ async def test_stock_refresh_reads_today_and_past_month_ends_without_a_page_visi
     ]
     monkeypatch.setattr(stock, "org_today", lambda now=None: TODAY)
     now = datetime.now(timezone.utc)
+    # A fresh item table from before it kept the sale price: swept again, or every stock is worth 0 at sale.
+    async with database.async_session() as db:
+        await store.replace_items(db, [{"item_id": "i1", "name": "PLA", "brand": "SUNLU"}], now)
     assert await stock.refresh(now) == stock.DAYS_PER_PASS
-    assert zoho.item_pages == [1]  # the item table was empty: swept once
+    assert zoho.item_pages == [1]
     assert [page for _, page in zoho.stock_calls] == [1] * stock.DAYS_PER_PASS
     async with store.snapshot(engine) as conn:
         history = await stock.read_stock_history(conn)
