@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useExternalSlots } from '../../utils/externalSlot';
 import { Circle, Check, AlertTriangle, RefreshCw, ChevronDown, Palette, RotateCcw } from 'lucide-react';
 import { api } from '../../api/client';
 import type { SlotSpoolIdentity } from '../../api/client';
 import { useFilamentMapping } from '../../hooks/useFilamentMapping';
-import { effectivePreferLowest, FTS_INLET_SIDE, normalizeColorForCompare, rankTraysForPicker } from '../../utils/amsHelpers';
+import { effectivePreferLowest, filamentTypesCompatible, forcedColorsMatch, FTS_INLET_SIDE, normalizeColorForCompare, rankTraysForPicker } from '../../utils/amsHelpers';
 import { disambiguateColorNames, getColorName } from '../../utils/colors';
+import { MixedFilamentList } from '../MixedFilamentList';
 import { SlotPicker } from './SlotPicker';
 import { displayHex } from './displayHex';
 import { useFilamentLabels } from './useFilamentLabels';
@@ -34,6 +36,7 @@ export function FilamentMapping({
   defaultExpanded = false,
   forceColorMatch,
   onForceColorMatchChange,
+  keptForcedSlots,
   plateLabel,
   archiveAmsMapping,
   nozzleRackChoice,
@@ -146,6 +149,8 @@ export function FilamentMapping({
     });
     return map.size > 0 ? map : undefined;
   }, [inventoryRemain]);
+  // User-given names of the printer's external inputs, for the slot labels (#3874)
+  const { data: externalSlots } = useExternalSlots(printerId);
   const gatedPreferLowest = effectivePreferLowest(
     settings?.prefer_lowest_filament,
     printerStatus?.ams_filament_backup,
@@ -160,6 +165,7 @@ export function FilamentMapping({
       inventoryByTrayId,
       slotSpools,
       filamentPolicies,
+      externalSlots,
     );
 
   // Filaments this file needs that the user's group may not print with
@@ -478,6 +484,16 @@ export function FilamentMapping({
               { name: colorLabel, hex: item.color },
               { name: item.loaded?.colorName, hex: item.loaded?.color },
             );
+            // A forced slot the dialog filled with a spool of another colour on
+            // its own waits for its colour: the job is saved asking for it, and
+            // the scheduler will not print from that spool (#3711). Picking a
+            // slot here makes its spool the slot's filament. Judged on type and
+            // colour only, the part of the scheduler's rule a user can see.
+            const waitsForForcedColor =
+              (forceColorMatch?.[slotId] ?? false) &&
+              (!item.isManual || (keptForcedSlots?.includes(slotId) ?? false)) &&
+              !!item.loaded &&
+              !(filamentTypesCompatible(item.loaded.type, item.type) && forcedColorsMatch(item.loaded.color, item.color));
             return (
             <div key={idx} className="space-y-1">
               {/*
@@ -679,9 +695,20 @@ export function FilamentMapping({
                   {t('printModal.forceColorMatch')}
                 </label>
               )}
+              {canForceMatch && waitsForForcedColor && (
+                <p className="text-xs text-yellow-600 dark:text-yellow-400 pl-5" data-testid="forced-stand-in">
+                  {t('printModal.forcedColorStandIn', { color: requiredColorLabel })}
+                </p>
+              )}
             </div>
             );
           })}
+          {/* Mixes are printed from the rows above, never from a slot (#3901). */}
+          <MixedFilamentList
+            mixes={filamentReqs?.mixed_filaments}
+            filaments={filamentReqs?.filaments ?? []}
+            labels={filamentLabels.map((l) => l.colorLabel)}
+          />
           <div className="text-xs text-bambu-gray">
             {t('printModal.totalCost')}{' '}
             <span className="text-white">

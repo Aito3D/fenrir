@@ -1719,6 +1719,19 @@ export default {
     // Printer card
     readyToPrint: 'Ready to print',
     external: 'External',
+    externalSlotSettings: {
+      title: 'External slots',
+      description: 'Give each external input a name and, optionally, a link to the page of the device that feeds it (a feeder, a dryer). The link opens from the slot\'s menu in a new tab.',
+      name: 'Name',
+      link: 'Link',
+      linkInvalid: 'Use an address starting with http:// or https://.',
+      edit: 'Name and link external slots',
+      open: 'Open {{name}}',
+      saveFailed: 'Could not save. Check the links and try again.',
+      saveError: 'Could not save. Try again.',
+      namedSlot: '{{label}}: {{name}}',
+      namedHeader: '{{external}} · {{names}}',
+    },
     externalInputsEmpty: 'All {{count}} external inputs are empty',
     ext: 'Ext',
     extL: 'Ext-L',
@@ -1855,6 +1868,9 @@ export default {
     nozzleFlow: 'Flow',
     nozzleHighFlow: 'High Flow',
     nozzleStandardFlow: 'Standard',
+    nozzleTpuHighFlow: 'TPU High Flow',
+    nozzleTpu285: 'TPU 2.85 mm',
+    nozzleE3dHighFlow: 'E3D High Flow',
     // Firmware
     firmwareUpdate: 'Firmware Update',
     firmwareInstructions: 'On the printer\'s touchscreen, go to',
@@ -2011,6 +2027,7 @@ export default {
       noAmsRfid: 'You do not have permission to re-read AMS RFID',
       noSmartPlugControl: 'You do not have permission to control smart plugs',
       noCamera: 'You do not have permission to view cameras',
+      noCameraOwn: "You can only watch the camera while a print you queued is running here",
     },
     // Add/Edit modal
     modal: {
@@ -3887,7 +3904,9 @@ export default {
       notifications: 'Notifications',
       queue: 'Workflow',
       queueDispatch: 'Queue & Dispatch',
-      queuePipelines: 'Pipelines',
+      queuePrinting: 'Printing',
+      queueFilament: 'Filament Matching',
+      queuePipelines: 'Slicer & Pipelines',
       filament: 'Filament',
       camera: 'Camera',
       network: 'Network',
@@ -4423,7 +4442,7 @@ export default {
     confirmDefaultGoodOnPlateClear: 'Count unanswered outcomes as good on plate release',
     confirmDefaultGoodOnPlateClearDescription: 'When the plate is released (manually or by the next queued print) and the print\'s outcome prompt is still unanswered, record it as a good part automatically. The print then counts as good as soon as the plate is released; a Telegram or link answer after that only shows the recorded result.',
     defaultNozzleOffsetCali: 'Nozzle Offset Calibration',
-    defaultNozzleOffsetCaliDesc: 'Calibrate nozzle offsets between extruders',
+    defaultNozzleOffsetCaliDesc: 'Calibrate the offsets between hotends',
     tempFanPresetsTitle: 'Temperature & Fan Presets',
     tempFanPresetsDescription: 'Customize the quick-select values shown in printer-card temperature and fan-speed popovers. The Off button is always shown.',
     tempFanPresetsNozzle: 'Nozzle temperature',
@@ -5002,6 +5021,15 @@ export default {
     },
     // Prometheus
     prometheusMetrics: 'Prometheus Metrics',
+    mcp: {
+      title: 'MCP server (AI assistants)',
+      description: 'Lets AI assistants such as Claude or ChatGPT use Fenrir over the Model Context Protocol. Each assistant connects with an API key, and the key\'s permissions decide what it can see and do.',
+      enable: 'Enable MCP endpoint',
+      enableHint: 'Off by default.',
+      needsAuth: 'Needs authentication: turn it on in the Authentication tab first.',
+      urlLabel: 'Server URL',
+      keyHint: 'Send an API key as "Authorization: Bearer <key>" or in the X-API-Key header. Tools that start, stop, heat or move a printer need a key with printer control.',
+    },
     prometheusEndpointDescription: 'Expose printer metrics at <code>/api/v1/metrics</code> for Prometheus/Grafana monitoring.',
     bearerTokenOptional: 'Bearer Token (optional)',
     bearerTokenHint: 'If set, requests must include <code>Authorization: Bearer <token></code>',
@@ -5177,7 +5205,7 @@ export default {
     },
 
     // Slicer Pipelines (#1425): list/edit/delete preset bundles users saved
-    // from the Slice dialog. Lives in Settings → Workflow → Pipelines sub-tab.
+    // from the Slice dialog. Lives in Settings → Workflow → Slicer & Pipelines sub-tab.
     pipelines: {
       title: 'Slicer Pipelines',
       subtitle: 'Reusable preset bundles (printer + process + filaments + bed type). Save one from the Slice dialog and apply it with a single click on the next file.',
@@ -5757,6 +5785,7 @@ export default {
       permissionsSelected: '{{count}} selected',
       noResults: 'No permissions match your search',
       websocketHint: 'Required for live updates. Without it, the interface falls back to periodic polling.',
+      cameraViewOwnHint: "Only while the printer runs a print they queued themselves. Not needed with camera:view, which covers every print.",
       adminOnlyHint: 'Only takes effect for administrators, so that no one can make themselves admin.',
       printerAccess: 'Printer access',
       adminsSeeAllPrinters: 'Administrators always see every printer.',
@@ -7656,7 +7685,30 @@ export default {
     process: 'Process profile',
     filament: 'Filament profile',
     filamentSlot: 'Filament {{index}} ({{type}})',
+    addFilament: 'Add filament',
+    removeFilament: 'Remove filament',
+    addedFilamentUnused: "Not used yet: pick it for supports or a region, or it won't be included",
+    removeFilamentInUse: 'Used by a process setting. Change that setting first.',
+    filamentLimitReached: 'At most {{max}} filaments',
     filamentColour: 'Filament colour',
+    // Filament settings per slot (#3878).
+    filamentSettings: {
+      title: 'Filament settings',
+      hint: "Set a filament's temperature, flow, retraction or max volumetric speed for this slice. Anything you leave empty stays as the preset defines it.",
+      useFile: "Use the file's filament settings ({{count}})",
+      useFileHint: "The values the file's designer changed for this filament, tuned for the printer the file was made for. A value you type wins.",
+      useFileValue: "Use the file's {{setting}} ({{value}}) for {{slot}}",
+      nozzleTemperature: 'Nozzle temperature',
+      nozzleTemperatureInitialLayer: 'Nozzle temperature, first layer',
+      flowRatio: 'Flow ratio',
+      retractionLength: 'Retraction length',
+      maxVolumetricSpeed: 'Max volumetric speed',
+      presetPlaceholder: 'From preset',
+      notNumber: 'Enter a number',
+      notWhole: 'Enter a whole number',
+      range: 'From {{min}} to {{max}}',
+      rangeAbove: 'More than {{min}}, up to {{max}}',
+    },
     selectPreset: '— Select a preset —',
     loadingPresets: 'Loading presets…',
     analyzingPlateFilaments: 'Analyzing plate filaments…',
@@ -8168,6 +8220,14 @@ export default {
     storageLocationNone: 'No location set',
     lowStockThresholdOverride: 'Low-stock threshold (this spool)',
     lowStockThresholdOverrideHelp: 'Leave blank to use the global threshold ({{global}}%).',
+    // Optional nozzle temperature range, filled in from the slicer preset (#3769)
+    nozzleTemp: 'Nozzle temperature',
+    nozzleTempMin: 'Min',
+    nozzleTempMax: 'Max',
+    nozzleTempFromPreset: 'from preset',
+    nozzleTempHelp: 'Optional. Printed on labels and sent to the printer when the spool is assigned to an AMS slot.',
+    nozzleTempIncomplete: 'Enter both the minimum and the maximum, or leave both empty.',
+    nozzleTempInvalid: 'Enter whole degrees from 1 to 500, with the minimum not above the maximum.',
     // Internal material / article number (#2870)
     materialNumber: 'Material No.',
     materialNumberPlaceholder: 'e.g. 15',
@@ -8419,6 +8479,8 @@ export default {
     kProfilesPerPrinter: 'K profiles',
     kProfileNotSet: 'Not set',
     kProfileFlowMismatch: 'This profile was measured on a {{profile}} nozzle but a {{fitted}} nozzle is fitted, so it will not be applied',
+    kProfileStoredMismatchTag: 'doesn\'t match this filament',
+    kProfileStoredMismatch: 'This K profile is stored on the spool but does not match its filament. Choose Not set to remove it.',
     nozzle: 'Nozzle',
     unknownModel: 'Unknown model',
     onePrinter: '1 printer',
@@ -8713,6 +8775,7 @@ export default {
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}: needs {{required}}g, {{remaining}}g available across matching spools (AMS Filament Backup)',
     printAnyway: 'Print anyway',
     forceColorMatch: 'Force color match',
+    forcedColorStandIn: 'Waits for {{color}}; the spool shown will not be used. Pick a slot to print with that spool instead.',
     overrideGroupLoaded: 'Loaded now',
     overrideGroupInventory: 'In inventory, not loaded',
     overrideGroupSaved: 'Saved with this job',
@@ -9357,6 +9420,7 @@ export default {
     leftOnly: 'Left Only',
     rightOnly: 'Right Only',
     allFlow: 'All Flow',
+    waitingForNozzles: 'Waiting for the printer to list its nozzles',
     hfOnly: 'HF Only',
     sOnly: 'S Only',
     sortName: 'Sort: Name',
@@ -9512,7 +9576,7 @@ export default {
     },
     saveAmsMapping: {
       title: 'Save AMS mapping',
-      description: 'Persist the slicer\'s own AMS-slot pick (from the project_file MQTT command) onto the archive, so a later reprint reuses the exact physical spool instead of re-deriving one from the file\'s type/color. Off by default.',
+      description: 'Keep the slicer\'s own AMS-slot pick (from the project_file MQTT command) on the queued job; it goes onto the archive when the job prints, so a later reprint reuses the exact physical spool instead of re-deriving one from the file\'s type/color. Off by default.',
     },
     gcodeInjection: {
       title: 'G-code injection',
@@ -9547,7 +9611,7 @@ export default {
     howItWorks: {
       title: 'How it works',
       step1: 'On the same LAN, virtual printers appear in your slicer (Bambu Studio / OrcaSlicer) automatically via discovery. From other networks, add them manually by IP address and access code.',
-      step2: 'In Archive, Review, and Queue modes, use the "Send" button in your slicer to upload 3MF files to Fenrir. The slicer will show "Print success" — the file is stored, not printed.',
+      step2: 'In File Manager, Review, and Queue modes, use the "Send" button in your slicer to upload 3MF files to Fenrir. The slicer will show "Print success" — the file is stored, not printed.',
       step3: 'In Proxy mode, the virtual printer relays all traffic to a real printer — prints start immediately as if connected directly.',
     },
     toast: {
@@ -9621,6 +9685,13 @@ export default {
     },
     compare: { title: "Compare with another revision", none: "Compare: none", with: "Compare: R{{n}}" },
     errors: { webgl: "The 3D preview needs WebGL, which this browser has turned off" },
+  },
+  // Bambu Studio color mixing (#3901)
+  mixedFilament: {
+    heading: "Mixed filament",
+    hint: "Printed by alternating thin layers of the filaments above. Not loaded in a slot.",
+    count: "{{count}} mixed",
+    slotN: "Slot {{n}}",
   },
   modelViewer: {
     stepConverting: 'Converting STEP model… {{seconds}} s',
@@ -9802,6 +9873,12 @@ export default {
     },
   },
   smartPlugs: {
+    permission: {
+      noControl: 'You do not have permission to control smart plugs',
+      noUpdate: 'You do not have permission to change smart plugs',
+      noDelete: 'You do not have permission to delete smart plugs',
+      noCreate: 'You do not have permission to add smart plugs',
+    },
     offline: 'Offline',
     admin: 'Admin',
     openPlugAdminPage: 'Open plug admin page',
@@ -10225,6 +10302,9 @@ export default {
     priority: 'Priority',
     pushoverRetry: 'Emergency Retry (s)',
     pushoverExpire: 'Emergency Expire (s)',
+    pushoverSound: 'Notification Sound',
+    pushoverSoundPlaceholder: 'Device default',
+    pushoverSoundHelp: 'Pick a built-in sound or type the name of a custom sound from your Pushover account, then use Test Configuration to check it. Clear the field to see every built-in sound. Leave empty to use the device\'s default sound.',
     botToken: 'Bot Token',
     chatId: 'Chat ID',
     telegramThreadId: 'Forum Topic ID',

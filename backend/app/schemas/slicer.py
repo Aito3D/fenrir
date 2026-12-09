@@ -10,6 +10,11 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 # reports colours with an alpha byte, so both have to pass.
 _HEX_COLOUR = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
+# The most filaments a slice takes, as the Slice dialog's "Add filament" allows
+# (#3826). Every requested slot's preset is resolved before the unused ones are
+# trimmed, so a longer list would only cost lookups.
+MAX_FILAMENT_SLOTS = 16
+
 # The ``curr_bed_type`` values the slicers know: ``s_keys_map_BedType`` in
 # BambuStudio's and OrcaSlicer's PrintConfig.cpp (Textured Cool Plate is Orca
 # only). The slicer CLI does not refuse any other name: it slices as Cool Plate
@@ -114,7 +119,7 @@ class SliceRequest(BaseModel):
     # filament slots. Always preferred over the legacy singular field; the
     # validator promotes a singular field into ``[singular]`` when the list
     # is empty so older clients keep working.
-    filament_presets: list[PresetRef] = Field(default_factory=list)
+    filament_presets: list[PresetRef] = Field(default_factory=list, max_length=MAX_FILAMENT_SLOTS)
 
     # Per-slot filament colour, plate-slot-ordered like ``filament_presets``.
     # Neither Bambu Studio nor OrcaSlicer store a colour on a *filament preset*
@@ -226,6 +231,52 @@ class SliceRequest(BaseModel):
             "Values are normalised to the string forms a process preset stores; "
             "keys that aren't valid config keys are dropped rather than failing "
             "the slice. ``None``/empty leaves the picked preset untouched."
+        ),
+    )
+    design_filament_setting_keys: list[list[str] | None] | None = Field(
+        default=None,
+        max_length=MAX_FILAMENT_SLOTS,
+        description=(
+            "3MF only. The filament side of ``design_overrides`` (#3878): per "
+            "filament slot, in the same plate-slot order as ``filament_presets``, "
+            "the filament settings to carry from the source file's own filament "
+            'in that slot, for example ``[[], ["nozzle_temperature", '
+            '"filament_flow_ratio"]]``. Only keys are sent; the values are read '
+            "from the file, and only the settings ``filament_setting_overrides`` "
+            "takes that the file lists as changed for that slot "
+            "(``different_settings_to_system``) are applied, as the plates "
+            "endpoints offer them in ``design_filament_setting_overrides``. A key "
+            "the file did not change, and a slot the file does not have (one "
+            "added in the Slice dialog), carries nothing; one the file changed to "
+            "``nil`` or a value out of range is skipped with a warning. A dual-nozzle "
+            "file's value per nozzle variant goes to the same variant of the picked "
+            "profile where the profile names its variants (a local or cloud preset "
+            "that carries ``filament_extruder_variant``), else its first value to "
+            "all; a bundled preset is sent by name without its variants, so it gets "
+            "the first value. Applied after the preset; ``filament_setting_overrides`` "
+            "wins over it."
+        ),
+    )
+    filament_setting_overrides: list[dict[str, Any] | None] | None = Field(
+        default=None,
+        max_length=MAX_FILAMENT_SLOTS,
+        description=(
+            "The user's own filament settings for this slice (#3878), one sparse "
+            "``{setting: value}`` map per filament slot in the same plate-slot "
+            "order as ``filament_presets``. The settings are ``nozzle_temperature``, "
+            "``nozzle_temperature_initial_layer`` (whole °C, 165-360, the slicer's "
+            "own limits), ``filament_flow_ratio`` (more than 0, at most 2), "
+            "``filament_retraction_length`` (mm, 0-20, 0 switches retraction off) "
+            "and ``filament_max_volumetric_speed`` (mm³/s, more than 0, at most 200), "
+            'for example ``[{}, {"nozzle_temperature": 260, "filament_flow_ratio": 0.58}]``. '
+            "Written into that slot's filament profile after the preset and after "
+            "the values carried by ``design_filament_setting_keys``, so a value here "
+            "wins over both. As with ``process_overrides``, an unknown setting, a "
+            "value that is not a number in its range, and a map past the last "
+            "filament are dropped rather than failing the slice. A shorter list, an "
+            "empty map or ``null`` leaves those slots to their preset; ``None`` "
+            "leaves every slot to it. Not used when slicing with the file's own "
+            "settings, which load no filament profiles."
         ),
     )
     use_embedded_settings: bool = Field(

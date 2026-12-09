@@ -429,6 +429,19 @@ export default {
     // Printer card
     readyToPrint: 'Gotowa do druku',
     external: 'Zewnętrzna',
+    externalSlotSettings: {
+      title: 'Sloty zewnętrzne',
+      description: 'Nadaj każdemu wejściu zewnętrznemu nazwę i opcjonalnie link do strony urządzenia, które je zasila (podajnik, suszarka). Link otwiera się z menu slotu w nowej karcie.',
+      name: 'Nazwa',
+      link: 'Link',
+      linkInvalid: 'Użyj adresu zaczynającego się od http:// lub https://.',
+      edit: 'Nazwij i podlinkuj sloty zewnętrzne',
+      open: 'Otwórz {{name}}',
+      saveFailed: 'Nie udało się zapisać. Sprawdź linki i spróbuj ponownie.',
+      saveError: 'Nie udało się zapisać. Spróbuj ponownie.',
+      namedSlot: '{{label}}: {{name}}',
+      namedHeader: '{{external}} · {{names}}',
+    },
     externalInputsEmpty: 'Wszystkie {{count}} wejścia zewnętrzne są puste',
     ext: 'Zewn.',
     extL: 'Zewn.-L',
@@ -532,6 +545,9 @@ export default {
     nozzleFlow: 'Przepływ',
     nozzleHighFlow: 'Wysoki przepływ',
     nozzleStandardFlow: 'Standardowy',
+    nozzleTpuHighFlow: 'TPU Wysoki przepływ',
+    nozzleTpu285: 'TPU 2,85 mm',
+    nozzleE3dHighFlow: 'E3D Wysoki przepływ',
     // Firmware
     firmwareUpdate: 'Aktualizacja firmware',
     firmwareInstructions: 'Na ekranie dotykowym drukarki przejdź do',
@@ -688,6 +704,7 @@ export default {
       noAmsRfid: 'Nie masz uprawnień do ponownego odczytu RFID w AMS',
       noSmartPlugControl: 'Nie masz uprawnień do sterowania inteligentnymi gniazdkami',
       noCamera: 'Nie masz uprawnień do podglądu kamer',
+      noCameraOwn: "Kamerę możesz oglądać tylko wtedy, gdy drukuje się tu zadanie dodane przez Ciebie do kolejki",
     },
     // Add/Edit modal
     modal: {
@@ -2627,7 +2644,9 @@ export default {
       notifications: 'Powiadomienia',
       queue: 'Przepływ pracy',
       queueDispatch: 'Kolejka i wysyłanie',
-      queuePipelines: 'Potoki',
+      queuePrinting: 'Drukowanie',
+      queueFilament: 'Dopasowanie filamentu',
+      queuePipelines: 'Slicer i potoki',
       filament: 'Filament',
       camera: 'Kamera',
       network: 'Sieć',
@@ -3163,7 +3182,7 @@ export default {
     confirmDefaultGoodOnPlateClear: 'Traktuj nieudzielone odpowiedzi o wyniku jako dobre po zwolnieniu płyty',
     confirmDefaultGoodOnPlateClearDescription: 'Gdy płyta zostanie zwolniona (ręcznie lub przez następny wydruk z kolejki), a pytanie o wynik wydruku nadal nie ma odpowiedzi, automatycznie zapisz go jako dobrą część. Wydruk liczy się wtedy jako dobry od razu po zwolnieniu płyty; późniejsza odpowiedź przez Telegram lub link pokazuje już tylko zapisany wynik.',
     defaultNozzleOffsetCali: 'Kalibracja przesunięcia dysz',
-    defaultNozzleOffsetCaliDesc: 'Kalibruj przesunięcia dysz między ekstruderami',
+    defaultNozzleOffsetCaliDesc: 'Kalibruj przesunięcia między hotendami',
     tempFanPresetsTitle: 'Wartości temperatury i wentylatora',
     tempFanPresetsDescription: 'Dostosuj wartości szybkiego wyboru w okienkach temperatury i prędkości wentylatora na karcie drukarki. Przycisk Wyłącz jest zawsze widoczny.',
     tempFanPresetsNozzle: 'Temperatura dyszy',
@@ -3715,6 +3734,15 @@ export default {
     },
     // Prometheus
     prometheusMetrics: 'Metryki Prometheus',
+    mcp: {
+      title: 'Serwer MCP (asystenci AI)',
+      description: 'Pozwala asystentom AI, takim jak Claude czy ChatGPT, korzystać z Fenrir przez Model Context Protocol. Każdy asystent łączy się kluczem API, a uprawnienia klucza decydują, co może zobaczyć i zrobić.',
+      enable: 'Włącz punkt końcowy MCP',
+      enableHint: 'Domyślnie wyłączone.',
+      needsAuth: 'Wymaga uwierzytelniania: najpierw włącz je na karcie Uwierzytelnianie.',
+      urlLabel: 'Adres URL serwera',
+      keyHint: 'Wyślij klucz API jako "Authorization: Bearer <key>" lub w nagłówku X-API-Key. Narzędzia, które uruchamiają, zatrzymują, nagrzewają lub poruszają drukarką, wymagają klucza ze sterowaniem drukarką.',
+    },
     prometheusEndpointDescription: 'Udostępniaj metryki drukarek pod <code>/api/v1/metrics</code> do monitorowania w Prometheus/Grafana.',
     bearerTokenOptional: 'Token Bearer (opcjonalnie)',
     bearerTokenHint: 'Jeśli ustawiony, żądania muszą zawierać <code>Authorization: Bearer <token></code>',
@@ -3890,7 +3918,7 @@ export default {
     },
 
     // Slicer Pipelines (#1425): list/edit/delete preset bundles users saved
-    // from the Slice dialog. Lives in Settings → Workflow → Pipelines sub-tab.
+    // from the Slice dialog. Lives in Settings → Workflow → Slicer & Pipelines sub-tab.
     pipelines: {
       title: 'Potoki slicera',
       subtitle: 'Zestawy profili wielokrotnego użytku (drukarka + proces + filamenty + rodzaj płyty). Zapisz zestaw w oknie slicowania i zastosuj go jednym kliknięciem przy następnym pliku.',
@@ -4495,6 +4523,7 @@ export default {
       permissionsSelected: 'Zaznaczone: {{count}}',
       noResults: 'Żadne uprawnienia nie pasują do wyszukiwania',
       websocketHint: 'Wymagane do aktualizacji na żywo. Bez tego interfejs przechodzi na okresowe odpytywanie.',
+      cameraViewOwnHint: "Tylko gdy drukarka wykonuje wydruk, który sami dodali do kolejki. Niepotrzebne przy camera:view, które obejmuje każdy wydruk.",
       adminOnlyHint: 'Działa tylko dla administratorów, aby nikt nie mógł sam nadać sobie uprawnień administratora.',
       printerAccess: 'Dostęp do drukarek',
       adminsSeeAllPrinters: 'Administratorzy zawsze widzą wszystkie drukarki.',
@@ -5914,7 +5943,30 @@ export default {
     process: 'Profil procesu',
     filament: 'Profil filamentu',
     filamentSlot: 'Filament {{index}} ({{type}})',
+    addFilament: 'Dodaj filament',
+    removeFilament: 'Usuń filament',
+    addedFilamentUnused: 'Jeszcze nieużywany: wybierz go dla podpór lub obszaru, inaczej nie zostanie uwzględniony',
+    removeFilamentInUse: 'Używany przez ustawienie procesu. Najpierw zmień to ustawienie.',
+    filamentLimitReached: 'Najwyżej {{max}} filamentów',
     filamentColour: 'Kolor filamentu',
+    // Filament settings per slot (#3878).
+    filamentSettings: {
+      title: 'Ustawienia filamentu',
+      hint: 'Ustaw temperaturę, przepływ, retrakcję lub maks. prędkość objętościową filamentu dla tego cięcia. Wszystko, co zostawisz puste, pozostaje zgodne z profilem.',
+      useFile: 'Użyj ustawień filamentu z pliku ({{count}})',
+      useFileHint: 'Wartości, które projektant pliku zmienił dla tego filamentu, dostrojone do drukarki, dla której plik powstał. Wpisana wartość ma pierwszeństwo.',
+      useFileValue: 'Użyj {{setting}} z pliku ({{value}}) dla {{slot}}',
+      nozzleTemperature: 'Temperatura dyszy',
+      nozzleTemperatureInitialLayer: 'Temperatura dyszy, pierwsza warstwa',
+      flowRatio: 'Współczynnik przepływu',
+      retractionLength: 'Długość retrakcji',
+      maxVolumetricSpeed: 'Maks. prędkość objętościowa',
+      presetPlaceholder: 'Z profilu',
+      notNumber: 'Wpisz liczbę',
+      notWhole: 'Wpisz liczbę całkowitą',
+      range: 'Od {{min}} do {{max}}',
+      rangeAbove: 'Więcej niż {{min}}, do {{max}}',
+    },
     selectPreset: '— Wybierz profil —',
     loadingPresets: 'Ładowanie profili…',
     analyzingPlateFilaments: 'Analizowanie filamentów płyty…',
@@ -6426,6 +6478,13 @@ export default {
     storageLocationNone: 'Brak lokalizacji',
     lowStockThresholdOverride: 'Próg niskiego stanu (ta szpula)',
     lowStockThresholdOverrideHelp: 'Pozostaw puste, aby użyć progu globalnego ({{global}}%).',
+    nozzleTemp: 'Temperatura dyszy',
+    nozzleTempMin: 'Min.',
+    nozzleTempMax: 'Maks.',
+    nozzleTempFromPreset: 'z profilu',
+    nozzleTempHelp: 'Opcjonalne. Drukowana na etykietach i wysyłana do drukarki po przypisaniu szpuli do slotu AMS.',
+    nozzleTempIncomplete: 'Podaj minimum i maksimum albo zostaw oba pola puste.',
+    nozzleTempInvalid: 'Podaj pełne stopnie od 1 do 500; minimum nie może być wyższe niż maksimum.',
     // Internal material / article number (#2870)
     materialNumber: 'Nr materiału',
     materialNumberPlaceholder: 'np. 15',
@@ -6677,6 +6736,8 @@ export default {
     kProfilesPerPrinter: 'Profile K',
     kProfileNotSet: 'Nie ustawiono',
     kProfileFlowMismatch: 'Ten profil zmierzono na dyszy {{profile}}, ale zamontowana jest dysza {{fitted}}, więc nie zostanie zastosowany',
+    kProfileStoredMismatchTag: 'nie pasuje do tego filamentu',
+    kProfileStoredMismatch: 'Ten profil K jest zapisany przy szpuli, ale nie pasuje do jej filamentu. Wybierz Nie ustawiono, aby go usunąć.',
     nozzle: 'Dysza',
     unknownModel: 'Nieznany model',
     onePrinter: '1 drukarka',
@@ -6971,6 +7032,7 @@ export default {
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}: wymagane {{required}}g, dostępne {{remaining}}g łącznie na pasujących szpulach (AMS Filament Backup)',
     printAnyway: 'Drukuj mimo to',
     forceColorMatch: 'Wymuś dopasowanie koloru',
+    forcedColorStandIn: 'Czeka na {{color}}; pokazana szpula nie zostanie użyta. Wybierz slot, aby zamiast tego drukować tą szpulą.',
     overrideGroupLoaded: 'Aktualnie załadowane',
     overrideGroupInventory: 'W magazynie, niezaładowane',
     overrideGroupSaved: 'Zapisane z tym zadaniem',
@@ -7562,6 +7624,7 @@ export default {
     leftOnly: 'Tylko lewy',
     rightOnly: 'Tylko prawy',
     allFlow: 'Każdy przepływ',
+    waitingForNozzles: 'Oczekiwanie, aż drukarka poda swoje dysze',
     hfOnly: 'Tylko HF',
     sOnly: 'Tylko S',
     sortName: 'Sortuj: nazwa',
@@ -7717,7 +7780,7 @@ export default {
     },
     saveAmsMapping: {
       title: 'Zapisz mapowanie AMS',
-      description: 'Zapisuj w archiwum wybór slotu AMS dokonany przez slicer (z polecenia MQTT project_file), aby późniejszy ponowny wydruk użył dokładnie tej samej fizycznej szpuli zamiast wyznaczać ją ponownie na podstawie typu/koloru z pliku. Domyślnie wyłączone.',
+      description: 'Zachowuj przy zadaniu w kolejce wybór slotu AMS dokonany przez slicer (z polecenia MQTT project_file); przy drukowaniu trafia do archiwum, aby późniejszy ponowny wydruk użył dokładnie tej samej fizycznej szpuli zamiast wyznaczać ją ponownie na podstawie typu/koloru z pliku. Domyślnie wyłączone.',
     },
     gcodeInjection: {
       title: 'Wstrzykiwanie G-code',
@@ -7752,7 +7815,7 @@ export default {
     howItWorks: {
       title: 'Jak to działa',
       step1: 'W tej samej sieci LAN wirtualne drukarki pojawiają się w slicerze (Bambu Studio / OrcaSlicer) automatycznie dzięki wykrywaniu. Z innych sieci dodaj je ręcznie, podając adres IP i kod dostępu.',
-      step2: 'W trybach Archiwum, Przegląd i Kolejka użyj przycisku „Wyślij” w slicerze, aby przesłać pliki 3MF do Fenrir. Slicer pokaże „Print success” — plik zostaje zapisany, a nie wydrukowany.',
+      step2: 'W trybach Menedżer plików, Przegląd i Kolejka użyj przycisku „Wyślij” w slicerze, aby przesłać pliki 3MF do Fenrir. Slicer pokaże „Print success” — plik zostaje zapisany, a nie wydrukowany.',
       step3: 'W trybie Proxy wirtualna drukarka przekazuje cały ruch do prawdziwej drukarki — wydruki startują od razu, jak przy bezpośrednim połączeniu.',
     },
     toast: {
@@ -7797,6 +7860,13 @@ export default {
   },
 
   // Model Viewer
+  // Bambu Studio color mixing (#3901)
+  mixedFilament: {
+    heading: "Filament mieszany",
+    hint: "Drukowany naprzemiennymi cienkimi warstwami powyższych filamentów. Nie zajmuje gniazda.",
+    count: "Mieszane: {{count}}",
+    slotN: "Gniazdo {{n}}",
+  },
   modelViewer: {
     stepConverting: 'Konwertowanie modelu STEP… {{seconds}} s',
     stepSlowHint: 'Duże pliki STEP mogą wymagać minuty lub dłużej.',
@@ -7977,6 +8047,12 @@ export default {
     },
   },
   smartPlugs: {
+    permission: {
+      noControl: 'Nie masz uprawnień do sterowania inteligentnymi gniazdkami',
+      noUpdate: 'Nie masz uprawnień do zmiany inteligentnych gniazdek',
+      noDelete: 'Nie masz uprawnień do usuwania inteligentnych gniazdek',
+      noCreate: 'Nie masz uprawnień do dodawania inteligentnych gniazdek',
+    },
     offline: 'Offline',
     admin: 'Administracja',
     openPlugAdminPage: 'Otwórz stronę administracyjną gniazdka',
@@ -8398,6 +8474,9 @@ export default {
     priority: 'Priorytet',
     pushoverRetry: 'Ponawianie alarmowe (s)',
     pushoverExpire: 'Wygaśnięcie alarmowe (s)',
+    pushoverSound: 'Dźwięk powiadomienia',
+    pushoverSoundPlaceholder: 'Domyślny dla urządzenia',
+    pushoverSoundHelp: 'Wybierz wbudowany dźwięk lub wpisz nazwę własnego dźwięku z konta Pushover, a potem sprawdź go przyciskiem „Testuj konfigurację”. Wyczyść pole, aby zobaczyć wszystkie wbudowane dźwięki. Pozostaw puste, aby użyć domyślnego dźwięku urządzenia.',
     botToken: 'Token bota',
     chatId: 'ID czatu',
     telegramThreadId: 'ID tematu forum',

@@ -15,7 +15,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from backend.app.core.catalog_defaults import DEFAULT_COLOR_CATALOG, DEFAULT_SPOOL_CATALOG
+from backend.app.core.catalog_defaults import DEFAULT_SPOOL_CATALOG, default_colors
 from backend.app.models.color_catalog import ColorCatalogEntry
 from backend.app.models.spool_catalog import SpoolCatalogEntry
 
@@ -135,7 +135,7 @@ async def test_color_catalog_delete_bulk_and_reset(async_client: AsyncClient, db
     assert (await async_client.post(f"{BASE}/colors/reset")).json() == {"status": "reset"}
     db_session.expire_all()
     rows = (await db_session.execute(select(ColorCatalogEntry))).scalars().all()
-    assert len(rows) == len(DEFAULT_COLOR_CATALOG)
+    assert len(rows) == len(default_colors())  # with Bambu Studio colours (#3850)
     assert all(r.is_default for r in rows)
     assert all(r.manufacturer != "Cust" for r in rows)
 

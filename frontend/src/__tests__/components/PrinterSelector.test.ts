@@ -306,3 +306,35 @@ describe('autoMatchFilament preferLowest with inventory map (#1766)', () => {
     expect(result!.globalTrayId).toBe(1); // Same as the pre-#1766 path.
   });
 });
+
+// -- #3917: nearest colour, never at the cost of another slot's exact match ---
+
+describe('matchFilamentsToTrays nearest colour (#3917)', () => {
+  // A CMYK kit with Black and Red ahead of Magenta and Yellow.
+  const CMYK: LoadedFilament[] = [
+    makeFilament({ globalTrayId: 0, color: '#000000', colorName: 'Black' }),
+    makeFilament({ globalTrayId: 1, color: '#FFFFFF', colorName: 'White' }),
+    makeFilament({ globalTrayId: 2, color: '#0086D6', colorName: 'Cyan' }),
+    makeFilament({ globalTrayId: 3, color: '#C12E1F', colorName: 'Red' }),
+    makeFilament({ globalTrayId: 4, color: '#EC008C', colorName: 'Magenta' }),
+    makeFilament({ globalTrayId: 5, color: '#F4EE2A', colorName: 'Yellow' }),
+  ];
+
+  it('gives Bambu PLA Palette colours their nearest trays', () => {
+    const reqs = [
+      makeReq({ slot_id: 1, color: '#E24585' }),
+      makeReq({ slot_id: 2, color: '#FCE300' }),
+      makeReq({ slot_id: 3, color: '#000000' }),
+    ];
+    expect(matchFilamentsToTrays(reqs, CMYK).map((t) => t?.globalTrayId)).toEqual([4, 5, 0]);
+  });
+
+  it('never lets a fallback take a tray a later slot matches exactly', () => {
+    const trays = [
+      makeFilament({ globalTrayId: 0, color: '#000000' }),
+      makeFilament({ globalTrayId: 1, color: '#FFFFFF' }),
+    ];
+    const reqs = [makeReq({ slot_id: 1, color: '#333333' }), makeReq({ slot_id: 2, color: '#000000' })];
+    expect(matchFilamentsToTrays(reqs, trays).map((t) => t?.globalTrayId)).toEqual([1, 0]);
+  });
+});

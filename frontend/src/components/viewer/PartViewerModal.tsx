@@ -341,7 +341,7 @@ export function PartViewerModal({ subject, title, onClose, onPrint, onOpenInSlic
     try {
       if (subject.kind === 'library') {
         const { token } = await api.createLibrarySlicerToken(subject.fileId);
-        openInSlicer(`${window.location.origin}${api.getLibrarySlicerDownloadUrl(subject.fileId, token, filename)}`, slicer);
+        openInSlicer(`${window.location.origin}${api.getLibrarySlicerDownloadUrl(subject.fileId, token, filename, libraryType)}`, slicer);
       } else if (subject.kind === 'archive') {
         const { token } = await api.createArchiveSlicerToken(subject.archiveId);
         openInSlicer(`${window.location.origin}${api.getArchiveSlicerDownloadUrl(subject.archiveId, token, filename)}`, slicer);

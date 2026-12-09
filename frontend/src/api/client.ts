@@ -1,6 +1,6 @@
 import type { KProfileWriteResult } from '../utils/kprofileWrite';
 import type { BambuCatalogColor } from '../utils/colors';
-import type { ArchivePlatesResponse, LibraryFilePlatesResponse } from '../types/plates';
+import type { ArchivePlatesResponse, LibraryFilePlatesResponse, MixedFilament } from '../types/plates';
 import { batched, byField, byId } from './batch';
 import { localDateKey } from '../utils/date';
 import type { PriorityLevel } from '../utils/pricing';
@@ -150,9 +150,22 @@ function parseContentDispositionFilename(header: string | null): string | null {
   return standardMatch?.[1] || null;
 }
 
-function buildSlicerUrlFilename(filename: string): string {
+/** Extensions the desktop slicers open over the handoff (`DESKTOP_SLICEABLE_FILE_TYPES`). */
+const SLICER_URL_EXTENSIONS = ['3mf', 'stl', 'step', 'stp'];
+
+/**
+ * The name at the end of a slicer download URL. The slicer picks its loader
+ * from this name, not from the bytes, so it has to end in the file's real
+ * extension: an STL named `x.stl.3mf` is read as a 3MF and fails (#3849).
+ * A display name without one (#1413) gets the file's type, or `.3mf` when the
+ * type is not known.
+ */
+function buildSlicerUrlFilename(filename: string, fileType?: string | null): string {
   const safe = filename.replace(/[/\\?#]/g, '_');
-  return safe.toLowerCase().endsWith('.3mf') ? safe : `${safe}.3mf`;
+  const lower = safe.toLowerCase();
+  const type = (fileType || '').toLowerCase();
+  if (type) return lower.endsWith(`.${type}`) ? safe : `${safe}.${type}`;
+  return SLICER_URL_EXTENSIONS.some((ext) => lower.endsWith(`.${ext}`)) ? safe : `${safe}.3mf`;
 }
 
 /**
@@ -1897,6 +1910,8 @@ export interface AppSettings {
   // Prometheus metrics
   prometheus_enabled: boolean;
   prometheus_token: string;
+  // MCP endpoint at /mcp for AI assistants (#3818)
+  mcp_enabled: boolean;
   // Bed cooled threshold
   bed_cooled_threshold: number;
   // Minutes before a slicer pause to send the pause heads-up (#2984)
@@ -2488,6 +2503,20 @@ export interface SliceRequest {
   // onto the resolved process JSON after the designer's carried tweaks, so an
   // explicit choice here wins. Omitted when the panel is untouched.
   process_overrides?: Record<string, string | string[]>;
+  // Filament settings per slot (#3878), same plate order as
+  // `filament_presets`: one sparse `{setting: value}` map each of the values
+  // the user typed, which win over the preset and over the file's values
+  // carried by `design_filament_setting_keys`. The backend takes nozzle_temperature,
+  // nozzle_temperature_initial_layer, filament_flow_ratio,
+  // filament_retraction_length and filament_max_volumetric_speed, drops
+  // anything else or out of range with a warning (as for process_overrides),
+  // and writes them into that slot's filament profile after the preset. Omitted when nothing is set.
+  filament_setting_overrides?: Record<string, string>[];
+  // Per slot, the filament settings to carry from the source 3MF's own
+  // filament in that slot (#3878): keys only, like `design_overrides`; the
+  // backend reads the values from the file and honours only the keys the file
+  // changed for that slot. Omitted when none is ticked.
+  design_filament_setting_keys?: string[][];
   // Design settings carried from the source 3MF (#2622) — a list of keys the
   // file flags as changed from the system preset, not values.
   design_overrides?: string[];
@@ -3783,6 +3812,10 @@ export interface KProfile {
   ams_id: number;
   tray_id: number;
   setting_id: string | null;
+  // The one nozzle the profile was measured on, where the printer files it per
+  // nozzle (a hotend rack): 16 + rack position, and that hotend's serial.
+  nozzle_pos?: number | null;
+  nozzle_sn?: string | null;
 }
 
 export interface KProfileCreate {
@@ -3797,6 +3830,8 @@ export interface KProfileCreate {
   ams_id?: number;
   tray_id?: number;
   setting_id?: string | null;
+  nozzle_pos?: number | null;
+  nozzle_sn?: string | null;
 }
 
 export interface KProfileDelete {
@@ -3806,6 +3841,8 @@ export interface KProfileDelete {
   nozzle_diameter: string;  // e.g., "0.4"
   filament_id: string;  // Bambu filament identifier
   setting_id?: string | null;  // Setting ID (for X1C series)
+  nozzle_pos?: number | null;
+  nozzle_sn?: string | null;
 }
 
 export interface KProfilesResponse {
@@ -5088,6 +5125,8 @@ export interface SpoolKProfile {
   extruder: number;
   nozzle_diameter: string;
   nozzle_type: string | null;
+  /** The rack hotend the profile is for (16 + rack position); null off a rack printer. */
+  nozzle_pos?: number | null;
   k_value: number;
   name: string | null;
   cali_idx: number | null;
@@ -5100,6 +5139,7 @@ export interface SpoolKProfileInput {
   extruder?: number;
   nozzle_diameter?: string;
   nozzle_type?: string | null;
+  nozzle_pos?: number | null;
   k_value: number;
   name?: string | null;
   cali_idx?: number | null;
@@ -5130,6 +5170,13 @@ export interface SpoolFilamentPresetInput {
   nozzle_diameter: string;
   slicer_filament: string | null;
   slicer_filament_name: string | null;
+}
+
+// The nozzle range a spool's slicer preset carries (#3769).
+export interface PresetNozzleRange {
+  nozzle_temp_min: number | null;
+  nozzle_temp_max: number | null;
+  source: 'local' | 'cloud' | 'system' | null;
 }
 
 export interface SpoolFilamentPreset extends SpoolFilamentPresetInput {
@@ -6959,7 +7006,7 @@ export type Permission =
   | 'inventory:read' | 'inventory:create' | 'inventory:update' | 'inventory:delete' | 'inventory:view_assignments'
   | 'inventory:forecast_read' | 'inventory:forecast_write'
   | 'smart_plugs:read' | 'smart_plugs:create' | 'smart_plugs:update' | 'smart_plugs:delete' | 'smart_plugs:control'
-  | 'camera:view'
+  | 'camera:view' | 'camera:view_own'
   | 'maintenance:read' | 'maintenance:create' | 'maintenance:update' | 'maintenance:delete'
   | 'kprofiles:read' | 'kprofiles:create' | 'kprofiles:update' | 'kprofiles:delete'
   | 'notifications:read' | 'notifications:create' | 'notifications:update' | 'notifications:delete' | 'notifications:user_email'
@@ -7485,6 +7532,20 @@ const slotPresetsBatch = batched(
 const amsLabelsBatch = batched(
   (id) => request<Record<number, string>>(`/printers/${id}/ams-labels`),
   async (ids) => byId(await request<Record<string, Record<number, string>>>(`/bulk/ams-labels?${idsParam(ids)}`)),
+);
+
+/** Name and link of one external spool input (#3874); either may be null. */
+export interface ExternalSlotSetting {
+  name: string | null;
+  link: string | null;
+}
+
+/** A printer's external slot settings keyed by global tray id (254/255, 247-253 on a rack printer). */
+export type ExternalSlotSettings = Record<number, ExternalSlotSetting>;
+
+const externalSlotsBatch = batched(
+  (id) => request<ExternalSlotSettings>(`/printers/${id}/external-slots`),
+  async (ids) => byId(await request<Record<string, ExternalSlotSettings>>(`/bulk/external-slots?${idsParam(ids)}`)),
 );
 
 type PrinterCardPlugs = { plug: SmartPlug | null; scripts: SmartPlug[] };
@@ -8162,6 +8223,7 @@ export const api = {
           used_grams: number;
           used_meters: number;
         }>;
+        mixed_filaments?: MixedFilament[];
       }>;
       is_multi_plate: boolean;
       // The bed the file was prepared for (#3813); null when it does not say.
@@ -8897,6 +8959,8 @@ export const api = {
         /** Slicer filament preset id, e.g. GFG03; '' when the 3MF names none. */
         tray_info_idx?: string;
       }>;
+      /** The plate's mixed filaments, never part of `filaments` (#3901). */
+      mixed_filaments?: MixedFilament[];
     }>(`/archives/${archiveId}/filament-requirements${qs.toString() ? `?${qs}` : ''}`);
   },
   uploadArchivesBulk: async (files: File[], printerId?: number): Promise<BulkUploadResult> => {
@@ -9460,6 +9524,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  updateBatch: (id: number, data: PrintBatchUpdate) =>
+    request<PrintBatch>(`/queue/batches/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
   dispatchBatch: (id: number, data: PrintBatchDispatchRequest = {}) =>
     request<PrintBatch>(`/queue/batches/${id}/dispatch`, {
       method: 'POST',
@@ -9594,6 +9663,14 @@ export const api = {
       method: 'DELETE',
     }),
 
+  // External spool inputs: display name + link (#3874)
+  getExternalSlots: (printerId: number) => externalSlotsBatch(printerId),
+  saveExternalSlot: (printerId: number, trayId: number, setting: ExternalSlotSetting) =>
+    request<ExternalSlotSetting>(`/printers/${printerId}/external-slots/${trayId}`, {
+      method: 'PUT',
+      body: JSON.stringify(setting),
+    }),
+
   configureAmsSlot: (
     printerId: number,
     amsId: number,
@@ -9606,6 +9683,9 @@ export const api = {
       nozzle_temp_min: number;
       nozzle_temp_max: number;
       cali_idx: number;
+      // "No K profile" picked by the user: also removes the profile stored
+      // on the slot's spool for this nozzle (#3857).
+      clear_k_profile?: boolean;
       nozzle_diameter: string;
       setting_id?: string;
       kprofile_filament_id?: string;
@@ -9640,6 +9720,9 @@ export const api = {
     }
     if (config.orca_profile_id) {
       params.set('orca_profile_id', config.orca_profile_id);
+    }
+    if (config.clear_k_profile) {
+      params.set('clear_k_profile', 'true');
     }
     return request<{
       success: boolean;
@@ -9905,6 +9988,13 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(presets),
     }),
+  /**
+   * The nozzle temperature range the slicer preset `slicerFilament` names carries (#3769),
+   * resolved for the signed-in user. All fields are null when the preset is unknown, has no
+   * range or cannot be looked up; nothing is stored.
+   */
+  getPresetNozzleRange: (slicerFilament: string) =>
+    request<PresetNozzleRange>(`/inventory/preset-nozzle-range?${new URLSearchParams({ slicer_filament: slicerFilament })}`),
   getProfileDefaults: () => request<ProfileDefault[]>('/inventory/profile-defaults'),
   resolveProfileDefault: (key: ProfileDefaultKey) => {
     const params = new URLSearchParams({
@@ -10527,6 +10617,10 @@ export const api = {
     ),
   getCameraStatus: (printerId: number) =>
     request<{ active: boolean; stalled: boolean }>(`/printers/${printerId}/camera/status`),
+  // Whether the camera may be opened now: with camera:view_own only, while the
+  // printer runs a queue job of the caller's (#3854).
+  getCameraAccess: (printerId: number) =>
+    request<{ allowed: boolean }>(`/printers/${printerId}/camera/access`),
   diagnoseCamera: (printerId: number) =>
     request<CameraDiagnoseResult>(`/printers/${printerId}/camera/diagnose`, { method: 'POST' }),
   diagnosePrinter: (printerId: number) =>
@@ -11870,8 +11964,8 @@ export const api = {
   getLibraryFileDownloadUrl: (id: number) => `${API_BASE}/library/files/${id}/download`,
   createLibrarySlicerToken: (fileId: number) =>
     request<{ token: string }>(`/library/files/${fileId}/slicer-token`, { method: 'POST' }),
-  getLibrarySlicerDownloadUrl: (fileId: number, token: string, filename: string) =>
-    `${API_BASE}/library/files/${fileId}/dl/${token}/${encodeURIComponent(buildSlicerUrlFilename(filename))}`,
+  getLibrarySlicerDownloadUrl: (fileId: number, token: string, filename: string, fileType?: string | null) =>
+    `${API_BASE}/library/files/${fileId}/dl/${token}/${encodeURIComponent(buildSlicerUrlFilename(filename, fileType))}`,
   downloadLibraryFile: async (id: number, filename?: string): Promise<void> => {
     const headers: Record<string, string> = {};
     if (authToken) {
@@ -12013,6 +12107,8 @@ export const api = {
         /** Slicer filament preset id, e.g. GFG03; '' when the 3MF names none. */
         tray_info_idx?: string;
       }>;
+      /** The plate's mixed filaments, never part of `filaments` (#3901). */
+      mixed_filaments?: MixedFilament[];
     }>(`/library/files/${fileId}/filament-requirements${qs.toString() ? `?${qs}` : ''}`);
   },
 

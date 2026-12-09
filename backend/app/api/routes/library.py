@@ -106,7 +106,7 @@ from backend.app.schemas.library import (
     ZipExtractResponse,
     ZipExtractResult,
 )
-from backend.app.schemas.slicer import ORCA_ONLY_BED_TYPES, SliceRequest, SliceResponse
+from backend.app.schemas.slicer import ORCA_ONLY_BED_TYPES, PresetRef, SliceRequest, SliceResponse
 from backend.app.services.archive import ThreeMFParser, estimate_filament_cost
 from backend.app.services.design_settings import (
     DesignOverride,
@@ -114,9 +114,18 @@ from backend.app.services.design_settings import (
     changed_process_keys,
     extract_design_process_overrides,
     overrides_from_config,
+    record_filament_changes,
     record_process_changes,
 )
 from backend.app.services.filament_requirements import annotate_rack_groups
+from backend.app.services.filament_setting_overrides import (
+    SlotSettings,
+    apply_filament_setting_overrides,
+    file_filament_setting_overrides,
+    file_filament_settings_from_3mf,
+    merge_filament_settings,
+    normalise_filament_setting_overrides,
+)
 from backend.app.services.library_folder_access import (
     FolderIndex,
     can_rename_folder,
@@ -141,6 +150,12 @@ from backend.app.services.slice_output_check import (
     unresolved_filament_message,
     unresolved_filament_slots,
 )
+from backend.app.services.slicer_3mf_pad import (
+    AddedFilament,
+    pad_project_filaments,
+    project_filament_count,
+    slot_count_for_slice,
+)
 from backend.app.services.stl_thumbnail import MIN_USABLE_STL_BYTES, generate_stl_thumbnail
 from backend.app.utils.filename import (
     MAX_FILENAME_BYTES,
@@ -149,6 +164,7 @@ from backend.app.utils.filename import (
     validate_print_filename,
 )
 from backend.app.utils.library_paths import library_photos_dir, remove_library_photos_dir
+from backend.app.utils.mixed_filaments import extract_mixed_filaments_from_3mf
 from backend.app.utils.printer_models import gcode_mismatch_message, is_nozzle_rack_model
 from backend.app.utils.safe_path import PathTraversalError, assert_under, safe_join_under
 from backend.app.utils.slicer_strings import first_slicer_string
@@ -165,6 +181,8 @@ from backend.app.utils.threemf_tools import (
     extract_project_filaments_from_3mf,
     is_unsliced_3mf,
     process_slots_in_config,
+    read_model_settings,
+    repair_3mf_model_settings,
     sanitize_project_settings_sentinels,
     select_plate_gcode_name,
     supports_enabled_in_config,
@@ -4387,6 +4405,9 @@ async def get_library_file_plates(
     # Offered in the SliceModal so a cross-printer re-slice can carry them
     # instead of silently losing them to the picked process profile.
     design_overrides: list[dict] = []
+    # Per filament slot, the filament settings the file changed from the
+    # system preset (#3878), for the Slice dialog's "From file".
+    design_filament_setting_overrides: list[dict[str, str]] = []
 
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
@@ -4395,12 +4416,12 @@ async def get_library_file_plates(
             embedded_presets = extract_embedded_presets_from_3mf(zf)
             if _PROJECT_SETTINGS_PATH in namelist:
                 try:
-                    design_overrides = [
-                        o._asdict()
-                        for o in overrides_from_config(json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8")))
-                    ]
+                    project_config = json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8"))
+                    design_overrides = [o._asdict() for o in overrides_from_config(project_config)]
+                    design_filament_setting_overrides = file_filament_setting_overrides(project_config)
                 except (ValueError, OSError, KeyError):
                     design_overrides = []
+                    design_filament_setting_overrides = []
 
             # Find all plate gcode files to determine available plates
             gcode_files = [n for n in namelist if n.startswith("Metadata/plate_") and n.endswith(".gcode")]
@@ -4458,8 +4479,7 @@ async def get_library_file_plates(
             object_names_by_id: dict[str, str] = {}
             if "Metadata/model_settings.config" in namelist:
                 try:
-                    model_content = zf.read("Metadata/model_settings.config").decode()
-                    model_root = ET.fromstring(model_content)
+                    model_root = read_model_settings(zf)
                     for obj_elem in model_root.findall(".//object"):
                         obj_id = obj_elem.get("id")
                         if not obj_id:
@@ -4624,6 +4644,7 @@ async def get_library_file_plates(
                         "print_time_seconds": meta.get("prediction"),
                         "filament_used_grams": meta.get("weight"),
                         "filaments": meta.get("filaments", []),
+                        "mixed_filaments": extract_mixed_filaments_from_3mf(zf, plate_id=idx),
                     }
                 )
 
@@ -4638,6 +4659,7 @@ async def get_library_file_plates(
         "embedded_printer": embedded_presets["printer"],
         "embedded_process": embedded_presets["process"],
         "design_overrides": design_overrides,
+        "design_filament_setting_overrides": design_filament_setting_overrides,
         "build_volume": build_volume,
     }
 
@@ -4793,7 +4815,13 @@ async def get_library_file_filament_requirements(
 
     # Only 3MF files have parseable filament info
     if not lib_file.filename.lower().endswith(".3mf"):
-        return {"file_id": file_id, "filename": lib_file.filename, "plate_id": plate_id, "filaments": []}
+        return {
+            "file_id": file_id,
+            "filename": lib_file.filename,
+            "plate_id": plate_id,
+            "filaments": [],
+            "mixed_filaments": [],
+        }
 
     # Fenrir: a project revision prints its source's server slice, so its print dialog reads
     # the filaments from that slice. Reading the source instead means a preview slice per
@@ -4813,9 +4841,14 @@ async def get_library_file_filament_requirements(
                     file_path = sliced_path
 
     filaments = []
+    # Mixed slots are listed apart: they are printed from the filaments
+    # above and never mapped to a tray (#3901).
+    mixed_filaments: list[dict] = []
 
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
+            mixed_filaments = extract_mixed_filaments_from_3mf(zf, plate_id=plate_id)
+
             # Parse slice_info.config for filament requirements
             if "Metadata/slice_info.config" in zf.namelist():
                 content = zf.read("Metadata/slice_info.config").decode()
@@ -4973,6 +5006,7 @@ async def get_library_file_filament_requirements(
         "filename": lib_file.filename,
         "plate_id": plate_id,
         "filaments": filaments,
+        "mixed_filaments": mixed_filaments,
     }
 
 
@@ -5291,6 +5325,42 @@ def _slicer_rejection_message(error_text: str) -> str | None:
     return reason
 
 
+async def _filament_setting_changes(
+    db: AsyncSession,
+    user: User | None,
+    filament_presets: list[PresetRef],
+    overrides: list[SlotSettings],
+    before: list[str],
+    after: list[str],
+) -> list[list[str]]:
+    """The filament settings to list as changed in the output 3MF, per slot (#3878).
+
+    ``before`` and ``after`` are the filament profiles around the unused-slot
+    substitution: an entry that changed there is another slot's profile, so
+    it carries that slot's settings and preset. Only a system filament preset,
+    bundled or Bambu's stock copy on Bambu Cloud, gets its keys listed, as
+    for the process preset (#3497): another preset is the user's own.
+    """
+    from backend.app.api.routes.slicer_presets import is_stock_cloud_preset
+
+    changes: list[list[str]] = []
+    for index, profile in enumerate(after):
+        source = index
+        if index >= len(before) or before[index] != profile:
+            source = next((i for i, original in enumerate(before) if original == profile), index)
+        settings = overrides[source] if overrides and source < len(overrides) else None
+        ref = filament_presets[source] if source < len(filament_presets) else None
+        if (
+            settings
+            and ref is not None
+            and (ref.source == "standard" or await is_stock_cloud_preset(db, user, ref, "filament"))
+        ):
+            changes.append(sorted(settings))
+        else:
+            changes.append([])
+    return changes
+
+
 async def _run_slicer_with_fallback(
     db: AsyncSession,
     *,
@@ -5414,6 +5484,9 @@ async def _run_slicer_with_fallback(
         # The preview-slice path applies the same sanitiser in
         # ``slice_preview.get_preview_filaments``.
         primary_bytes = sanitize_project_settings_sentinels(primary_bytes)
+        # #3898: a file Fenrir sliced before carries the slicer's
+        # unescaped model_settings.config, which the CLI refuses to load.
+        primary_bytes = repair_3mf_model_settings(primary_bytes)
 
         # #2622: the process settings the file's designer moved off the stock
         # preset. Read once — the support patch below needs to know which of
@@ -5458,6 +5531,93 @@ async def _run_slicer_with_fallback(
     if request.process_overrides:
         presets["process"] = apply_process_overrides(presets["process"], request.process_overrides)
 
+    # The filament side of the two layers above (#3878), per slot, in the same
+    # order: the picked preset, the file's values for the keys picked
+    # (``design_filament_setting_keys``, read from the same bytes as the
+    # process design settings), then the typed values
+    # (``filament_setting_overrides``), which win. Written before the list is
+    # trimmed, padded or substituted below, so the indexes are the request's
+    # own slots, an added slot (#3826) included, and an added slot's padded
+    # project config gets the values too. Typed values are filtered once, so a
+    # dropped key is warned about once; the recording further down reads the
+    # same list.
+    filament_settings: list[SlotSettings] = []
+    if request.filament_setting_overrides or request.design_filament_setting_keys:
+        file_keys = request.design_filament_setting_keys if is_3mf else None
+        filament_settings = merge_filament_settings(
+            file_filament_settings_from_3mf(primary_bytes) if file_keys else [],
+            file_keys,
+            normalise_filament_setting_overrides(request.filament_setting_overrides, len(filament_jsons)),
+            len(filament_jsons),
+        )
+    if any(filament_settings):
+        filament_jsons = apply_filament_setting_overrides(filament_jsons, filament_settings)
+
+    # "Slice as designed" (#2611): honour the file's embedded
+    # project_settings.config instead of the picked profile triplet. Only
+    # meaningful for a 3MF that actually carries embedded settings; the UI
+    # gates the toggle on the picked printer matching the design's target,
+    # so this path never re-targets across printer models.
+    embedded_mode = bool(request.use_embedded_settings and is_3mf)
+
+    # The request's per-slot lists, fitted below to the slots the slice keeps.
+    # Everything after this reads these, never the request's own (#3826).
+    filament_presets = list(request.filament_presets)
+    filament_colours = list(request.filament_colours)
+    requested_map = list(request.filament_map) if request.filament_map is not None else None
+    # The embedded-settings fallback loads no filament profiles, so it slices
+    # the file without the padded slots below: a config naming filaments that
+    # nothing loads would only give the CLI another way to fail.
+    unpadded_bytes = primary_bytes
+    if is_3mf and not embedded_mode:
+        file_slots = project_filament_count(primary_bytes)
+        # #3826: a slice has a slot if the file has it, the dialog added it, or
+        # the process settings print with it. Read after every process layer
+        # above, so a support slot picked in the dialog counts. Gap slots stay
+        # (an interface on slot 3 keeps slot 2), and the unused-slot
+        # substitution below gives them the plate's own profile.
+        keep = slot_count_for_slice(
+            file_slots, _process_filament_slots(presets["process"], primary_bytes), len(filament_jsons)
+        )
+        if keep < len(filament_jsons):
+            logger.info(
+                "Slice keeps %d of %d filaments: the project has %s and the process settings print with "
+                "none of the slots past that",
+                keep,
+                len(filament_jsons),
+                file_slots,
+            )
+            filament_jsons = filament_jsons[:keep]
+            filament_presets = filament_presets[:keep]
+            filament_colours = filament_colours[:keep]
+            if requested_map is not None:
+                requested_map = requested_map[:keep]
+        if file_slots and keep > file_slots:
+            added: list[AddedFilament] = []
+            for i in range(file_slots, keep):
+                try:
+                    profile = json.loads(filament_jsons[i])
+                except json.JSONDecodeError:
+                    profile = None
+                if not isinstance(profile, dict):
+                    # Padded with slot 1's values, which is still a config the CLI reads.
+                    added.append(AddedFilament(profile={}, colour="#FFFFFF"))
+                    continue
+                # The color #2977 patched on can come from the source plate's
+                # slot list, which is no source for a slot the file does not
+                # have: the added slot's color is the dialog's, else the
+                # preset's own, else white, and the profile and the padded
+                # project config must agree on it.
+                colour = (
+                    (filament_colours[i].strip() if i < len(filament_colours) and filament_colours[i] else "")
+                    or _preset_default_colour(profile)
+                    or "#FFFFFF"
+                )
+                profile["filament_colour"] = [colour]
+                filament_jsons[i] = json.dumps(profile)
+                added.append(AddedFilament(profile=profile, colour=colour))
+            primary_bytes = pad_project_filaments(primary_bytes, added)
+
     # #3497: the slicer CLI leaves different_settings_to_system empty, so the
     # keys set above are not marked as changed in the output 3MF and Bambu
     # Studio reopens it with the stock preset's values. Only for a system
@@ -5476,12 +5636,6 @@ async def _run_slicer_with_fallback(
     )
 
     used_embedded_settings = False
-    # "Slice as designed" (#2611): honour the file's embedded
-    # project_settings.config instead of the picked profile triplet. Only
-    # meaningful for a 3MF that actually carries embedded settings; the UI
-    # gates the toggle on the picked printer matching the design's target,
-    # so this path never re-targets across printer models.
-    embedded_mode = bool(request.use_embedded_settings and is_3mf)
     # The schema takes either slicer's plate names, but Bambu Studio slices a
     # name it does not know as Cool Plate (#3359).
     if not embedded_mode and preferred == "bambu_studio" and request.bed_type in ORCA_ONLY_BED_TYPES:
@@ -5579,6 +5733,9 @@ async def _run_slicer_with_fallback(
     # survive the (empty) geometry lookup for plate 0 and become the anchor,
     # collapsing every colour of a slice-all onto the support filament.
     used_slots: set[int] | None = None
+    # Which slot's profile each entry is after the substitution below, for
+    # recording the filament settings in the output (#3878).
+    unsubstituted_jsons = list(filament_jsons)
     if is_3mf and request.plate != 0:
         from backend.app.services.slicer_3mf_convert import plate_used_slots, substitute_unused_plate_filaments
 
@@ -5591,6 +5748,22 @@ async def _run_slicer_with_fallback(
             primary_bytes, request.plate or 1, filament_jsons, support_slots
         )
         used_slots = plate_used_slots(primary_bytes, request.plate or 1, support_slots)
+
+    # The filament settings set in the dialog, to list as changed in the
+    # output (#3878) like the process keys above (#3497): per slot the CLI
+    # loads, for a slot whose profile is a system preset.
+    filament_changes = (
+        await _filament_setting_changes(
+            db,
+            user,
+            filament_presets,
+            filament_settings,
+            unsubstituted_jsons,
+            filament_jsons,
+        )
+        if any(filament_settings) and request.export_3mf and not embedded_mode
+        else []
+    )
 
     # Dual-nozzle printers: which extruder each filament prints from. Without
     # a map the CLI puts every filament on one extruder, so the printer swaps
@@ -5619,7 +5792,6 @@ async def _run_slicer_with_fallback(
         return printer_scope.allows(printer_id)
 
     profile_model = _printer_model_from_profile(presets["printer"])
-    requested_map = request.filament_map
     locked = {i for i, side in enumerate(requested_map or []) if side != AUTO_EXTRUDER}
     filament_map: list[int] | None = None
     if locked and requested_map is not None:
@@ -5979,8 +6151,10 @@ async def _run_slicer_with_fallback(
             # differ from the failed attempt only in where the print
             # config came from, so dropping them here would silently
             # produce an un-arranged result the user did ask for.
+            # The bytes are the sanitized file before any #3826 padding: this
+            # path loads no filament profiles for the added slots to describe.
             result = await service.slice_without_profiles(
-                model_bytes=primary_bytes,
+                model_bytes=unpadded_bytes,
                 model_filename=model_filename,
                 plate=request.plate,
                 export_3mf=request.export_3mf,
@@ -6004,6 +6178,12 @@ async def _run_slicer_with_fallback(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     finally:
         await service.close()
+
+    # #3898: the CLI writes model_settings.config with unescaped quotes when
+    # given settings files (upstream BambuStudio#9699). Stored repaired, so
+    # Bambu Studio and Fenrir's own readers can open the file.
+    if request.export_3mf:
+        result = result._replace(content=repair_3mf_model_settings(result.content))
 
     # Backstop for #2838. Only the standard tier, and only when the presets we
     # sent were actually used: there the sidecar resolved a bundled preset by
@@ -6034,13 +6214,15 @@ async def _run_slicer_with_fallback(
     # bundle to resolve in the first place.
     if process_changes and request.export_3mf and not used_embedded_settings:
         result = result._replace(content=record_process_changes(result.content, process_changes))
+    if filament_changes and request.export_3mf and not used_embedded_settings:
+        result = result._replace(content=record_filament_changes(result.content, filament_changes))
 
     if not used_embedded_settings:
         unresolved = unresolved_filament_slots(result.content, export_3mf=bool(request.export_3mf))
         if unresolved:
             logger.warning(
                 "%s",
-                unresolved_filament_message(unresolved, [ref.id for ref in request.filament_presets]),
+                unresolved_filament_message(unresolved, [ref.id for ref in filament_presets]),
             )
 
     return result, used_embedded_settings

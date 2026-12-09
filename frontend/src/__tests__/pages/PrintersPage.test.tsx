@@ -657,12 +657,10 @@ describe('PrintersPage', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'S' }));
 
-      await waitFor(() => {
-        expect(screen.queryByText('Mark plate as cleared')).not.toBeInTheDocument();
-      });
-
-      // The status reaches the card through the batched reads, after the name.
+      // The button appears once the status has loaded; the label text is not
+      // there before it either, so wait for the button itself (#3893).
       const clearButton = await screen.findByRole('button', { name: 'Mark plate as cleared' });
+      expect(screen.queryByText('Mark plate as cleared')).not.toBeInTheDocument();
 
       fireEvent.click(clearButton);
 

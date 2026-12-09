@@ -110,6 +110,7 @@ import { compareQueueOrder, reorderForDrop } from '../utils/queueOrder';
 import { BatchOrdersView } from '../components/BatchOrdersView';
 import { ThumbnailHoverPreview } from '../components/ThumbnailHoverPreview';
 import { buildLoadedFilaments, type LoadedFilament } from '../hooks/useFilamentMapping';
+import { useExternalSlots } from '../utils/externalSlot';
 import { hasGcodeSnippets, useUiSettings } from '../hooks/useUiSettings';
 import { formatWaitingReason, isShortFilamentWaitingReason } from '../utils/waitingReason';
 
@@ -788,9 +789,12 @@ function SortableQueueItem({
     return map.size > 0 ? map : undefined;
   }, [inventoryRemain]);
 
+  // User-given names of the printer's external inputs, for the slot label (#3874)
+  const { data: externalSlots } = useExternalSlots(item.printer_id, hasPhysicalAmsMapping);
+
   const loadedFilaments = useMemo(
-    () => buildLoadedFilaments(status, slotSpools),
-    [status, slotSpools],
+    () => buildLoadedFilaments(status, slotSpools, undefined, externalSlots),
+    [status, slotSpools, externalSlots],
   );
 
   // Determine if we're printing a library file

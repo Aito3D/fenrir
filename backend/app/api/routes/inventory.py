@@ -23,8 +23,14 @@ from backend.app.core.auth import (
     RequirePrinterPermissionIfAuthEnabled,
     require_auth_if_enabled,
 )
-from backend.app.core.catalog_defaults import DEFAULT_COLOR_CATALOG, DEFAULT_SPOOL_CATALOG
+from backend.app.core.catalog_defaults import (
+    COLOR_CATALOG_SEEDED_KEY,
+    DEFAULT_SPOOL_CATALOG,
+    color_key,
+    default_colors,
+)
 from backend.app.core.database import get_db, is_sqlite
+from backend.app.core.db_dialect import upsert_setting
 from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import PrinterScope
 from backend.app.core.websocket import ws_manager
@@ -51,6 +57,7 @@ from backend.app.schemas.location import LocationCreate, LocationResponse, Locat
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.schemas.spool import (
     MaterialNumberStats,
+    PresetNozzleRangeResponse,
     SpoolAssignmentCreate,
     SpoolAssignmentResponse,
     SpoolBulkCreate,
@@ -86,8 +93,17 @@ from backend.app.services.location_service import (
     rename_location as rename_location_record,
 )
 from backend.app.services.material_number import apply_material_number_inheritance
+from backend.app.services.preset_nozzle_range import resolve_preset_nozzle_range
 from backend.app.services.slicer_filament_resolver import resolve_slicer_filament, reusable_slot_filament_id
 from backend.app.services.slot_assignment import assign_local_spool
+from backend.app.services.slot_filament_weight import (
+    INVENTORY,
+    inventory_weight,
+    is_rfid_tray,
+    reads_as,
+    tray_tags,
+    weight_handled,
+)
 from backend.app.services.slot_nozzle import resolve_slot_nozzle
 from backend.app.services.spool_csv import (
     MAX_CSV_IMPORT_BYTES,
@@ -305,7 +321,7 @@ async def apply_spool_to_slot_via_mqtt(
         # standard one. Rows with no stored flow -- everything saved before
         # this, and everything from a printer whose table declares none --
         # still match, see SlotNozzle.flow_matches.
-        if not slot_nozzle.flow_matches(kp.nozzle_type):
+        if not slot_nozzle.applies(kp):
             continue
         if slot_extruder is not None and kp.extruder is not None and kp.extruder == slot_extruder:
             exact_kp = kp
@@ -346,6 +362,33 @@ async def apply_spool_to_slot_via_mqtt(
             "printer" if printer_kp else "stored",
         )
 
+    # The spool's weight follows the setting, so the printer shows the
+    # inventory's remaining amount instead of none. A Bambu Lab spool's
+    # remaining weight is capped at 1000 g, as in Bambu Studio.
+    live_tray = None
+    raw = getattr(state, "raw_data", None) if state is not None else None
+    if isinstance(raw, dict) and ams_id != 255:
+        units = raw.get("ams", [])
+        live_tray = _find_tray_in_ams_data(units.get("ams", []) if isinstance(units, dict) else units, ams_id, tray_id)
+    then_weight = inventory_weight(spool.label_weight, spool.weight_used, rfid=is_rfid_tray(live_tray))
+    # Not to a tray whose tag says another spool is in it: those grams are not
+    # this spool's. A tag the inventory doesn't know yet is no such sign, and
+    # this assignment says which spool it is.
+    if then_weight is not None and live_tray and tray_tags(live_tray):
+        from backend.app.services.spool_tag_matcher import get_spool_by_tag as find_spool_by_tag
+
+        holder = await find_spool_by_tag(db, live_tray.get("tag_uid") or "", live_tray.get("tray_uuid") or "")
+        if holder is not None and holder.id != spool.id:
+            logger.info(
+                "Not sending spool %d's weight to printer %d AMS%d-T%d: the tag in the tray is spool %d's",
+                spool.id,
+                printer_id,
+                ams_id,
+                tray_id,
+                holder.id,
+            )
+            then_weight = None
+
     # Its colours for a printer that reads them from cols/ctype (#3767). A
     # slot holding the spool's own RFID tag keeps the colours the tag gave it.
     tray_colors, tray_ctype = slot_colors(
@@ -365,6 +408,7 @@ async def apply_spool_to_slot_via_mqtt(
         setting_id=effective_setting_id,
         tray_colors=tray_colors,
         tray_ctype=tray_ctype,
+        then_weight=then_weight,
     )
     # A client exists for a printer that is switched off too, and refuses the
     # publish. Reporting that as configured told the caller the slot was set
@@ -378,6 +422,8 @@ async def apply_spool_to_slot_via_mqtt(
             printer_id,
         )
         return False
+    # This fill has its weight; the reinsertion pass doesn't send it again.
+    weight_handled((printer_id, ams_id, tray_id), (INVENTORY, spool.id), then_weight)
 
     if matching_kp and matching_kp.cali_idx is not None:
         # filament_id for cali_sel must match the preset under which the kp
@@ -1090,12 +1136,16 @@ async def get_color_name_map(
     rows: that is the printer's palette, and another brand's name for a
     neighbouring hex would be a guess.
 
+    A row with colour stops (a gradient or multi-colour roll) is left out of
+    all three: its hex is only its first stop, and a plain red slot must not be
+    named "Solar Breeze" after a gradient that starts there (#3850).
+
     ``preset_materials`` maps each Bambu preset id to its product line
     (``GFA00`` -> ``PLA Basic``). A slot without RFID reports the preset picked
     on the printer's screen but an empty ``tray_sub_brands``, and the product
     line is what the nearest search looks in first.
     """
-    from backend.app.api.routes.cloud import _BUILTIN_FILAMENT_NAMES
+    from backend.app.utils.filament_names import BUILTIN_FILAMENT_NAMES
 
     result = await db.execute(
         select(
@@ -1104,7 +1154,7 @@ async def get_color_name_map(
             ColorCatalogEntry.manufacturer,
             ColorCatalogEntry.is_default,
             ColorCatalogEntry.material,
-        )
+        ).where(ColorCatalogEntry.extra_colors.is_(None) | (ColorCatalogEntry.extra_colors == ""))
     )
     # hex → (name, priority, manufacturer); higher priority wins, first on a tie
     mapping: dict[str, tuple[str, int, str]] = {}
@@ -1144,7 +1194,7 @@ async def get_color_name_map(
             qualified_colors[qualified] = name
     preset_materials = {
         preset: name.removeprefix("Bambu ").strip()
-        for preset, name in _BUILTIN_FILAMENT_NAMES.items()
+        for preset, name in BUILTIN_FILAMENT_NAMES.items()
         if name.startswith("Bambu ")
     }
     return {
@@ -1238,20 +1288,19 @@ async def reset_color_catalog(
     db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.INVENTORY_UPDATE),
 ):
-    """Reset color catalog to defaults."""
+    """Reset color catalog to defaults.
+
+    Every default is seeded again, so the record of seeded colours (#3850)
+    lists them all.
+    """
     result = await db.execute(select(ColorCatalogEntry))
     for row in result.scalars().all():
         await db.delete(row)
-    for manufacturer, color_name, hex_color, material in DEFAULT_COLOR_CATALOG:
-        db.add(
-            ColorCatalogEntry(
-                manufacturer=manufacturer,
-                color_name=color_name,
-                hex_color=hex_color,
-                material=material,
-                is_default=True,
-            )
-        )
+    defaults = default_colors()
+    for color in defaults:
+        db.add(ColorCatalogEntry(**color._asdict(), is_default=True))
+    seeded = json.dumps(sorted({color_key(c.manufacturer, c.material, c.color_name) for c in defaults}))
+    await upsert_setting(db, Settings, COLOR_CATALOG_SEEDED_KEY, seeded)
     await db.commit()
     return {"status": "reset"}
 
@@ -1692,6 +1741,36 @@ async def get_spool(
     if not spool:
         raise HTTPException(404, "Spool not found")
     return spool
+
+
+@router.get("/preset-nozzle-range", response_model=PresetNozzleRangeResponse)
+async def get_preset_nozzle_range(
+    slicer_filament: str = Query(..., min_length=1, max_length=200),
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User | None = RequirePermissionIfAuthEnabled(Permission.INVENTORY_READ),
+    actor: User | ApiKeyActor | None = RequestActor,
+):
+    """The nozzle temperature range the preset ``slicer_filament`` names carries (#3769).
+
+    Resolved for the caller, with their own Bambu Cloud sign-in for a custom
+    cloud preset, and nothing is stored: the spool dialog prefills its optional
+    range from this and saves the numbers only when the user touches the field.
+    A preset that is unknown, has no range or cannot be looked up answers with
+    empty values, never an error.
+    """
+    # An API key has no signed-in user; its owner's cloud sign-in is the one to
+    # use, as when it assigns a spool (#3519), but only when the key itself may
+    # reach the cloud ("Allow Cloud Access"), as /cloud/* requires. The key's
+    # permissions are the owner's narrowed by its scope flags, so asking the
+    # actor covers both.
+    preset_user = current_user
+    if preset_user is None and isinstance(actor, ApiKeyActor) and actor.has_permission(Permission.CLOUD_AUTH.value):
+        preset_user = await load_preset_lookup_user(db, actor.id)
+
+    found = await resolve_preset_nozzle_range(db=db, user=preset_user, slicer_filament=slicer_filament)
+    if found is None:
+        return PresetNozzleRangeResponse()
+    return PresetNozzleRangeResponse(nozzle_temp_min=found.min, nozzle_temp_max=found.max, source=found.source)
 
 
 async def _release_tags_from_archived_spools(db: AsyncSession, tag_uid: str | None, tray_uuid: str | None) -> None:
@@ -3169,7 +3248,8 @@ async def sync_weights_from_ams(
     Overwrites the database weight_used for every assigned spool using the
     current AMS remain% from connected printers.  This is a manual recovery
     tool — it bypasses the normal "only increase" guard, and the weight lock
-    a hand-set or weighed figure carries, which it releases.
+    a hand-set or weighed figure carries, which it releases. A spool whose
+    weight already reads as that remain% keeps it.
 
     A printer that is printing is left alone: its print's usage is charged
     when it completes, on top of whatever weight the spool has by then.
@@ -3246,8 +3326,21 @@ async def sync_weights_from_ams(
             continue
 
         lw = spool.label_weight or 1000
-        new_used = round(lw * (100 - remain_val) / 100.0, 1)
         old_used = spool.weight_used or 0
+        # The printer's percentage is rounded down: a figure that already
+        # comes to it is the precise one (slot_filament_weight.reads_as).
+        if reads_as(lw, lw - old_used, remain_val, rfid=is_rfid_tray(tray)):
+            logger.info(
+                "AMS weight sync: spool %d keeps weight_used %s, which already reads as remain=%d%%",
+                spool.id,
+                old_used,
+                remain_val,
+            )
+            # The figure agrees with the AMS; the override still applies.
+            spool.weight_locked = False
+            skipped += 1
+            continue
+        new_used = round(lw * (100 - remain_val) / 100.0, 1)
 
         if round(old_used, 1) != new_used:
             logger.info(

@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 from backend.app.models.spool import Spool
 from backend.app.models.spool_assignment import SpoolAssignment
 from backend.app.schemas.spool import effect_type_from_subtype
-from backend.app.services import slot_unlink_grace, spool_swaps
+from backend.app.services import slot_filament_weight, slot_unlink_grace, spool_swaps
 from backend.app.services.color_catalog_lookup import resolve_bambu_color
 from backend.app.services.slot_nozzle import resolve_slot_nozzle
 from backend.app.services.spool_filament_preset import printer_safe_filament_id, resolve_spool_preset
@@ -139,9 +139,9 @@ async def resolve_tray_fields(db: AsyncSession, tray_data: dict) -> dict:
     # Fall back to the subtype for the swatch's rendering hint. `effect_type`
     # is a visual variant kept independent of `subtype` so a user can override
     # how a roll is drawn without touching Bambu's categorical label -- but
-    # nothing had ever set it here, and the shipped colour catalogue carries no
-    # effect on any of its 600-odd rows, so in practice it was always NULL and
-    # every wood, silk, sparkle and gradient roll drew as a flat disc. The
+    # nothing had ever set it here, and the shipped colour catalogue carries an
+    # effect only on its gradient and multi-colour rows (#3850), so it was
+    # mostly NULL and every wood, silk and sparkle roll drew as a flat disc. The
     # subtype is the answer where the catalogue has none: it is derived above
     # from what the printer reports, and the two vocabularies already line up
     # ("Wood", "Silk", "Dual Color" are values of both). A subtype that names
@@ -154,9 +154,9 @@ async def resolve_tray_fields(db: AsyncSession, tray_data: dict) -> dict:
     slicer_filament_name = None
     if tray_info_idx:
         try:
-            from backend.app.api.routes.cloud import _BUILTIN_FILAMENT_NAMES
+            from backend.app.utils.filament_names import BUILTIN_FILAMENT_NAMES
 
-            slicer_filament_name = _BUILTIN_FILAMENT_NAMES.get(tray_info_idx)
+            slicer_filament_name = BUILTIN_FILAMENT_NAMES.get(tray_info_idx)
         except Exception:
             pass
         # Fallback: use tray_sub_brands as the display name
@@ -438,9 +438,9 @@ async def link_tag_to_inventory_spool(db: AsyncSession, spool: Spool, tray_data:
     if tray_info_idx and not spool.slicer_filament:
         spool.slicer_filament = tray_info_idx
         try:
-            from backend.app.api.routes.cloud import _BUILTIN_FILAMENT_NAMES
+            from backend.app.utils.filament_names import BUILTIN_FILAMENT_NAMES
 
-            name = _BUILTIN_FILAMENT_NAMES.get(tray_info_idx)
+            name = BUILTIN_FILAMENT_NAMES.get(tray_info_idx)
             if name and not spool.slicer_filament_name:
                 spool.slicer_filament_name = name
         except Exception:
@@ -744,6 +744,9 @@ async def auto_assign_spool(
     await db.flush()
     await spool_swaps.record_assignment(db, printer_id, ams_id, tray_id, spool.id, spool_swaps.INVENTORY)
     slot_unlink_grace.forget_slot(printer_id, ams_id, tray_id)
+    # Linked to its slot: the reinsertion pass in on_ams_change sends the slot
+    # the spool's remaining weight (slot_filament_weight).
+    slot_filament_weight.mark_pending((printer_id, ams_id, tray_id))
 
     # Apply K-profile via MQTT (if available)
     # NOTE: Do NOT send ams_set_filament_setting here. This function is only
@@ -769,7 +772,7 @@ async def auto_assign_spool(
             for kp in spool.k_profiles:
                 if kp.printer_id != printer_id or kp.nozzle_diameter != nozzle_diameter:
                     continue
-                if not slot_nozzle.flow_matches(kp.nozzle_type):
+                if not slot_nozzle.applies(kp):
                     continue
                 if slot_nozzle.extruder is not None and kp.extruder == slot_nozzle.extruder:
                     exact_kp = kp

@@ -2114,7 +2114,7 @@ describe('PrintModal — per-plate filament mapping (#2551 follow-up)', () => {
     // the scheduler computes the mapping per plate once it picks one.
     await waitFor(() => expect(screen.getByText('Plate 2')).toBeInTheDocument());
     await user.click(screen.getByText('Plate 2'));
-    await user.click(screen.getByRole('button', { name: /any model/i }));
+    await user.click(await screen.findByRole('button', { name: /any model/i }));
     await waitFor(() => expect(screen.getByRole('combobox')).toBeInTheDocument());
     await user.selectOptions(screen.getByRole('combobox'), 'X1C');
 
@@ -2193,6 +2193,40 @@ describe('PrintModal — per-plate filament mapping (#2551 follow-up)', () => {
     await waitFor(() => expect(queued.length).toBe(2));
     const byPrinter = Object.fromEntries(queued.map((q) => [q.printer_id, q.skip_filament_check]));
     expect(byPrinter).toEqual({ 1: true, 2: undefined });
+  });
+
+  it('names an external input by its user-given name in the filament warning (#3874)', async () => {
+    server.use(
+      http.get('/api/v1/printers/:id/status', () =>
+        HttpResponse.json({
+          connected: true,
+          state: 'IDLE',
+          ams: [],
+          vt_tray: [{ id: 254, tray_type: 'PLA', tray_color: 'FF0000', tray_info_idx: 'GFA00' }],
+        }),
+      ),
+      http.get('/api/v1/printers/:id/inventory-remain', () =>
+        HttpResponse.json({
+          inventory_remain_g: { '254': 10 },
+          slot_materials: [
+            { ams_id: 255, tray_id: 0, global_tray_id: 254, material_key: 'preset:GFA00|color:FF0000', remaining_g: 10, extruder: 0 },
+          ],
+        }),
+      ),
+      http.get('/api/v1/printers/:id/external-slots', () =>
+        HttpResponse.json({ 254: { name: 'ASR 5th Wheel', link: null } }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(<PrintModal mode="create" archiveId={1} archiveName="Two.gcode.3mf" onClose={mockOnClose} />);
+    await waitFor(() => expect(screen.getByText('X1 Carbon')).toBeInTheDocument());
+    await user.click(screen.getByText('X1 Carbon'));
+
+    await user.click(document.querySelector('button[type="submit"]') as HTMLElement);
+    await waitFor(() => expect(screen.getByText(/Not enough filament/i)).toBeInTheDocument());
+    expect(screen.getByText(/X1 Carbon - ASR 5th Wheel: needs/)).toBeInTheDocument();
+    expect(screen.queryByText(/- External: needs/)).not.toBeInTheDocument();
   });
 
   it('sums what the plates draw from one spool before warning about it', async () => {
@@ -2421,7 +2455,7 @@ describe('PrintModal — per-plate filament override in model mode (#2552)', () 
   const selectAnyX1CAndBothPlates = async (user: ReturnType<typeof userEvent.setup>) => {
     await waitFor(() => expect(screen.getByText('Plate 2')).toBeInTheDocument());
     await user.click(screen.getByText('Plate 2')); // Plate 1 is auto-selected
-    await user.click(screen.getByRole('button', { name: /any model/i }));
+    await user.click(await screen.findByRole('button', { name: /any model/i }));
     // Switching to model mode pre-selects the first model, so the override panels
     // are already up; the target-model select is the one offering the models.
     const modelSelect = await waitFor(() => {
@@ -2551,7 +2585,7 @@ describe('PrintModal — per-plate filament override in model mode (#2552)', () 
         (qc) => qc.setQueryData(['archive-plates', 1], PLATES),
       );
       await waitFor(() => expect(screen.getByText('Plate 2')).toBeInTheDocument());
-      await user.click(screen.getByRole('button', { name: /any model/i }));
+      await user.click(await screen.findByRole('button', { name: /any model/i }));
       await pickModel(user, 'X1C');
       await tickSlot1(user); // plate 1 is auto-selected and prints slot 1
 
@@ -2573,7 +2607,7 @@ describe('PrintModal — per-plate filament override in model mode (#2552)', () 
         (qc) => qc.setQueryData(['archive-plates', 1], PLATES),
       );
       await waitFor(() => expect(screen.getByText('Plate 2')).toBeInTheDocument());
-      await user.click(screen.getByRole('button', { name: /any model/i }));
+      await user.click(await screen.findByRole('button', { name: /any model/i }));
       await pickModel(user, 'X1C');
       await tickSlot1(user);
 
@@ -3558,6 +3592,8 @@ describe('PrintModal — "Force color match" on a specific printer is saved (#34
     );
 
     expect(await openMapping(user)).toBeChecked();
+    // Its tray holds the forced black: nothing to wait for.
+    expect(screen.queryByTestId('forced-stand-in')).not.toBeInTheDocument();
     await submit(user);
 
     await waitFor(() => expect(patched).toHaveLength(1));
@@ -3610,6 +3646,8 @@ describe('PrintModal — "Force color match" on a specific printer is saved (#34
     );
 
     expect(await openMapping(user)).toBeChecked();
+    // Shown on its saved tray, which now holds green: it waits for black (#3711).
+    expect(screen.getByTestId('forced-stand-in')).toHaveTextContent(/Waits for/);
     await submit(user);
 
     await waitFor(() => expect(patched).toHaveLength(1));
@@ -3632,6 +3670,8 @@ describe('PrintModal — "Force color match" on a specific printer is saved (#34
     await openMapping(user);
     await user.click(await screen.findByRole('combobox', { name: /printer slot for/i }));
     await user.click(within(await screen.findByRole('listbox')).getByRole('option', { name: /A1/ }));
+    // Moved by hand: green is now the slot's filament, nothing to wait for.
+    expect(screen.queryByTestId('forced-stand-in')).not.toBeInTheDocument();
     await submit(user);
 
     await waitFor(() => expect(patched).toHaveLength(1));
@@ -3735,6 +3775,75 @@ describe('PrintModal — "Force color match" on a specific printer is saved (#34
     });
   });
 
+  describe('a forced job moved from a model to one printer (#3711)', () => {
+    const WHITE_FORCED = { slot_id: 1, type: 'PLA', color: '#CBC6B8', tray_info_idx: 'GFA01', force_color_match: true };
+
+    // Queued by a virtual printer with Force color match for "any P1S"; no
+    // white is loaded, so the dialog stands in the first PLA of another colour.
+    const openModelJobOnPrinter01 = async (user: ReturnType<typeof userEvent.setup>) => {
+      render(
+        <PrintModal
+          mode="edit-queue-item"
+          archiveId={1}
+          archiveName="Job"
+          queueItem={createMockQueueItem({
+            printer_id: null,
+            target_model: 'P1S',
+            ams_mapping: null,
+            filament_overrides: [WHITE_FORCED],
+          } as Partial<PrintQueueItem>)}
+          onClose={mockOnClose}
+        />,
+      );
+      await user.click(await screen.findByText(/specific printer/i));
+      await user.click(await screen.findByText('Printer 01'));
+      await user.click(await screen.findByText(/filament mapping/i));
+    };
+
+    it('says the slot the dialog filled itself waits for its colour', async () => {
+      const user = userEvent.setup();
+      await openModelJobOnPrinter01(user);
+
+      expect(await screen.findByTestId('forced-stand-in')).toHaveTextContent(/Waits for/);
+      await submit(user);
+
+      // As the hint says: still asking for white. The scheduler refuses the
+      // green stand-in and matches the forced slot again at dispatch.
+      await waitFor(() => expect(patched).toHaveLength(1));
+      expect(patched[0].printer_id).toBe(1);
+      expect(patched[0].filament_overrides).toEqual([expect.objectContaining(WHITE_FORCED)]);
+    });
+
+    it('prints with the spool picked for the slot, even the one the dialog stood in', async () => {
+      const user = userEvent.setup();
+      await openModelJobOnPrinter01(user);
+
+      // A1 holds the green the dialog stood in itself: picking it is a choice.
+      await user.click(await screen.findByRole('combobox', { name: /printer slot for/i }));
+      await user.click(within(await screen.findByRole('listbox')).getByRole('option', { name: /A1/ }));
+      expect(screen.queryByTestId('forced-stand-in')).not.toBeInTheDocument();
+      await submit(user);
+
+      await waitFor(() => expect(patched).toHaveLength(1));
+      expect(patched[0].ams_mapping).toEqual([0]);
+      expect(patched[0].filament_overrides).toEqual([
+        expect.objectContaining({ slot_id: 1, color: '#68724D', force_color_match: true }),
+      ]);
+    });
+  });
+
+  it('does not say an unforced slot waits: a stand-in of another colour prints', async () => {
+    const user = userEvent.setup();
+    render(
+      <PrintModal mode="create" archiveId={1} archiveName="Job" initialSelectedPrinterIds={[1]} onClose={mockOnClose} />,
+    );
+
+    expect(await screen.findByRole('checkbox', { name: /force color match/i })).not.toBeChecked();
+    expect(screen.queryByTestId('forced-stand-in')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: /force color match/i }));
+    expect(screen.getByTestId('forced-stand-in')).toBeInTheDocument();
+  });
+
   it('waits for the sliced colour when the box is ticked on a tray the dialog matched itself', async () => {
     const user = userEvent.setup();
     render(
@@ -3750,6 +3859,8 @@ describe('PrintModal — "Force color match" on a specific printer is saved (#34
     expect(posted[0].filament_overrides).toEqual([
       expect.objectContaining({ slot_id: 1, type: 'PLA', color: '#CBC6B8', force_color_match: true }),
     ]);
+    // ...and says so next to the stand-in (#3711).
+    expect(screen.getByTestId('forced-stand-in')).toHaveTextContent(/Waits for/);
   });
 
   it('sends nothing for a slot left unticked and unchanged', async () => {

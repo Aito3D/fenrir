@@ -2203,7 +2203,8 @@ class TestLibraryPathHelpers:
 
         assert abs_path is not None
         assert abs_path.is_absolute()
-        assert str(abs_path) == f"{settings.base_dir}/archive/library/files/test.3mf"
+        # Resolved: macOS temp dirs sit behind the /var -> /private/var symlink.
+        assert abs_path == (Path(settings.base_dir).resolve() / "archive/library/files/test.3mf")
 
     def test_to_absolute_path_handles_already_absolute(self):
         """Verify already absolute paths are returned as-is (for backwards compatibility)."""

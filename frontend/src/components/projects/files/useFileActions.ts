@@ -147,7 +147,7 @@ export function useFileActions(projectId: number) {
       const slicer = resolveDesktopSlicer(settings?.open_in_slicer, settings?.preferred_slicer);
       try {
         const { token } = await api.createLibrarySlicerToken(file.id);
-        const path = api.getLibrarySlicerDownloadUrl(file.id, token, file.filename);
+        const path = api.getLibrarySlicerDownloadUrl(file.id, token, file.filename, file.file_type);
         openInSlicer(`${window.location.origin}${path}`, slicer);
       } catch {
         showToast(t('fileManager.toast.openInSlicerFailed'), 'error');
