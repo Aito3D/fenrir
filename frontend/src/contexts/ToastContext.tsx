@@ -45,8 +45,15 @@ interface DispatchToastData {
 
 interface ToastAction {
   label: string;
-  href: string;
+  /** A link opened in a new tab. Without it the action is an in-app button that only runs onClick (#3880). */
+  href?: string;
   onClick?: () => void;
+}
+
+interface ShowToastOptions {
+  action?: ToastAction;
+  /** How long the toast stays up. A toast with an action needs longer than the default to be clickable. */
+  durationMs?: number;
 }
 
 type ShowPersistentToast = (
@@ -66,7 +73,7 @@ interface Toast {
 }
 
 interface ToastContextType {
-  showToast: (message: string, type?: ToastType) => void;
+  showToast: (message: string, type?: ToastType, options?: ShowToastOptions) => void;
   showPersistentToast: ShowPersistentToast;
   dismissToast: (id: string) => void;
   setViewportSuppressed: (suppressed: boolean) => void;
@@ -233,10 +240,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     timeoutRefs.current.set(`${id}:leave`, timeout);
   }, []);
 
-  const showToast = useCallback((message: string, type: ToastType = 'success') => {
+  const showToast = useCallback((message: string, type: ToastType = 'success', options?: ShowToastOptions) => {
     if (!isMountedRef.current) return;
     const id = Math.random().toString(36).substr(2, 9);
-    setToasts((prev) => [...prev, { id, message, type }]);
+    setToasts((prev) => [...prev, { id, message, type, action: options?.action }]);
 
     // Auto-dismiss — longer for the types that carry more to read — then
     // slide out over 150ms. Both halves matter: upstream's variable window
@@ -245,7 +252,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const timeout = setTimeout(() => {
       timeoutRefs.current.delete(id);
       beginLeave(id);
-    }, LONG_LIVED_TOAST_TYPES.has(type) ? TOAST_DISMISS_LONG_MS : TOAST_DISMISS_MS);
+    }, options?.durationMs ?? (LONG_LIVED_TOAST_TYPES.has(type) ? TOAST_DISMISS_LONG_MS : TOAST_DISMISS_MS));
     timeoutRefs.current.set(id, timeout);
   }, [beginLeave]);
 
@@ -551,7 +558,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <>
                 {icons[toast.type]}
                 <span className="text-white text-sm">{toast.message}</span>
-                {toast.action && (
+                {toast.action && toast.action.href && (
                   <a
                     href={toast.action.href}
                     target="_blank"
@@ -564,6 +571,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   >
                     {toast.action.label}
                   </a>
+                )}
+                {toast.action && !toast.action.href && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toast.action?.onClick?.();
+                      dismissToast(toast.id);
+                    }}
+                    className="ml-2 px-2 py-1 rounded text-xs font-medium bg-bambu-green/20 text-bambu-green hover:bg-bambu-green/30 whitespace-nowrap"
+                  >
+                    {toast.action.label}
+                  </button>
                 )}
                 <button
                   onClick={() => beginLeave(toast.id)}

@@ -2064,9 +2064,9 @@ export interface AppSettings {
 
 // Direct label printing (#3612). Mirror of backend label_printers.
 export type LabelPrinterType = '' | 'brother_ql';
-export const LABEL_PRINTER_MODELS = ['QL-800', 'QL-810W', 'QL-820NWB'] as const;
+export const LABEL_PRINTER_MODELS = ['QL-600', 'QL-800', 'QL-810W', 'QL-820NWB'] as const;
 export type LabelPrinterModel = (typeof LABEL_PRINTER_MODELS)[number];
-export const LABEL_PRINTER_TAPES = ['12', '29', '38', '50', '54', '62', '29x90'] as const;
+export const LABEL_PRINTER_TAPES = ['12', '29', '38', '50', '54', '62', '29x90', '62x29'] as const;
 export type LabelPrinterTape = (typeof LABEL_PRINTER_TAPES)[number];
 
 // Brother DK continuous tape part numbers, shared by settings and label dialogs.
@@ -2082,6 +2082,7 @@ export const LABEL_PRINTER_TAPE_PARTS: Readonly<Partial<Record<string, string>>>
 // Nominal fixed media dimensions; the backend determines the printable area.
 export const LABEL_PRINTER_DIE_CUT: Readonly<Partial<Record<string, { width: number; length: number; part: string }>>> = {
   '29x90': { width: 29, length: 90, part: 'DK-11201' },
+  '62x29': { width: 62, length: 29, part: 'DK-11209' },
 };
 
 export type AppSettingsUpdate = Partial<Omit<AppSettings, 'octoeverywhere_api_key_configured'>>;
@@ -2465,6 +2466,9 @@ export interface SlicerPresetValues {
 }
 
 export interface SliceRequest {
+  // Bambu Studio mixed filaments (#3919): per-mix shares or gradient range and
+  // the mix's new color, written into the copy sent to the slicer only.
+  mixed_edits?: Array<{ slot_id: number; ratios?: number[]; gradient_range?: [number, number]; color: string }>;
   printer_preset_id?: number;
   process_preset_id?: number;
   filament_preset_id?: number;
@@ -8961,6 +8965,8 @@ export const api = {
       }>;
       /** The plate's mixed filaments, never part of `filaments` (#3901). */
       mixed_filaments?: MixedFilament[];
+      /** The project has a variable layer height profile (#3919). */
+      variable_layer_height?: boolean;
     }>(`/archives/${archiveId}/filament-requirements${qs.toString() ? `?${qs}` : ''}`);
   },
   uploadArchivesBulk: async (files: File[], printerId?: number): Promise<BulkUploadResult> => {
@@ -12109,6 +12115,8 @@ export const api = {
       }>;
       /** The plate's mixed filaments, never part of `filaments` (#3901). */
       mixed_filaments?: MixedFilament[];
+      /** The project has a variable layer height profile (#3919). */
+      variable_layer_height?: boolean;
     }>(`/library/files/${fileId}/filament-requirements${qs.toString() ? `?${qs}` : ''}`);
   },
 

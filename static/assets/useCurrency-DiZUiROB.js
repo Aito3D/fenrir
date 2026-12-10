@@ -1,0 +1,1 @@
+import{t as e}from"./useQuery-Dhf0vUMn.js";import{h as t}from"./client-C2zoa_Ek.js";function n(){let{data:n}=e({queryKey:[`settings`],queryFn:t.getSettings,staleTime:6e4});return n?.currency||`USD`}export{n as t};
