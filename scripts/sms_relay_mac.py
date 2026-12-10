@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("SMS_RELAY_PORT", "8765"))
 ALLOWED_ORIGINS = {
     o.strip().rstrip("/")
-    for o in os.environ.get("SMS_RELAY_ORIGINS", "https://app.aito3d.fr,http://192.168.50.60:8000").split(",")
+    for o in os.environ.get("SMS_RELAY_ORIGINS", "https://app.aito3d.fr,http://192.168.50.60:8090").split(",")
     if o.strip()
 }
 PHONE_RE = re.compile(r"^\+?[0-9 ().-]{4,20}$")
@@ -86,6 +86,8 @@ class Handler(BaseHTTPRequestHandler):
         # also asks for Allow-Private-Network here.
         origin = self.headers.get("Origin")
         if origin not in ALLOWED_ORIGINS:
+            # Name it: the browser only shows "unreachable", so the log is the one place to see why.
+            print(f"refused origin: {origin!r}", flush=True)
             return self._reply(403, "origin not allowed")
         self.send_response(204)
         self._cors(origin)

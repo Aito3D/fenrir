@@ -22,7 +22,7 @@ def _body(**kw):
     return json.dumps({"phone": "87 12 34 56", "text": "Ia Ora na", **kw}).encode()
 
 
-@pytest.mark.parametrize("origin", ["https://app.aito3d.fr", "http://192.168.50.60:8000"])
+@pytest.mark.parametrize("origin", ["https://app.aito3d.fr", "http://192.168.50.60:8090"])
 def test_fenrir_origins_are_accepted(relay, origin):
     assert relay.parse_request(origin, _body()) == (200, "ok", ("87 12 34 56", "Ia Ora na"))
 
