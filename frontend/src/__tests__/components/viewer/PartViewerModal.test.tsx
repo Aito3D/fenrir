@@ -73,7 +73,7 @@ describe('PartViewerModal', () => {
   it('a sliced .gcode.3mf alone in the library shows both tabs; a bare .gcode only the toolpath; an STL only the model', () => {
     const { unmount } = render(<PartViewerModal subject={{ kind: 'library', fileId: 6, fileType: 'gcode.3mf', filename: 'part.gcode.3mf' }} title="part.gcode.3mf" onClose={vi.fn()} />);
     expect(screen.getByRole('tab', { name: /Model/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Toolpath/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Toolpath/ })).toHaveAttribute('aria-selected', 'true');
     unmount();
     const r2 = render(<PartViewerModal subject={{ kind: 'library', fileId: 7, fileType: 'gcode', filename: 'part.gcode' }} title="part.gcode" onClose={vi.fn()} />);
     expect(screen.queryByRole('tab', { name: /Model/ })).not.toBeInTheDocument();

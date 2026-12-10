@@ -153,8 +153,10 @@ export function PartViewerModal({ subject, title, onClose, onPrint, onOpenInSlic
   const wantTab = initialState?.tab ?? initialTab;
   useEffect(() => {
     if (!sources) return;
-    setTab(wantTab === 'toolpath' && hasToolpath ? 'toolpath' : hasModel ? 'model' : 'toolpath');
-  }, [sources, hasModel, hasToolpath, wantTab]);
+    // A sliced .gcode.3mf on its own rarely carries meshes: open it on the toolpath.
+    const slicedOnly = hasToolpath && subject.kind !== 'archive' && sources.files.every((f) => f.filename.toLowerCase().endsWith('.gcode.3mf'));
+    setTab(hasToolpath && (wantTab === 'toolpath' || (slicedOnly && !wantTab)) ? 'toolpath' : hasModel ? 'model' : 'toolpath');
+  }, [sources, hasModel, hasToolpath, wantTab, subject.kind]);
 
   // ---------- view state ----------
   // The Display settings persist per browser; a link's state wins over them for that opening.
