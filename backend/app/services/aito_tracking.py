@@ -9,6 +9,7 @@ docs/superpowers/specs/2026-09-06-aito-tracking-page-design.md
 
 import asyncio
 import json
+import math
 import secrets
 from datetime import date, datetime, timedelta
 
@@ -314,13 +315,21 @@ async def _shown_link(db: AsyncSession, project: AitoProject) -> AitoPaymentLink
     """The quote link the page shows, by the rules `payment_state` documents:
     a minted pending or paid row, a pending one only once the quote has left
     Devis. One function so the payment block and the amounts read the same row."""
-    from backend.app.services.aito_payment_links import current_link
+    from backend.app.services.aito_payment_links import current_link, outstanding_amount
 
     row = await current_link(db, project.id)
     if row is None or row.heimdall_id is None or row.status not in ("pending", "paid"):
         return None
     if row.status == "pending" and project.quote_status not in PAYABLE_QUOTE_STATUSES:
         return None
+    # A deposit recorded since the link was minted (transfer, counter) leaves it
+    # asking for more than is owed until the reconciler replaces or cancels it.
+    # Never offer that link: the page would read "9 840 paid, 9 840 left" and
+    # the client could pay twice.
+    if row.status == "pending" and project.quote_total is not None:
+        owed = outstanding_amount(math.ceil(project.quote_total), project.retainer_paid_total)
+        if row.amount > owed:
+            return None
     return row
 
 

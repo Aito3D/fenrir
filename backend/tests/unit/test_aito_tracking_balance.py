@@ -81,6 +81,18 @@ async def test_a_deposit_link_asks_for_the_deposit_against_the_full_total(db_ses
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("paid", [30000.0, 12000.0])
+async def test_a_link_asking_for_more_than_is_owed_is_not_offered(db_session, paid):
+    """A deposit recorded after the mint: the stale link (still the full total)
+    must not show "30 000 paid, 30 000 left" nor a pay button."""
+    p = await _project(db_session, retainer_paid_total=paid)
+    await _link(db_session, p.id, amount=30000)
+    found = await compute_tracking(db_session, "K7F3XQ", {}, {}, NOW)
+    assert found[1].balance is None
+    assert found[1].payment is None
+
+
+@pytest.mark.asyncio
 async def test_a_paid_link_shows_no_amounts(db_session):
     p = await _project(db_session, retainer_paid_total=30000.0)
     await _link(db_session, p.id, status="paid")
