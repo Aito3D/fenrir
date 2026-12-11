@@ -53,7 +53,8 @@ describe('RevenueControls — period stepping', () => {
 
   it('prints the window being shown', () => {
     renderControls();
-    expect(screen.getByText(/Dec 1, 25.*Nov 19, 26/)).toBeInTheDocument();
+    // ICU 79 (Node 26) writes the short year as ’25; older ones as 25.
+    expect(screen.getByText(/Dec 1, .?25.*Nov 19, .?26/)).toBeInTheDocument();
   });
 });
 
