@@ -3,9 +3,13 @@ interface ToggleProps {
   onChange: (checked: boolean) => void;
   disabled?: boolean;
   'aria-label'?: string;
+  /** For a <label htmlFor> that names the switch. */
+  id?: string;
+  /** The id of text that explains the switch, such as why it is disabled. */
+  describedBy?: string;
 }
 
-export function Toggle({ checked, onChange, disabled, 'aria-label': ariaLabel }: ToggleProps) {
+export function Toggle({ checked, onChange, disabled, 'aria-label': ariaLabel, id, describedBy }: ToggleProps) {
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -16,10 +20,12 @@ export function Toggle({ checked, onChange, disabled, 'aria-label': ariaLabel }:
 
   return (
     <button
+      id={id}
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel}
+      aria-describedby={describedBy}
       disabled={disabled}
       onClick={handleClick}
       className={`relative inline-flex w-11 h-7 md:w-9 md:h-5 rounded-full transition-colors flex-shrink-0 focus:outline-none focus:ring-2 focus:ring-bambu-green focus:ring-offset-2 focus:ring-offset-bambu-dark ${

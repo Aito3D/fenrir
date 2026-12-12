@@ -132,6 +132,11 @@ export const EVENT_FLAGS = {
     card: { label: 'notifications.amsTemperatureHigh', desc: 'notifications.amsTemperatureHighDescription', default: false },
     badge: { label: 'notifications.amsTemp', cls: 'bg-orange-100 dark:bg-orange-600/20 text-orange-700 dark:text-orange-300' },
   },
+  on_ams_drying_complete: {
+    modal: { default: false, label: 'notifications.amsDryingComplete', desc: 'notifications.amsDryingCompleteDescription' },
+    card: { label: 'notifications.amsDryingComplete', desc: 'notifications.amsDryingCompleteDescription', default: false },
+    badge: { label: 'notifications.amsDryingComplete', cls: 'bg-green-100 dark:bg-green-600/20 text-green-700 dark:text-green-300' },
+  },
   on_ams_drying_suspended: {
     card: { label: 'notifications.amsDryingSuspendedTitle', desc: 'notifications.amsDryingSuspendedDescription', default: false },
     badge: { label: 'notifications.amsDryingSuspended', cls: 'bg-rose-100 dark:bg-rose-600/20 text-rose-700 dark:text-rose-300' },
@@ -227,6 +232,7 @@ export const MODAL_SECTIONS: { title: string; grid: string | null; keys: ModalFl
       'on_ai_failure_detection', 'on_filament_low', 'on_filament_out_of_stock', 'on_maintenance_due',
     ],
   },
+  { title: 'notifications.amsAlarms', grid: null, keys: ['on_ams_drying_complete'] },
   { title: 'notifications.inventoryAlerts', grid: 'grid grid-cols-1 gap-2', keys: ['on_stock_reorder_alert', 'on_stock_break_alert'] },
   // Messages other applications send (POST /notifications/app-message)
   { title: 'notifications.connectedApps', grid: null, keys: ['on_app_message'] },
@@ -235,7 +241,7 @@ export const MODAL_SECTIONS: { title: string; grid: string | null; keys: ModalFl
 /** ntfy (#990) / Gotify (#2743) priority rows, in DOM order. The card lists no priorities. */
 export const MODAL_PRIORITY_KEYS: ModalFlagKey[] = [
   'on_print_start', 'on_print_complete', 'on_print_failed', 'on_print_stopped', 'on_print_progress',
-  'on_billing_charge_failed', 'on_plate_clear_required', 'on_plate_changer_empty', 'on_print_confirm_request', 'on_bed_cooled',
+  'on_billing_charge_failed', 'on_plate_clear_required', 'on_plate_changer_empty', 'on_print_confirm_request', 'on_ams_drying_complete', 'on_bed_cooled',
   'on_first_layer_complete', 'on_print_pause_upcoming', 'on_printer_offline', 'on_printer_error',
   'on_ha_sensor_alert', 'on_location_ha_sensor_alert', 'on_ai_failure_detection', 'on_filament_low', 'on_filament_out_of_stock',
   'on_maintenance_due', 'on_stock_reorder_alert', 'on_stock_break_alert',
@@ -249,7 +255,7 @@ export const CARD_BADGES_AFTER_VERDICT: BadgeFlagKey[] = [
   'on_print_failed', 'on_print_stopped', 'on_billing_charge_failed', 'on_aito_payment_received', 'on_print_progress',
   'on_printer_offline', 'on_printer_error', 'on_ai_failure_detection', 'on_ha_sensor_alert',
   'on_location_ha_sensor_alert', 'on_filament_low', 'on_filament_out_of_stock', 'on_maintenance_due', 'on_ams_humidity_high',
-  'on_ams_temperature_high', 'on_ams_drying_suspended', 'on_ams_ht_humidity_high', 'on_ams_ht_temperature_high',
+  'on_ams_temperature_high', 'on_ams_drying_complete', 'on_ams_drying_suspended', 'on_ams_ht_humidity_high', 'on_ams_ht_temperature_high',
   'on_bed_cooled', 'on_first_layer_complete', 'on_print_pause_upcoming', 'on_app_message',
   'on_print_missing_spool_assignment', 'on_stock_reorder_alert', 'on_stock_break_alert',
 ];
@@ -272,7 +278,7 @@ export const CARD_SECTIONS: { title: string; keys: EventFlagKey[] }[] = [
       'on_location_ha_sensor_alert', 'on_filament_low', 'on_filament_out_of_stock', 'on_maintenance_due',
     ],
   },
-  { title: 'notifications.amsAlarms', keys: ['on_ams_humidity_high', 'on_ams_temperature_high', 'on_ams_drying_suspended'] },
+  { title: 'notifications.amsAlarms', keys: ['on_ams_humidity_high', 'on_ams_temperature_high', 'on_ams_drying_complete', 'on_ams_drying_suspended'] },
   { title: 'notifications.amsHtAlarms', keys: ['on_ams_ht_humidity_high', 'on_ams_ht_temperature_high'] },
   { title: 'notifications.inventoryAlerts', keys: ['on_stock_reorder_alert', 'on_stock_break_alert'] },
   {

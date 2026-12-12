@@ -153,6 +153,7 @@ const DE_COGNATES = [
   'Details',  // aito.panelTabDetails — "Details" is the German word too
   'Bank',  // aito.track.paymentMethods.bank — "Bank" is the German word too
   'Cyan',  // settings.accentCyan — the colour is spelled "Cyan" in German too
+  'Slot {{slot}}',  // #3892 drying popover: "Slot" is the DE term
   'Slot {{n}}',  // #3901 mixed-filament recipe, a component missing from the plate — "Slot" is the DE term too
   'Tag: {{tag}}', 'Original:', 'URL *', 'Name (A-Z)', 'Name (Z-A)',  // #3638: same in this language
   'Hostname', 'Backend', 'K-Profile', 'Kernel',  // #3631: same word in this language
@@ -302,6 +303,7 @@ const FR_COGNATES = [
 // Italian cognates.
 const IT_COGNATES = [
   'in {{folder}}', 'Auto ({{resolved}})',  // real words/terms in this locale
+  'Slot {{slot}}', '{{spool}} (slot {{slot}})',  // #3892 drying popover: "slot" is the IT term in this app
   'Slot {{n}}',  // #3901 mixed-filament recipe, a component missing from the plate — "Slot" is the IT term too
   'WiFi: {{signal}} dBm - {{strength}}', 'Tag: {{tag}}', '{{speed}}x (output: {{duration}})', 'Output:', 'URL *', '{{count}} tag',  // #3638: same in this language
   'Database', 'Backend', 'Kernel',  // #3631: same word in this language
@@ -386,6 +388,7 @@ const PT_BR_COGNATES = [
   'manual',  // maintenance.hours.manual — same word in this locale
   '{{hours}} h ≈ {{days}} d',  // aito.backlogShort — hour/day unit abbreviations are the same in this locale
   'Manual',  // aito.priceManual — same word in Portuguese
+  'Slot {{slot}}', '{{spool}} (slot {{slot}})',  // #3892 drying popover: "slot" is the pt-BR term in this app
   'Slot {{n}}',  // #3901 mixed-filament recipe, a component missing from the plate — "Slot" is the PT-BR term too
   'Original:', 'URL *', '{{count}} tag', '{{count}} tags',  // #3638: same in this language
   'total: {{cost}}', 'Backend', 'Kernel',  // #3631: same word in this language
@@ -565,6 +568,7 @@ const SV_COGNATES = [
   'Revision',  // queue.timeline.card.revision — same word in Swedish (en revision)
   'via {{name}}',  // projectsPdm.reslice.viaPipeline
   '{{hours}} h ≈ {{days}} d',  // aito.backlogShort — hour/day unit abbreviations are the same in this locale
+  '{{count}}d',  // #3892 drying popover: d for dag
   'Plan: {{plan}}',  // 3D Filament Profiles account plan (#2981) — same word
   'Original:', 'URL *', 'Full', 'Cache',  // #3638: same in this language
   'Max', 'Backend',  // #3631: same word in this language
@@ -698,6 +702,7 @@ const NL_COGNATES = [
   '= {{mMin}} + {{delta}} · {{k}} / (u + {{k}})',
   'f(q) = Q_MIN + (1 − Q_MIN) · KQ / (q − 1 + KQ)',
   '= {{qMin}} + {{delta}} · {{kq}} / (q + {{kqMinus1}})',
+  'Later', '{{count}}d',  // #3892 drying popover: "later" is Dutch; d for dag
   'Slot {{n}}',  // #3901 mixed-filament recipe, a component missing from the plate — "Slot" is the NL term too
   '{{day}} {{hour}}: {{count}} print', '{{day}} {{hour}}: {{count}} prints', 'AMS {{amsId}} T{{trayId}} · Printer #{{printerId}}', 'Tag: {{tag}}', 'Printer {{id}}', 'URL *', '{{count}} tag', '{{count}} tags', 'Cache', '~{{weight}}g filament', '{{date}}: {{count}} print', '{{date}}: {{count}} prints',  // #3638: same in this language
   'Database', 'Backend', 'In AMS', 'Kernel',  // #3631: same word in this language

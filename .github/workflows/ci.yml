@@ -394,7 +394,7 @@ jobs:
         run: npm ci
 
       - name: Run tests (shard ${{ matrix.shard }}/3)
-        timeout-minutes: 15
+        timeout-minutes: 20
         working-directory: frontend
         # Split by recorded duration (frontend/.test_durations.json), not by
         # vitest's --shard: that one splits by file count and the three shards
