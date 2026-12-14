@@ -1200,7 +1200,7 @@ class TestQueueStartEndpoint:
             response = await async_client.post(f"/api/v1/queue/{item.id}/start")
 
         assert response.status_code == 409
-        assert response.json()["detail"] == {"code": "unmatched_filament", "missing": ["PETG #2850E0"]}
+        assert response.json()["detail"] == {"code": "unmatched_filament", "missing": ["PETG #2850E0"], "deficit": []}
         await db_session.refresh(item)
         assert item.manual_start is True
 
@@ -1312,7 +1312,7 @@ class TestQueueStartEndpoint:
 
         item = await queue_item_factory(manual_start=True)
 
-        async def _fake_deficit(_db, _item):
+        async def _fake_deficit(_db, _item, **_kwargs):
             return [
                 fd_module.FilamentDeficit(
                     slot_id=1,
@@ -1358,7 +1358,7 @@ class TestQueueStartEndpoint:
         item = await queue_item_factory(manual_start=True, filament_short=True)
         called_with = {}
 
-        async def _fake_deficit(_db, _item):
+        async def _fake_deficit(_db, _item, **_kwargs):
             called_with["called"] = True
             return [
                 fd_module.FilamentDeficit(

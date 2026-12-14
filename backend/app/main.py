@@ -594,6 +594,12 @@ _first_layer_notified: dict[int, bool] = {}
 # Track whether we already sent a kill-switch stop for the current unauthorized print
 _unauthorized_print_kill_sent: set[int] = set()
 
+# When each printer was first seen running a print with no subtask_id. A print
+# started from the printer's own print history reports none for its whole run
+# (#3957), so the kill switch waits for the id only this long.
+_empty_subtask_id_since: dict[int, float] = {}
+_KILL_SWITCH_EMPTY_SUBTASK_ID_GRACE_SECONDS = 60.0
+
 # The MQTT status callback is a hot path. Cache the two-setting kill-switch
 # lookup briefly so an unknown active print does not query the database on
 # every status frame. A short TTL keeps settings changes responsive.
@@ -646,6 +652,17 @@ _bed_cool_waiters: dict[int, dict] = {}
 # When on_print_complete fires with status "failed" for these printers we treat it
 # as "cancelled" (stopped by user) so the correct notification email is sent.
 _user_stopped_printers: set[int] = set()
+# When the last such stop was sent, per printer (time.monotonic()). Unlike the
+# mark above, completion does not discard it, so the print-start watchdog can
+# tell a stop of its own job, sent after its print command, from a refusal
+# (#3886), whenever it reads it.
+_user_stop_sent_at: dict[int, float] = {}
+
+
+def user_stop_sent_at(printer_id: int) -> float | None:
+    """When a stop from Fenrir was last sent to *printer_id*, if ever (time.monotonic())."""
+    return _user_stop_sent_at.get(printer_id)
+
 
 # Printers whose running print the kill switch stopped. Their completion is a
 # cancel with the reason "killSwitch", not the "failed" the printer reports.
@@ -1251,8 +1268,17 @@ async def _is_fenrir_authorized_print(printer_id: int, state: PrinterState, db) 
     raw_subtask_id = getattr(state, "subtask_id", None)
     subtask_id = str(raw_subtask_id).strip() if raw_subtask_id is not None else ""
     if subtask_id == "":
-        # Not reported yet: the first frames after a restart can lack it.
-        return None
+        # Not reported yet: the first frames after a restart can lack it. A
+        # print started from the printer's own print history never reports one
+        # (#3957), so once the grace period is over it is decided like "0", a
+        # print started outside the cloud.
+        now = time.monotonic()
+        first_seen = _empty_subtask_id_since.setdefault(printer_id, now)
+        if now - first_seen < _KILL_SWITCH_EMPTY_SUBTASK_ID_GRACE_SECONDS:
+            return None
+        subtask_id = "0"
+    else:
+        _empty_subtask_id_since.pop(printer_id, None)
 
     from backend.app.models.archive import PrintArchive
 
@@ -1525,12 +1551,14 @@ async def forget_printer(printer_id: int) -> None:
         _last_progress_milestone,
         _first_layer_notified,
         _kill_switch_notification_tasks,
+        _empty_subtask_id_since,
         _notified_hms_errors,
         _hms_print_state,
         _hms_forget_when_gone,
         _timelapse_baselines,
         _timelapse_baseline_sizes,
         _bed_cool_waiters,
+        _user_stop_sent_at,
         _printer_last_connected,
         _unknown_tag_last_broadcast,
         _last_status_broadcast,
@@ -2121,6 +2149,7 @@ def mark_printer_stopped_by_user(printer_id: int) -> None:
     rather than a 'print failed' notification.
     """
     _user_stopped_printers.add(printer_id)
+    _user_stop_sent_at[printer_id] = time.monotonic()
     logging.getLogger(__name__).info("Marked printer %s as user-stopped from queue", printer_id)
 
 
@@ -2637,6 +2666,7 @@ async def on_printer_status_change(printer_id: int, state: PrinterState):
     is_active_print = state.state in _ACTIVE_PRINT_STATES
     if not is_active_print:
         _unauthorized_print_kill_sent.discard(printer_id)
+        _empty_subtask_id_since.pop(printer_id, None)
     elif printer_id in _unauthorized_print_kill_sent:
         # stop_print() was already sent for this print; avoid all further
         # ownership and settings work until the printer leaves an active state.
@@ -4877,8 +4907,15 @@ async def _dispatch_user_print_email(
     )
 
 
-def _load_objects_from_archive(archive, printer_id: int, logger) -> None:
-    """Extract printable objects from an archive's 3MF file and store in printer state."""
+def _load_objects_from_archive(archive, printer_id: int, logger, *, keep_skipped: bool = False) -> None:
+    """Extract printable objects from an archive's 3MF file and store in printer state.
+
+    A new print starts with no skipped objects, so the list is emptied: a P1S
+    sends ``s_obj`` only in a full status, and the last print's skips would
+    otherwise stay until the next one. ``keep_skipped`` is for the same print
+    picked up again (a restart mid-print, a resume on its subtask_id): the
+    printer has already reported what it skips, and that stands (#3980).
+    """
     try:
         from backend.app.services.archive import extract_printable_objects_from_archive
 
@@ -4897,7 +4934,8 @@ def _load_objects_from_archive(archive, printer_id: int, logger) -> None:
         if printable_objects:
             client.state.printable_objects = printable_objects
             client.state.printable_objects_bbox_all = bbox_all
-            client.state.skipped_objects = []
+            if not keep_skipped:
+                client.state.skipped_objects = []
             logger.info("Loaded %s printable objects for printer %s", len(printable_objects), printer_id)
     except Exception as e:
         logger.debug("Failed to extract printable objects from archive: %s", e)
@@ -4991,7 +5029,8 @@ async def _restore_printable_objects(printer_id: int, state, db, logger) -> None
     archive = await running_print_archive(db, printer_id, state, printing_only=True, by_name=False)
     if archive is not None and archive.file_path:
         if not client.state.printable_objects:
-            _load_objects_from_archive(archive, printer_id, logger)
+            # The same print: keep what the printer reports skipped (#3980).
+            _load_objects_from_archive(archive, printer_id, logger, keep_skipped=True)
         # The slicer's pauses are in-memory only as well (#2984).
         if not client.state.pause_points:
             _load_pauses_from_3mf(
@@ -6493,7 +6532,8 @@ async def _resume_existing_archive(
                     "created_by_id": existing_archive.created_by_id,
                 }
                 await _send_print_start_notification(printer_id, data, archive_data, logger)
-            _load_objects_from_archive(existing_archive, printer_id, logger)
+            # The same print: keep what the printer reports skipped (#3980).
+            _load_objects_from_archive(existing_archive, printer_id, logger, keep_skipped=True)
             if existing_archive.file_path:
                 _load_pauses_from_resumed_archive(existing_archive, printer_id)
             return True

@@ -119,6 +119,7 @@ export function ConfirmModal({
 
   return (
     <div
+      data-confirm-modal
       className={`fixed inset-0 bg-black/50 flex items-center justify-center p-4 ${closing ? 'animate-overlay-out' : 'animate-overlay-in'} ${overlayZIndex ?? 'z-50'}`}
       onClick={isLoading || !dismissible ? undefined : requestCancel}
     >
