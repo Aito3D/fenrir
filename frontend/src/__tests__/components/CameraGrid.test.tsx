@@ -327,7 +327,7 @@ describe('CameraGrid rendering', () => {
   });
 
   describe('clear plate mutation', () => {
-    it('only offers Clear Plate for finished printers that actually have a pending queue item, and firing it targets that printer', async () => {
+    it('offers Clear Plate for printers awaiting a plate clear, queue or not, and firing it targets that printer', async () => {
       const user = userEvent.setup();
       const getQueueSpy = vi.spyOn(api, 'getQueue').mockImplementation((printerId) =>
         Promise.resolve(printerId === 1 ? ([{ id: 555 }] as unknown as PrintQueueItem[]) : [])
@@ -337,6 +337,7 @@ describe('CameraGrid rendering', () => {
       const printers = [
         makePrinter({ id: 1, name: 'Has Queue', state: 'FINISH', plateCleared: false }),
         makePrinter({ id: 2, name: 'No Queue', state: 'FINISH', plateCleared: false }),
+        makePrinter({ id: 3, name: 'Cleared', state: 'FINISH', plateCleared: true }),
       ];
       const { container } = render(<CameraGrid printers={printers} layout="default" />);
 
@@ -344,15 +345,17 @@ describe('CameraGrid rendering', () => {
 
       const card1 = container.querySelector('[data-flip-key="1"]') as HTMLElement;
       const card2 = container.querySelector('[data-flip-key="2"]') as HTMLElement;
+      const card3 = container.querySelector('[data-flip-key="3"]') as HTMLElement;
 
-      // Positive evidence first: printer 1 (has a queued job) gets the button.
       await waitFor(() => expect(within(card1).getByRole('button', { name: 'Clear Bed' })).toBeInTheDocument());
-      // Only then assert the negative for printer 2 (no queued job).
-      expect(within(card2).queryByRole('button', { name: 'Clear Bed' })).not.toBeInTheDocument();
+      // No queued job is no longer a reason to hide it.
+      expect(within(card2).getByRole('button', { name: 'Clear Bed' })).toBeInTheDocument();
+      expect(within(card3).queryByRole('button', { name: 'Clear Bed' })).not.toBeInTheDocument();
 
       await user.click(within(card1).getByRole('button', { name: 'Clear Bed' }));
       await waitFor(() => expect(clearPlateSpy).toHaveBeenCalledWith(1));
       expect(clearPlateSpy).not.toHaveBeenCalledWith(2);
+      expect(clearPlateSpy).not.toHaveBeenCalledWith(3);
     });
   });
 

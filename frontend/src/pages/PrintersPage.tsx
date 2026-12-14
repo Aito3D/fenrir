@@ -11305,9 +11305,9 @@ export function PrintersPage() {
         remainingTime: status?.remaining_time ?? null,
         layerNum: status?.layer_num ?? null,
         totalLayers: status?.total_layers ?? null,
-        // The status payload has no `plate_cleared` — the previous inline cast
-        // read a nonexistent field, so the grid's Clear Plate button never showed
-        plateCleared: status?.awaiting_plate_clear !== true,
+        // Same rule as the printer card's needsPlateClear, so the wall offers
+        // the Clear Plate button exactly when the normal view does
+        plateCleared: !((printer.require_plate_clear ?? settings?.require_plate_clear === true) && status?.awaiting_plate_clear === true),
         hmsErrors: status?.hms_errors,
         jobName: isActive
           ? formatPrintName(status?.subtask_name || status?.current_print || null, status?.gcode_file, t) || undefined
@@ -11326,7 +11326,7 @@ export function PrintersPage() {
       };
     }).filter(p => !hideDisconnected || p.connected),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- statusCacheVersion forces recompute on WebSocket status updates
-    [sortedPrinters, hideDisconnected, queryClient, statusCacheVersion]
+    [sortedPrinters, hideDisconnected, queryClient, statusCacheVersion, settings?.require_plate_clear]
   );
 
   const toolbarRef = useRef<HTMLDivElement>(null);

@@ -211,11 +211,30 @@ describe('CameraGridCard', () => {
       expect(handlers.onClearPlate).toHaveBeenCalledWith(3);
     });
 
-    it('does not appear when there is no queued job, even if the print is finished and unclear', () => {
+    it('appears without a queued job and in any non-printing state (same rule as the printer card)', async () => {
+      render(<CameraGridCard {...baseProps({
+        state: 'IDLE',
+        plateCleared: false,
+        hasQueuedJobs: false,
+      })} />);
+
+      expect(await screen.findByRole('button', { name: 'Clear Bed' })).toBeInTheDocument();
+    });
+
+    it('is shown disabled without the clear_plate permission', async () => {
       render(<CameraGridCard {...baseProps({
         state: 'FINISH',
         plateCleared: false,
-        hasQueuedJobs: false,
+        handlers: { ...makeHandlers(), clearPlateDenied: true },
+      })} />);
+
+      expect(await screen.findByRole('button', { name: 'Clear Bed' })).toBeDisabled();
+    });
+
+    it('does not appear while printing, even with the plate flagged', () => {
+      render(<CameraGridCard {...baseProps({
+        state: 'RUNNING',
+        plateCleared: false,
       })} />);
 
       expect(screen.queryByRole('button', { name: 'Clear Bed' })).not.toBeInTheDocument();

@@ -72,6 +72,8 @@ export interface GridCardHandlers {
   onStop?: (id: number, name: string) => void;
   onResume?: (id: number, name: string) => void;
   onClearPlate?: (id: number) => void;
+  /** No printers:clear_plate permission — button shown disabled, like the printer card. */
+  clearPlateDenied?: boolean;
   onDismissError?: (id: number, description: string) => void;
   onExpand?: (id: number, name: string) => void;
   /** Toggle the in-grid 2×2 spotlight for this tile. */
@@ -182,7 +184,7 @@ export const CameraGridCard = memo(function CameraGridCard({
   handlers,
 }: CameraGridCardProps) {
   const { t } = useTranslation();
-  const { onPause, onStop, onResume, onClearPlate, onDismissError, onExpand, onSpotlight } = handlers;
+  const { onPause, onStop, onResume, onClearPlate, clearPlateDenied, onDismissError, onExpand, onSpotlight } = handlers;
   const cardRef = useRef<HTMLDivElement>(null);
   // IntersectionObserver for visibility tracking
   useEffect(() => {
@@ -386,7 +388,7 @@ export const CameraGridCard = memo(function CameraGridCard({
           </div>
         )}
         {/* Printer name (top left) + temps while printing / status + controls (top right) */}
-        <div className="absolute top-0 left-0 right-0 bg-gradient-to-b from-black/70 to-transparent px-3 py-1.5 flex items-center justify-between">
+        <div className="absolute z-10 top-0 left-0 right-0 bg-gradient-to-b from-black/70 to-transparent px-3 py-1.5 flex items-center justify-between">
           <span className={`${textName} text-white font-medium drop-shadow-sm flex items-center gap-1 min-w-0`}>
             <span className="truncate" title={printerName}>{printerName}</span>
             {degraded && (
@@ -486,8 +488,8 @@ export const CameraGridCard = memo(function CameraGridCard({
           </button>
         )}
       </div>
-      {/* Progress bar + details — bottom (outside overflow-hidden so tooltip can escape) */}
-      <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent px-3 py-2 rounded-b-xl">
+      {/* Progress bar + details — bottom (outside overflow-hidden so tooltip can escape); z-10 keeps both bars clickable above the reconnect overlay */}
+      <div className="absolute z-10 bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent px-3 py-2 rounded-b-xl">
         {(state === 'RUNNING' || state === 'PAUSE') && (
           <>
             {jobName && layout !== 'compact' && (
@@ -524,10 +526,12 @@ export const CameraGridCard = memo(function CameraGridCard({
             </div>
           </>
         )}
-        {(state === 'FINISH' || state === 'FAILED') && !plateCleared && hasQueuedJobs && onClearPlate && (
+        {/* Same rule as the printer cards: plate awaiting clear and nothing printing */}
+        {state !== 'RUNNING' && state !== 'PAUSE' && !plateCleared && onClearPlate && (
           <button
             onClick={() => onClearPlate(printerId)}
-            disabled={clearPlateLoading}
+            disabled={clearPlateLoading || clearPlateDenied}
+            title={clearPlateDenied ? t('printers.permission.noControl') : undefined}
             className="w-full py-1.5 rounded-lg bg-bambu-green text-white text-xs font-semibold hover:bg-bambu-green/80 transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 animate-grid-slide-in-bottom"
           >
             {clearPlateLoading ? (
