@@ -6659,8 +6659,11 @@ class BambuMQTTClient:
             self._completion_triggered = False
 
         if is_new_print or is_file_change:
-            # Clear any old HMS errors when a new print starts
-            self.state.hms_errors = []
+            # A new print drops the last print's `print_error` prompt. The
+            # `hms[]` faults stay: only the printer knows whether they are
+            # gone, and wiping them here made the next `hms` payload look like
+            # a fresh fault at every print start.
+            self.state.hms_errors = [e for e in self.state.hms_errors if not _is_print_error_entry(e)]
             # The last print's pauses; this one's come from its 3MF (#2984).
             self.state.pause_points = []
             self.state.pause_warned_layers = set()

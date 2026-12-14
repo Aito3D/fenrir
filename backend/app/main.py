@@ -614,10 +614,14 @@ _kill_switch_notification_tasks: dict[int, asyncio.Task[bool]] = {}
 # HMS faults already notified, with when each was last seen:
 # {printer_id: {fault key: timestamp}}. Tracked per fault, not per printer: a
 # fault that flickers beside a held notice was forgotten on every gap and
-# notified on every return (#3226). The window is long because the measured
-# gaps reach 64 s.
+# notified on every return (#3226). An ``hms[]`` fault is remembered for 12 h:
+# printers drop and re-raise chronic ones (a dirty camera lens, a loose cover)
+# many times a day, and each return was a notification for something the shop
+# already knew. A ``print_error`` prompt (8-digit key) is the one thing the
+# printer is asking for now, so it keeps the short window.
 _notified_hms_errors: dict[int, dict[str, float]] = {}
-_HMS_CLEAR_GRACE_SECONDS = 600.0
+_HMS_CLEAR_GRACE_SECONDS = 12 * 3600.0
+_PRINT_ERROR_CLEAR_GRACE_SECONDS = 600.0
 # The print state each printer was last seen in, and the faults recorded before
 # it last changed, which are forgotten as soon as they are gone (see
 # _take_new_hms_faults).
@@ -2268,17 +2272,19 @@ def _take_new_hms_faults(printer_id: int, errors: list, print_state: str | None 
 
     Tracking is updated before anything is sent, so concurrent status callbacks
     cannot notify the same fault twice. A notified fault is forgotten once it
-    has been gone for ``_HMS_CLEAR_GRACE_SECONDS``, so one that flickers off
-    and on is notified once (#3226), while one that clears and comes back much
-    later is notified again.
+    has been gone for its grace period (``_HMS_CLEAR_GRACE_SECONDS``, or
+    ``_PRINT_ERROR_CLEAR_GRACE_SECONDS`` for a ``print_error``), so one that
+    flickers off and on is notified once (#3226), while one that clears and
+    comes back much later is notified again.
 
-    When ``print_state`` changes (a print resumed, started or finished), every
-    fault recorded so far is forgotten the first time it is gone, without the
-    wait: a runout fixed before resuming must be notified if it happens again a
-    few minutes later, while the printer sits paused. Not only the faults gone
-    at the change itself, because the update that flips the state can still
-    carry the old fault (a ``print_error`` entry stays until a payload brings
-    ``hms``).
+    When the printer leaves PAUSE (resumed or cancelled), every fault recorded
+    so far is forgotten the first time it is gone, without the wait: a runout
+    fixed before resuming must be notified if it happens again a few minutes
+    later, while the printer sits paused. Not only the faults gone at the
+    change itself, because the update that flips the state can still carry the
+    old fault (a ``print_error`` entry stays until a payload brings ``hms``).
+    Other state changes (a print starting or finishing) fix nothing, and
+    forgetting there re-announced old faults at every print start.
     """
     now = time.time()
     current = {_hms_notify_key(e) for e in errors}
@@ -2287,12 +2293,13 @@ def _take_new_hms_faults(printer_id: int, errors: list, print_state: str | None 
 
     if print_state is not None:
         print_state = print_state.upper()
-        if _hms_print_state.get(printer_id, print_state) != print_state:
+        if _hms_print_state.get(printer_id) == "PAUSE" and print_state != "PAUSE":
             forget_when_gone.update(seen)
         _hms_print_state[printer_id] = print_state
 
     for key, last_seen in list(seen.items()):
-        if key not in current and (key in forget_when_gone or now - last_seen >= _HMS_CLEAR_GRACE_SECONDS):
+        grace = _PRINT_ERROR_CLEAR_GRACE_SECONDS if len(key) == 8 else _HMS_CLEAR_GRACE_SECONDS
+        if key not in current and (key in forget_when_gone or now - last_seen >= grace):
             del seen[key]
             forget_when_gone.discard(key)
 

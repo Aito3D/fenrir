@@ -103,10 +103,10 @@ class TestRestart:
         assert await _take_new_hms_faults_and_save(printer_id, [TOOLHEAD], "RUNNING") == [TOOLHEAD]
 
     async def test_a_forgotten_fault_leaves_the_stored_set(self, printer_id, db_session):
-        await _take_new_hms_faults_and_save(printer_id, [TOOLHEAD, POWER_LOSS], "RUNNING")
+        await _take_new_hms_faults_and_save(printer_id, [TOOLHEAD, POWER_LOSS], "PAUSE")
         assert await _stored(db_session, printer_id) == {"0300010000010008", "0500020000020001"}
 
-        # A print state change forgets a fault as soon as it is gone.
+        # Leaving PAUSE forgets a fault as soon as it is gone.
         await _take_new_hms_faults_and_save(printer_id, [TOOLHEAD], "FINISH")
 
         db_session.expire_all()

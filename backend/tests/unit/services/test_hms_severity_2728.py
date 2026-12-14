@@ -23,6 +23,17 @@ def _parse(client, hms: list[dict]):
     return client.state.hms_errors
 
 
+def test_a_new_print_keeps_hms_faults_and_drops_the_old_print_error(client):
+    """Wiping `hms[]` faults here made the printer's next payload look like a
+    fresh fault at every print start; only the printer says they are gone."""
+    _parse(client, [{"attr": 0x0C000100, "code": 0x20017}])
+    client._update_state({"print_error": 0x07008011})
+    assert len(client.state.hms_errors) == 2
+    client._previous_gcode_state = "FINISH"
+    client._update_state({"gcode_state": "RUNNING", "gcode_file": "new.gcode", "subtask_name": "new"})
+    assert [e.full_code for e in client.state.hms_errors] == ["0C00010000020017"]
+
+
 @pytest.mark.parametrize(
     ("attr", "code", "level", "part_byte"),
     [
@@ -275,15 +286,11 @@ class TestFlickeringFaults:
         clock[0] += 120
         assert _take_new_hms_faults(self.PRINTER, [runout], "PAUSE") == [runout]
 
-    def test_a_state_change_costs_a_flickering_fault_at_most_one_more_notification(self, clock):
+    def test_a_print_finishing_does_not_renotify_a_flickering_fault(self, clock):
         rods, lens = _fault(self.RODS, 3), _fault(self.LENS)
         assert _take_new_hms_faults(self.PRINTER, [rods, lens], "RUNNING") == [lens]
         clock[0] += 5
         assert _take_new_hms_faults(self.PRINTER, [rods, lens], "FINISH") == []
-        clock[0] += 30
-        assert _take_new_hms_faults(self.PRINTER, [rods], "FINISH") == []
-        clock[0] += 30
-        assert _take_new_hms_faults(self.PRINTER, [rods, lens], "FINISH") == [lens]
         for _ in range(5):
             clock[0] += 60
             assert _take_new_hms_faults(self.PRINTER, [rods], "FINISH") == []
@@ -292,10 +299,40 @@ class TestFlickeringFaults:
 
     def test_tracking_is_dropped_once_everything_is_forgotten(self, clock):
         lens = _fault(self.LENS)
+        _take_new_hms_faults(self.PRINTER, [lens], "PAUSE")
+        clock[0] += 1
         _take_new_hms_faults(self.PRINTER, [lens], "RUNNING")
         clock[0] += 1
-        _take_new_hms_faults(self.PRINTER, [lens], "FINISH")
-        clock[0] += 1
-        _take_new_hms_faults(self.PRINTER, [], "FINISH")
+        _take_new_hms_faults(self.PRINTER, [], "RUNNING")
         assert self.PRINTER not in main_module._notified_hms_errors
+
+    def test_a_print_start_does_not_announce_an_old_fault_again(self, clock):
+        """The shop's case: a fault known for hours came back as new at every
+        print start, because a state change forgot it the moment it blinked."""
+        lens = _fault(self.LENS)
+        assert _take_new_hms_faults(self.PRINTER, [lens], "IDLE") == [lens]
+        for state in ("PREPARE", "RUNNING", "FINISH", "IDLE"):
+            clock[0] += 5
+            assert _take_new_hms_faults(self.PRINTER, [], state) == []
+            clock[0] += 5
+            assert _take_new_hms_faults(self.PRINTER, [lens], state) == []
+
+    def test_an_hms_fault_back_within_twelve_hours_is_not_notified(self, clock):
+        lens = _fault(self.LENS)
+        assert _take_new_hms_faults(self.PRINTER, [lens], "RUNNING") == [lens]
+        clock[0] += 1
+        _take_new_hms_faults(self.PRINTER, [], "RUNNING")
+        clock[0] += 11 * 3600
+        assert _take_new_hms_faults(self.PRINTER, [lens], "RUNNING") == []
+
+    def test_a_print_error_prompt_keeps_the_ten_minute_window(self, clock):
+        prompt = SimpleNamespace(
+            full_code="07008011", severity=2, attr=0x07008011, code="0x8011", description="Ran out.", actions=[]
+        )
+        assert _take_new_hms_faults(self.PRINTER, [prompt], "RUNNING") == [prompt]
+        clock[0] += 1
+        _take_new_hms_faults(self.PRINTER, [], "RUNNING")
+        clock[0] += 601
+        _take_new_hms_faults(self.PRINTER, [], "RUNNING")
+        assert _take_new_hms_faults(self.PRINTER, [prompt], "RUNNING") == [prompt]
         assert self.PRINTER not in main_module._hms_forget_when_gone

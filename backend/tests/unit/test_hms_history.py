@@ -69,7 +69,9 @@ async def test_one_row_per_appearance_and_cleared_when_forgotten(printer_id, db_
     assert row.cleared_at is None
 
     # Gone past the grace period: forgotten, so the row is closed, and a re-raise is a new row.
-    main_module._notified_hms_errors[printer_id]["0C00010000020017"] = time.time() - 10_000
+    main_module._notified_hms_errors[printer_id]["0C00010000020017"] = (
+        time.time() - main_module._HMS_CLEAR_GRACE_SECONDS - 1
+    )
     await _take_new_hms_faults_and_save(printer_id, [], "RUNNING")
     await _take_new_hms_faults_and_save(printer_id, errors, "RUNNING")
 
