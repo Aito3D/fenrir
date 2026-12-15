@@ -1583,6 +1583,28 @@ class ZohoService:
         """Mark a picklist completed. From Zoho's API reference, unverified against a live write."""
         await self._request(db, "POST", f"/picklists/{_seg(picklist_id)}/setstatus", params={"status": "completed"})
 
+    async def list_inventory_adjustments(self, db: AsyncSession) -> list[dict]:
+        """The 200 latest stock adjustments, newest date first. A row carries its first line only."""
+        params = {"per_page": 200, "sort_column": "date", "sort_order": "D"}
+        return (await self._request(db, "GET", "/inventoryadjustments", params=params)).get(
+            "inventory_adjustments"
+        ) or []
+
+    async def get_inventory_adjustment(self, db: AsyncSession, adjustment_id: str) -> dict:
+        payload = await self._request(db, "GET", f"/inventoryadjustments/{_seg(adjustment_id)}")
+        return payload.get("inventory_adjustment") or {}
+
+    async def create_inventory_adjustment(self, db: AsyncSession, body: dict) -> dict:
+        """Verified against the live org 2026-12-15. The account only lands when set on each line."""
+        payload = await self._request(db, "POST", "/inventoryadjustments", json=body)
+        return payload.get("inventory_adjustment") or {}
+
+    async def update_inventory_adjustment(self, db: AsyncSession, adjustment_id: str, body: dict) -> dict:
+        """Replace an adjustment's lines (one sent with its ``line_item_id`` is edited, one left out is removed and
+        its stock restored). Verified against the live org 2026-12-15."""
+        payload = await self._request(db, "PUT", f"/inventoryadjustments/{_seg(adjustment_id)}", json=body)
+        return payload.get("inventory_adjustment") or {}
+
     async def create_package(self, db: AsyncSession, salesorder_id: str, *, date: str, line_items: list[dict]) -> dict:
         """Create a package on a sales order. Body shape unverified against a live write (spec, "Not verified")."""
         payload = await self._request(
