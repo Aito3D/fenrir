@@ -7091,6 +7091,7 @@ export type Permission =
   | 'orders:read' | 'orders:update'
   | 'revenue:read' | 'revenue:export' | 'revenue:manage_scope' | 'revenue:manage_targets'
   | 'revenue:manage_notes' | 'revenue:sync' | 'revenue:view_customers' | 'revenue:view_margin'
+  | 'stock_adjust:read' | 'stock_adjust:write'
   | 'websocket:connect';
 
 // Permissions the backend only honours for admins (#3729): the user and group

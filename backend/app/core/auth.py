@@ -357,6 +357,9 @@ _APIKEY_DENIED_PERMISSIONS: frozenset[Permission] = frozenset(
         Permission.REVENUE_SYNC,
         Permission.REVENUE_VIEW_CUSTOMERS,
         Permission.REVENUE_VIEW_MARGIN,
+        # Stock adjustment — writes to the shop's Zoho stock; user-token only.
+        Permission.STOCK_ADJUST_READ,
+        Permission.STOCK_ADJUST_WRITE,
         # CALCULATOR_READ (T-014) — the calculator routes expose the shop's
         # cost base (filament cost/margin, labor rate, markup curve, measured
         # failure rates, energy tariff). Like AITO_READ, no kiosk or

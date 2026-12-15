@@ -231,6 +231,10 @@ class Permission(StrEnum):
     REVENUE_VIEW_CUSTOMERS = "revenue:view_customers"
     REVENUE_VIEW_MARGIN = "revenue:view_margin"
 
+    # Stock adjustment (writes quantity adjustments to Zoho; Administrators only by default)
+    STOCK_ADJUST_READ = "stock_adjust:read"
+    STOCK_ADJUST_WRITE = "stock_adjust:write"
+
     # WebSocket connection
     WEBSOCKET_CONNECT = "websocket:connect"
 
@@ -432,6 +436,10 @@ PERMISSION_CATEGORIES = {
         Permission.REVENUE_SYNC,
         Permission.REVENUE_VIEW_CUSTOMERS,
         Permission.REVENUE_VIEW_MARGIN,
+    ],
+    "Stock adjustment": [
+        Permission.STOCK_ADJUST_READ,
+        Permission.STOCK_ADJUST_WRITE,
     ],
     "WebSocket": [
         Permission.WEBSOCKET_CONNECT,
