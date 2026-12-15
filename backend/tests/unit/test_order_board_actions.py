@@ -4539,3 +4539,69 @@ async def test_a_retried_delete_whose_picklist_is_already_gone_writes_nothing(db
     await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
     assert parcels.steps == []
     assert await _marker_rows(db_session) == []
+
+
+def _twin_quote_setup(monkeypatch, lines_edit, *, twin):
+    """An order on quote est1; with twin=True its l2 carries the same item as l1. Returns (doc, Books calls)."""
+    doc = _edit_order()
+    doc["estimate_id"] = "est1"
+    if twin:
+        doc["line_items"][1]["item_id"] = doc["line_items"][0]["item_id"]
+    quote_lines = [
+        {"line_item_id": "q-A", "item_id": doc["line_items"][0]["item_id"], "rate": 1000, "quantity": 9},
+        {"line_item_id": "q-C", "item_id": "C", "rate": 1000, "quantity": 9},
+    ]
+    calls = []
+
+    async def get_estimate(db, estimate_id):
+        calls.append(("get_estimate", estimate_id))
+        return {"is_inclusive_tax": True, "discount_type": "item_level", "line_items": quote_lines}
+
+    async def update_estimate_lines(db, estimate_id, lines, **kw):
+        calls.append(("update_estimate_lines", estimate_id, lines))
+
+    monkeypatch.setattr(zoho_service, "get_estimate", get_estimate)
+    monkeypatch.setattr(zoho_service, "update_estimate_lines", update_estimate_lines)
+    return doc, calls
+
+
+@pytest.mark.asyncio
+async def test_an_order_with_one_item_on_two_lines_saves_but_skips_the_quote(db_session, lines_edit, monkeypatch):
+    doc, calls = _twin_quote_setup(monkeypatch, lines_edit, twin=True)
+    await _board(db_session, lines_edit, doc)
+    row = await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    assert row["_quote"] == "skipped"
+    assert "lines" in lines_edit.bodies  # the order itself is saved
+    assert not [c for c in calls if c[0] == "update_estimate_lines"]  # the quote is not rewritten
+    assert (await events_of(db_session, "so1"))[0].detail["quote"] == "skipped"
+
+
+@pytest.mark.asyncio
+async def test_the_same_order_with_distinct_items_still_updates_the_quote(db_session, lines_edit, monkeypatch):
+    doc, calls = _twin_quote_setup(monkeypatch, lines_edit, twin=False)
+    await _board(db_session, lines_edit, doc)
+    row = await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    assert row["_quote"] == "updated"
+    assert calls[-1] == (
+        "update_estimate_lines",
+        "est1",
+        [
+            {"line_item_id": "q-A", "item_id": "A", "rate": 1000, "quantity": 3, "discount": 0},
+            {"line_item_id": "q-C", "item_id": "C", "rate": 1000, "quantity": 1, "discount": 0},
+        ],
+    )
+
+
+@pytest.mark.asyncio
+async def test_saving_unchanged_lines_of_a_repeated_item_order_is_nothing_changed(db_session, lines_edit, monkeypatch):
+    doc, calls = _twin_quote_setup(monkeypatch, lines_edit, twin=True)
+    await _board(db_session, lines_edit, doc)
+    with pytest.raises(actions.OrderActionRefused, match="nothing_changed"):  # the quote copy is skipped, not a retry
+        await actions.edit_lines(
+            db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 2}, {"line_id": "l2", "quantity": 1}]
+        )
+    assert "lines" not in lines_edit.bodies and not [c for c in calls if c[0] == "update_estimate_lines"]
