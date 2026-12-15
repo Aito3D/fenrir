@@ -6,15 +6,17 @@
    "bulkUpdateToast"
   ],
   "filters": [
-   "QUEUE_FILTER_STATUSES",
-   "hasActiveQueueFilter"
+   "hasActiveQueueFilter",
+   "queueFilterStatuses"
   ],
   "itemName": [
    "queueItemDisplayName"
   ],
   "order": [
    "compareQueueOrder",
-   "queueLaneKey"
+   "queueLaneKey",
+   "reorderForDrop",
+   "schedulingPrintTime"
   ],
   "thumbnail": [
    "queueItemThumbnailUrl"
@@ -560,16 +562,6 @@
     "type": "success"
    }
   }
- ],
- "QUEUE_FILTER_STATUSES": [
-  "pending",
-  "slicing",
-  "slice_failed",
-  "printing",
-  "completed",
-  "failed",
-  "skipped",
-  "cancelled"
  ],
  "hasActiveQueueFilter": [
   {

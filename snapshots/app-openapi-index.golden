@@ -880,6 +880,20 @@
    },
    "security": true
   },
+  "DELETE /api/v1/order-board/orders/{salesorder_id}/picklists/{picklist_id}": {
+   "operationId": "cancel_picklist_api_v1_order_board_orders__salesorder_id__picklists__picklist_id__delete",
+   "params": [
+    "header:X-API-Key",
+    "path:picklist_id!",
+    "path:salesorder_id!"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": "object",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
   "DELETE /api/v1/order-board/orders/{salesorder_id}/watch": {
    "operationId": "unwatch_order_api_v1_order_board_orders__salesorder_id__watch_delete",
    "params": [
@@ -1302,6 +1316,19 @@
    "requestBody": {},
    "responses": {
     "200": null,
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
+  "DELETE /api/v1/spoolbuddy/devices/{device_id}/pending-load": {
+   "operationId": "cancel_pending_load_api_v1_spoolbuddy_devices__device_id__pending_load_delete",
+   "params": [
+    "header:X-API-Key",
+    "path:device_id!"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": "PendingLoadResponse",
     "422": "HTTPValidationError"
    },
    "security": true
@@ -2112,6 +2139,7 @@
     "query:format",
     "query:printer_id",
     "query:project_id",
+    "query:tz",
     "query:tz_offset_minutes"
    ],
    "requestBody": {},
@@ -2772,6 +2800,19 @@
    "requestBody": {},
    "responses": {
     "200": "object",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
+  "GET /api/v1/bulk/external-slots": {
+   "operationId": "get_external_slots_bulk_api_v1_bulk_external_slots_get",
+   "params": [
+    "header:X-API-Key",
+    "query:ids!"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": null,
     "422": "HTTPValidationError"
    },
    "security": true
@@ -3819,6 +3860,19 @@
    },
    "security": true
   },
+  "GET /api/v1/inventory/preset-nozzle-range": {
+   "operationId": "get_preset_nozzle_range_api_v1_inventory_preset_nozzle_range_get",
+   "params": [
+    "header:X-API-Key",
+    "query:slicer_filament!"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": "PresetNozzleRangeResponse",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
   "GET /api/v1/inventory/profile-defaults": {
    "operationId": "list_profile_defaults_api_v1_inventory_profile_defaults_get",
    "params": [
@@ -4033,6 +4087,19 @@
    },
    "security": true
   },
+  "GET /api/v1/labels/print-jobs/{job_id}": {
+   "operationId": "get_label_print_job_api_v1_labels_print_jobs__job_id__get",
+   "params": [
+    "header:X-API-Key",
+    "path:job_id!"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": "object",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
   "GET /api/v1/library/files": {
    "operationId": "list_files_api_v1_library_files_get",
    "params": [
@@ -4050,7 +4117,8 @@
     "query:recursive",
     "query:search",
     "query:sort",
-    "query:tag_ids"
+    "query:tag_ids",
+    "query:with_variant_members"
    ],
    "requestBody": {},
    "responses": {
@@ -4076,7 +4144,8 @@
     "query:recursive",
     "query:search",
     "query:sort",
-    "query:tag_ids"
+    "query:tag_ids",
+    "query:with_variant_members"
    ],
    "requestBody": {},
    "responses": {
@@ -5042,6 +5111,19 @@
    },
    "security": true
   },
+  "GET /api/v1/order-board/customers/{customer_id}/credit": {
+   "operationId": "get_credit_of_customer_api_v1_order_board_customers__customer_id__credit_get",
+   "params": [
+    "header:X-API-Key",
+    "path:customer_id!"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": "object",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
   "GET /api/v1/order-board/finished": {
    "operationId": "get_finished_orders_api_v1_order_board_finished_get",
    "params": [
@@ -5602,6 +5684,18 @@
    },
    "security": true
   },
+  "GET /api/v1/printers/inventory-filaments": {
+   "operationId": "get_inventory_filaments_api_v1_printers_inventory_filaments_get",
+   "params": [
+    "header:X-API-Key"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": null,
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
   "GET /api/v1/printers/usb-cameras": {
    "operationId": "list_usb_cameras_api_v1_printers_usb_cameras_get",
    "params": [
@@ -5629,6 +5723,34 @@
   },
   "GET /api/v1/printers/{printer_id}/ams-labels": {
    "operationId": "get_ams_labels_api_v1_printers__printer_id__ams_labels_get",
+   "params": [
+    "header:X-API-Key",
+    "path:printer_id!"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": null,
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
+  "GET /api/v1/printers/{printer_id}/ams/{ams_id}/drying-plan": {
+   "operationId": "get_drying_plan_api_v1_printers__printer_id__ams__ams_id__drying_plan_get",
+   "params": [
+    "header:X-API-Key",
+    "path:ams_id!",
+    "path:printer_id!",
+    "query:printing"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": "DryingPlanResponse",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
+  "GET /api/v1/printers/{printer_id}/camera/access": {
+   "operationId": "camera_access_api_v1_printers__printer_id__camera_access_get",
    "params": [
     "header:X-API-Key",
     "path:printer_id!"
@@ -5793,6 +5915,19 @@
    "requestBody": {},
    "responses": {
     "200": "PrinterDiagnosticResult",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
+  "GET /api/v1/printers/{printer_id}/external-slots": {
+   "operationId": "get_external_slots_api_v1_printers__printer_id__external_slots_get",
+   "params": [
+    "header:X-API-Key",
+    "path:printer_id!"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": "object",
     "422": "HTTPValidationError"
    },
    "security": true
@@ -6391,6 +6526,7 @@
    "operationId": "list_queue_history_api_v1_queue_history_get",
    "params": [
     "header:X-API-Key",
+    "query:label",
     "query:limit",
     "query:location",
     "query:offset",
@@ -6402,6 +6538,18 @@
    "requestBody": {},
    "responses": {
     "200": "PrintQueueHistoryResponse",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
+  "GET /api/v1/queue/todo": {
+   "operationId": "queue_todo_api_v1_queue_todo_get",
+   "params": [
+    "header:X-API-Key"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": "QueueTodoResponse",
     "422": "HTTPValidationError"
    },
    "security": true
@@ -6554,8 +6702,8 @@
    },
    "security": true
   },
-  "GET /api/v1/revenue/fixed-costs": {
-   "operationId": "get_fixed_costs_api_v1_revenue_fixed_costs_get",
+  "GET /api/v1/revenue/fixed-accounts": {
+   "operationId": "get_fixed_accounts_api_v1_revenue_fixed_accounts_get",
    "params": [
     "header:X-API-Key"
    ],
@@ -7115,6 +7263,7 @@
     "query:bucket",
     "query:date_from",
     "query:date_to",
+    "query:tz",
     "query:tz_offset_minutes"
    ],
    "requestBody": {},
@@ -7221,6 +7370,19 @@
    "requestBody": {},
    "responses": {
     "200": null,
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
+  "GET /api/v1/spoolbuddy/devices/{device_id}/pending-load": {
+   "operationId": "get_pending_load_api_v1_spoolbuddy_devices__device_id__pending_load_get",
+   "params": [
+    "header:X-API-Key",
+    "path:device_id!"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": "PendingLoadResponse",
     "422": "HTTPValidationError"
    },
    "security": true
@@ -8920,20 +9082,6 @@
    },
    "responses": {
     "201": "AitoProjectResponse",
-    "422": "HTTPValidationError"
-   },
-   "security": true
-  },
-  "POST /api/v1/aito/import": {
-   "operationId": "import_legacy_projects_api_v1_aito_import_post",
-   "params": [
-    "header:X-API-Key"
-   ],
-   "requestBody": {
-    "application/json": "AitoProjectImport"
-   },
-   "responses": {
-    "201": "[AitoProjectResponse]",
     "422": "HTTPValidationError"
    },
    "security": true
@@ -10989,6 +11137,20 @@
    },
    "security": true
   },
+  "POST /api/v1/inventory/labels/print": {
+   "operationId": "print_local_inventory_labels_api_v1_inventory_labels_print_post",
+   "params": [
+    "header:X-API-Key"
+   ],
+   "requestBody": {
+    "application/json": "LabelPrintRequest"
+   },
+   "responses": {
+    "202": "object",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
   "POST /api/v1/inventory/locations": {
    "operationId": "create_location_api_v1_inventory_locations_post",
    "params": [
@@ -11268,6 +11430,7 @@
    "operationId": "upload_file_api_v1_library_files_post",
    "params": [
     "header:X-API-Key",
+    "query:clears_plate",
     "query:folder_id",
     "query:generate_stl_thumbnails"
    ],
@@ -11284,6 +11447,7 @@
    "operationId": "upload_file_api_v1_library_files__post",
    "params": [
     "header:X-API-Key",
+    "query:clears_plate",
     "query:folder_id",
     "query:generate_stl_thumbnails"
    ],
@@ -11342,6 +11506,7 @@
    "operationId": "extract_zip_file_api_v1_library_files_extract_zip_post",
    "params": [
     "header:X-API-Key",
+    "query:clears_plate",
     "query:create_folder_from_zip",
     "query:folder_id",
     "query:generate_stl_thumbnails",
@@ -13095,6 +13260,19 @@
    },
    "security": true
   },
+  "POST /api/v1/printers/{printer_id}/refill-plates": {
+   "operationId": "refill_plates_api_v1_printers__printer_id__refill_plates_post",
+   "params": [
+    "header:X-API-Key",
+    "path:printer_id!"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": "PrinterResponse",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
   "POST /api/v1/printers/{printer_id}/refresh-status": {
    "operationId": "refresh_printer_status_api_v1_printers__printer_id__refresh_status_post",
    "params": [
@@ -13130,6 +13308,7 @@
     "path:printer_id!",
     "path:tray_id!",
     "query:cali_idx",
+    "query:clear_k_profile",
     "query:k_value",
     "query:kprofile_filament_id",
     "query:kprofile_setting_id",
@@ -13409,6 +13588,20 @@
    },
    "security": true
   },
+  "POST /api/v1/projects/labels/print": {
+   "operationId": "print_project_labels_api_v1_projects_labels_print_post",
+   "params": [
+    "header:X-API-Key"
+   ],
+   "requestBody": {
+    "application/json": "ProjectLabelPrintRequest"
+   },
+   "responses": {
+    "202": "object",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
   "POST /api/v1/projects/legacy-migration/start": {
    "operationId": "start_legacy_migration_api_v1_projects_legacy_migration_start_post",
    "params": [
@@ -13417,21 +13610,6 @@
    "requestBody": {},
    "responses": {
     "202": "LegacyMigrationStatus",
-    "422": "HTTPValidationError"
-   },
-   "security": true
-  },
-  "POST /api/v1/projects/revisions/{revision_id}/files": {
-   "operationId": "add_files_api_v1_projects_revisions__revision_id__files_post",
-   "params": [
-    "header:X-API-Key",
-    "path:revision_id!"
-   ],
-   "requestBody": {
-    "multipart/form-data": "Body_add_files_api_v1_projects_revisions__revision_id__files_post"
-   },
-   "responses": {
-    "200": null,
     "422": "HTTPValidationError"
    },
    "security": true
@@ -13686,6 +13864,7 @@
    "operationId": "clear_queue_history_api_v1_queue_history_clear_post",
    "params": [
     "header:X-API-Key",
+    "query:label",
     "query:location",
     "query:printer_id",
     "query:status"
@@ -13777,6 +13956,19 @@
    },
    "security": true
   },
+  "POST /api/v1/queue/{item_id}/start-now": {
+   "operationId": "start_queue_item_now_api_v1_queue__item_id__start_now_post",
+   "params": [
+    "header:X-API-Key",
+    "path:item_id!"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": null,
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
   "POST /api/v1/queue/{item_id}/stop": {
    "operationId": "stop_queue_item_api_v1_queue__item_id__stop_post",
    "params": [
@@ -13827,6 +14019,19 @@
    },
    "security": true
   },
+  "POST /api/v1/revenue/fixed-accounts/refresh": {
+   "operationId": "refresh_fixed_accounts_api_v1_revenue_fixed_accounts_refresh_post",
+   "params": [
+    "header:X-API-Key",
+    "query:scope"
+   ],
+   "requestBody": {},
+   "responses": {
+    "200": null,
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
   "POST /api/v1/revenue/sync": {
    "operationId": "post_sync_api_v1_revenue_sync_post",
    "params": [
@@ -13865,6 +14070,20 @@
    },
    "responses": {
     "200": "AppSettings",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
+  "POST /api/v1/settings/label-printer/test": {
+   "operationId": "test_label_printer_api_v1_settings_label_printer_test_post",
+   "params": [
+    "header:X-API-Key"
+   ],
+   "requestBody": {
+    "application/json": "anyOf(LabelPrinterTestRequest,null)"
+   },
+   "responses": {
+    "200": null,
     "422": "HTTPValidationError"
    },
    "security": true
@@ -14145,6 +14364,21 @@
    },
    "responses": {
     "200": "HeartbeatResponse",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
+  "POST /api/v1/spoolbuddy/devices/{device_id}/pending-load": {
+   "operationId": "create_pending_load_api_v1_spoolbuddy_devices__device_id__pending_load_post",
+   "params": [
+    "header:X-API-Key",
+    "path:device_id!"
+   ],
+   "requestBody": {
+    "application/json": "PendingLoadRequest"
+   },
+   "responses": {
+    "200": "PendingLoadResponse",
     "422": "HTTPValidationError"
    },
    "security": true
@@ -14559,6 +14793,20 @@
    },
    "responses": {
     "200": null,
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
+  "POST /api/v1/spoolman/labels/print": {
+   "operationId": "print_spoolman_labels_api_v1_spoolman_labels_print_post",
+   "params": [
+    "header:X-API-Key"
+   ],
+   "requestBody": {
+    "application/json": "LabelPrintRequest"
+   },
+   "responses": {
+    "202": "object",
     "422": "HTTPValidationError"
    },
    "security": true
@@ -15371,6 +15619,22 @@
    },
    "security": true
   },
+  "PUT /api/v1/printers/{printer_id}/external-slots/{tray_id}": {
+   "operationId": "save_external_slot_api_v1_printers__printer_id__external_slots__tray_id__put",
+   "params": [
+    "header:X-API-Key",
+    "path:printer_id!",
+    "path:tray_id!"
+   ],
+   "requestBody": {
+    "application/json": "ExternalSlotSettingBody"
+   },
+   "responses": {
+    "200": "ExternalSlotSetting",
+    "422": "HTTPValidationError"
+   },
+   "security": true
+  },
   "PUT /api/v1/printers/{printer_id}/kprofiles/notes": {
    "operationId": "set_kprofile_note_api_v1_printers__printer_id__kprofiles_notes_put",
    "params": [
@@ -15419,13 +15683,13 @@
    },
    "security": true
   },
-  "PUT /api/v1/revenue/fixed-costs": {
-   "operationId": "put_fixed_costs_api_v1_revenue_fixed_costs_put",
+  "PUT /api/v1/revenue/fixed-accounts": {
+   "operationId": "put_fixed_accounts_api_v1_revenue_fixed_accounts_put",
    "params": [
     "header:X-API-Key"
    ],
    "requestBody": {
-    "application/json": "FixedCostsBody"
+    "application/json": "FixedAccountsBody"
    },
    "responses": {
     "200": null,
@@ -15703,6 +15967,7 @@
     "drying_time": "anyOf(integer,null)",
     "exists": "anyOf(boolean,null)",
     "id": "integer",
+    "in_hotend": "anyOf(boolean,null)",
     "k": "anyOf(number,null)",
     "nozzle_temp_max": "anyOf(integer,null)",
     "nozzle_temp_min": "anyOf(integer,null)",
@@ -15724,6 +15989,7 @@
    "properties": {
     "ams_type": "anyOf(integer,null)",
     "dry_countdown_stalled": "boolean",
+    "dry_duration_hours": "anyOf(integer,null)",
     "dry_filament": "anyOf(string,null)",
     "dry_sf_reason": "[integer]",
     "dry_status": "integer",
@@ -16393,26 +16659,6 @@
     "description"
    ]
   },
-  "AitoProjectImport": {
-   "properties": {
-    "projects": "[AitoProjectImportItem]"
-   },
-   "required": [
-    "projects"
-   ]
-  },
-  "AitoProjectImportItem": {
-   "properties": {
-    "column": "string",
-    "description": "string",
-    "position": "integer"
-   },
-   "required": [
-    "column",
-    "description",
-    "position"
-   ]
-  },
   "AitoProjectMove": {
    "properties": {
     "column": "string",
@@ -16984,6 +17230,7 @@
    "properties": {
     "accepted": "integer",
     "declined": "integer",
+    "declined_total": "number",
     "max": "number",
     "min": "number",
     "rate": "anyOf(number,null)"
@@ -17424,6 +17671,7 @@
    "properties": {
     "date": "anyOf(string,null)",
     "id": "string",
+    "linked_to": "anyOf(string,null)",
     "number": "string",
     "unused": "number"
    },
@@ -17561,6 +17809,7 @@
     "external_url": "string",
     "fan_speed_presets": "string",
     "fenrir_internal_url": "string",
+    "filament_override_inventory": "boolean",
     "finance_budget_reset_day": "integer",
     "finance_budget_reset_timezone": "string",
     "finish_photo_restore_plate": "boolean",
@@ -17580,6 +17829,11 @@
     "heimdall_base_url": "string",
     "heimdall_webhook_secret": "string",
     "include_beta_updates": "boolean",
+    "label_printer_configured": "boolean",
+    "label_printer_host": "string",
+    "label_printer_model": "string",
+    "label_printer_tape": "string",
+    "label_printer_type": "string",
     "language": "string",
     "ldap_auto_provision": "boolean",
     "ldap_bind_dn": "string",
@@ -17604,9 +17858,12 @@
     "location_sensor_alert_defaults": "string",
     "location_sensor_poll_interval": "integer",
     "low_stock_threshold": "number",
+    "mcp_enabled": "boolean",
     "model_dispatch_order": "string",
     "mqtt_broker": "string",
     "mqtt_enabled": "boolean",
+    "mqtt_ha_discovery_enabled": "boolean",
+    "mqtt_ha_discovery_prefix": "string",
     "mqtt_password": "string",
     "mqtt_port": "integer",
     "mqtt_topic_prefix": "string",
@@ -17657,6 +17914,7 @@
     "queue_loaded_filament_first": "boolean",
     "queue_max_concurrent_uploads": "integer",
     "queue_max_wait_hours": "anyOf(integer,null)",
+    "queue_reread_unidentified_spools": "boolean",
     "queue_shortest_first": "boolean",
     "require_plate_clear": "boolean",
     "save_thumbnails": "boolean",
@@ -17757,6 +18015,7 @@
     "external_url": "anyOf(string,null)",
     "fan_speed_presets": "anyOf(string,null)",
     "fenrir_internal_url": "anyOf(string,null)",
+    "filament_override_inventory": "anyOf(boolean,null)",
     "finance_budget_reset_day": "anyOf(integer,null)",
     "finance_budget_reset_timezone": "anyOf(string,null)",
     "finish_photo_restore_plate": "anyOf(boolean,null)",
@@ -17773,6 +18032,10 @@
     "heimdall_base_url": "anyOf(string,null)",
     "heimdall_webhook_secret": "anyOf(string,null)",
     "include_beta_updates": "anyOf(boolean,null)",
+    "label_printer_host": "anyOf(string,null)",
+    "label_printer_model": "anyOf(string,null)",
+    "label_printer_tape": "anyOf(string,null)",
+    "label_printer_type": "anyOf(string,null)",
     "language": "anyOf(string,null)",
     "ldap_auto_provision": "anyOf(boolean,null)",
     "ldap_bind_dn": "anyOf(string,null)",
@@ -17797,9 +18060,12 @@
     "location_sensor_alert_defaults": "anyOf(string,null)",
     "location_sensor_poll_interval": "anyOf(integer,null)",
     "low_stock_threshold": "anyOf(number,null)",
+    "mcp_enabled": "anyOf(boolean,null)",
     "model_dispatch_order": "anyOf(string,null)",
     "mqtt_broker": "anyOf(string,null)",
     "mqtt_enabled": "anyOf(boolean,null)",
+    "mqtt_ha_discovery_enabled": "anyOf(boolean,null)",
+    "mqtt_ha_discovery_prefix": "anyOf(string,null)",
     "mqtt_password": "anyOf(string,null)",
     "mqtt_port": "anyOf(integer,null)",
     "mqtt_topic_prefix": "anyOf(string,null)",
@@ -17849,6 +18115,7 @@
     "queue_loaded_filament_first": "anyOf(boolean,null)",
     "queue_max_concurrent_uploads": "anyOf(integer,null)",
     "queue_max_wait_hours": "anyOf(integer,null)",
+    "queue_reread_unidentified_spools": "anyOf(boolean,null)",
     "queue_shortest_first": "anyOf(boolean,null)",
     "require_plate_clear": "anyOf(boolean,null)",
     "save_thumbnails": "anyOf(boolean,null)",
@@ -17977,6 +18244,7 @@
     "actual_time_seconds": "anyOf(integer,null)",
     "bed_temperature": "anyOf(integer,null)",
     "bed_type": "anyOf(string,null)",
+    "clears_plate": "boolean",
     "completed_at": "anyOf(string,null)",
     "confirm_requested": "boolean",
     "content_hash": "anyOf(string,null)",
@@ -18405,14 +18673,6 @@
     "file_id",
     "filename",
     "success"
-   ]
-  },
-  "Body_add_files_api_v1_projects_revisions__revision_id__files_post": {
-   "properties": {
-    "files": "[string]"
-   },
-   "required": [
-    "files"
    ]
   },
   "Body_drop_task_files_api_v1_aito_tasks__task_id__files_post": {
@@ -19648,6 +19908,7 @@
     "device_id": "string",
     "display_blank_timeout": "integer",
     "display_brightness": "integer",
+    "features": "[string]",
     "firmware_version": "anyOf(string,null)",
     "has_backlight": "boolean",
     "has_nfc": "boolean",
@@ -19828,6 +20089,51 @@
     "section"
    ]
   },
+  "DryingPlanResponse": {
+   "properties": {
+    "ams_id": "integer",
+    "dryer": "string",
+    "dryer_slots": "anyOf([integer],null)",
+    "filament": "anyOf(string,null)",
+    "hours": "anyOf(integer,null)",
+    "inlet_safe_temp": "anyOf(integer,null)",
+    "limiting_slots": "[integer]",
+    "longest_slots": "[integer]",
+    "printer_id": "integer",
+    "printing": "boolean",
+    "pull_out_slots": "[integer]",
+    "temp": "anyOf(integer,null)",
+    "trays": "[DryingPlanTray]"
+   },
+   "required": [
+    "ams_id",
+    "dryer",
+    "printer_id",
+    "printing"
+   ]
+  },
+  "DryingPlanTray": {
+   "properties": {
+    "assigned_not_loaded": "boolean",
+    "bypass": "boolean",
+    "filament": "anyOf(string,null)",
+    "filament_id": "anyOf(string,null)",
+    "fully_dryable": "anyOf(boolean,null)",
+    "heat_distortion_temp": "anyOf(integer,null)",
+    "hours": "anyOf(integer,null)",
+    "limiting": "boolean",
+    "longest": "boolean",
+    "material": "anyOf(string,null)",
+    "name": "anyOf(string,null)",
+    "opted_out": "boolean",
+    "slot": "integer",
+    "source": "anyOf(string,null)",
+    "temp": "anyOf(integer,null)"
+   },
+   "required": [
+    "slot"
+   ]
+  },
   "DuplicateCheckItem": {
    "properties": {
     "filename": "string",
@@ -19854,9 +20160,11 @@
   },
   "EditLine": {
    "properties": {
+    "discount": "anyOf(string,null)",
     "item_id": "anyOf(string,null)",
     "line_id": "anyOf(string,null)",
-    "quantity": "number"
+    "quantity": "number",
+    "rate": "anyOf(number,null)"
    },
    "required": [
     "quantity"
@@ -20109,6 +20417,20 @@
     "name": "anyOf(string,null)",
     "open_in_new_tab": "anyOf(boolean,null)",
     "url": "anyOf(string,null)"
+   },
+   "required": []
+  },
+  "ExternalSlotSetting": {
+   "properties": {
+    "link": "anyOf(string,null)",
+    "name": "anyOf(string,null)"
+   },
+   "required": []
+  },
+  "ExternalSlotSettingBody": {
+   "properties": {
+    "link": "anyOf(string,null)",
+    "name": "anyOf(string,null)"
    },
    "required": []
   },
@@ -20473,6 +20795,7 @@
   },
   "FileListResponse": {
    "properties": {
+    "clears_plate": "boolean",
     "created_at": "string",
     "created_by_id": "anyOf(integer,null)",
     "created_by_username": "anyOf(string,null)",
@@ -20486,6 +20809,7 @@
     "file_type": "string",
     "filename": "string",
     "folder_id": "anyOf(integer,null)",
+    "folder_name": "anyOf(string,null)",
     "fs_modified_at": "anyOf(string,null)",
     "has_notes": "boolean",
     "id": "integer",
@@ -20502,7 +20826,11 @@
     "thumbnail_path": "anyOf(string,null)",
     "total_layers": "anyOf(integer,null)",
     "variant_count": "integer",
-    "variant_group_id": "anyOf(integer,null)"
+    "variant_elsewhere": "boolean",
+    "variant_group_editable": "anyOf(boolean,null)",
+    "variant_group_id": "anyOf(integer,null)",
+    "variant_group_name": "anyOf(string,null)",
+    "variant_position": "anyOf(integer,null)"
    },
    "required": [
     "created_at",
@@ -20526,6 +20854,7 @@
   },
   "FileResponse": {
    "properties": {
+    "clears_plate": "boolean",
     "created_at": "string",
     "created_by_id": "anyOf(integer,null)",
     "created_by_username": "anyOf(string,null)",
@@ -20583,6 +20912,7 @@
   },
   "FileUpdate": {
    "properties": {
+    "clears_plate": "anyOf(boolean,null)",
     "external_url": "anyOf(string,null)",
     "filename": "anyOf(string,null)",
     "folder_id": "anyOf(integer,null)",
@@ -20689,22 +21019,24 @@
     "status"
    ]
   },
-  "FixedCost": {
+  "FixedAccountShare": {
    "properties": {
-    "label": "string",
-    "monthly": "number"
+    "goodsShare": "number",
+    "percent": "number",
+    "type": "string"
    },
    "required": [
-    "label",
-    "monthly"
+    "goodsShare",
+    "percent",
+    "type"
    ]
   },
-  "FixedCostsBody": {
+  "FixedAccountsBody": {
    "properties": {
-    "costs": "[FixedCost]"
+    "accounts": "object"
    },
    "required": [
-    "costs"
+    "accounts"
    ]
   },
   "FolderCreate": {
@@ -21298,6 +21630,7 @@
     "calibration_factor": "number",
     "display_blank_timeout": "integer",
     "display_brightness": "integer",
+    "features": "[string]",
     "pending_command": "anyOf(string,null)",
     "pending_system_payload": "anyOf(object,null)",
     "pending_write_payload": "anyOf(object,null)",
@@ -21726,6 +22059,8 @@
     "name": "string",
     "nozzle_diameter": "string",
     "nozzle_id": "string",
+    "nozzle_pos": "anyOf(integer,null)",
+    "nozzle_sn": "anyOf(string,null)",
     "setting_id": "anyOf(string,null)",
     "slot_id": "integer",
     "tray_id": "integer"
@@ -21749,6 +22084,8 @@
     "name": "string",
     "nozzle_diameter": "string",
     "nozzle_id": "string",
+    "nozzle_pos": "anyOf(integer,null)",
+    "nozzle_sn": "anyOf(string,null)",
     "setting_id": "anyOf(string,null)",
     "slot_id": "integer",
     "tray_id": "integer"
@@ -21767,6 +22104,8 @@
     "filament_id": "string",
     "nozzle_diameter": "string",
     "nozzle_id": "string",
+    "nozzle_pos": "anyOf(integer,null)",
+    "nozzle_sn": "anyOf(string,null)",
     "setting_id": "anyOf(string,null)",
     "slot_id": "integer"
    },
@@ -21842,6 +22181,7 @@
     "fields": "anyOf([string],null)",
     "layout": "anyOf(SheetLayoutSpec,null)",
     "monochrome": "boolean",
+    "roll": "anyOf(RollSpec,null)",
     "spool_id": "integer",
     "template": "anyOf(string,string)"
    },
@@ -21850,6 +22190,29 @@
     "template"
    ]
   },
+  "LabelPrintRequest": {
+   "properties": {
+    "fields": "anyOf([string],null)",
+    "layout": "anyOf(SheetLayoutSpec,null)",
+    "monochrome": "boolean",
+    "roll": "anyOf(RollSpec,null)",
+    "spool_ids": "[integer]",
+    "template": "anyOf(string,string)"
+   },
+   "required": [
+    "spool_ids",
+    "template"
+   ]
+  },
+  "LabelPrinterTestRequest": {
+   "properties": {
+    "host": "anyOf(string,null)",
+    "model": "anyOf(string,null)",
+    "tape": "anyOf(string,null)",
+    "type": "anyOf(string,null)"
+   },
+   "required": []
+  },
   "LabelRequest": {
    "properties": {
     "dpi": "integer",
@@ -21857,6 +22220,7 @@
     "format": "string",
     "layout": "anyOf(SheetLayoutSpec,null)",
     "monochrome": "boolean",
+    "roll": "anyOf(RollSpec,null)",
     "spool_ids": "[integer]",
     "starting_position": "integer",
     "template": "anyOf(string,string)"
@@ -22099,7 +22463,8 @@
     "id": "integer",
     "model": "anyOf(string,null)",
     "name": "string",
-    "nozzles": "[LoadedSpoolNozzle]"
+    "nozzles": "[LoadedSpoolNozzle]",
+    "rack": "[LoadedSpoolNozzle]"
    },
    "required": [
     "id",
@@ -22474,6 +22839,8 @@
   },
   "MaintenanceStatus": {
    "properties": {
+    "count_since_maintenance": "anyOf(number,null)",
+    "count_until_due": "anyOf(number,null)",
     "current_hours": "number",
     "days_since_maintenance": "anyOf(number,null)",
     "days_until_due": "anyOf(number,null)",
@@ -22839,6 +23206,18 @@
     "groups"
    ]
   },
+  "MixedEdit": {
+   "properties": {
+    "color": "string",
+    "gradient_range": "anyOf(array,null)",
+    "ratios": "anyOf([number],null)",
+    "slot_id": "integer"
+   },
+   "required": [
+    "color",
+    "slot_id"
+   ]
+  },
   "NextPause": {
    "properties": {
     "layer": "integer",
@@ -22959,6 +23338,7 @@
     "name": "string",
     "on_ai_failure_detection": "boolean",
     "on_aito_payment_received": "boolean",
+    "on_ams_drying_complete": "boolean",
     "on_ams_drying_suspended": "boolean",
     "on_ams_ht_humidity_high": "boolean",
     "on_ams_ht_temperature_high": "boolean",
@@ -22968,10 +23348,12 @@
     "on_bed_cooled": "boolean",
     "on_billing_charge_failed": "boolean",
     "on_filament_low": "boolean",
+    "on_filament_out_of_stock": "boolean",
     "on_first_layer_complete": "boolean",
     "on_ha_sensor_alert": "boolean",
     "on_location_ha_sensor_alert": "boolean",
     "on_maintenance_due": "boolean",
+    "on_plate_changer_empty": "boolean",
     "on_plate_clear_required": "boolean",
     "on_plate_not_empty": "boolean",
     "on_print_complete": "boolean",
@@ -23023,6 +23405,7 @@
     "name": "string",
     "on_ai_failure_detection": "boolean",
     "on_aito_payment_received": "boolean",
+    "on_ams_drying_complete": "boolean",
     "on_ams_drying_suspended": "boolean",
     "on_ams_ht_humidity_high": "boolean",
     "on_ams_ht_temperature_high": "boolean",
@@ -23032,10 +23415,12 @@
     "on_bed_cooled": "boolean",
     "on_billing_charge_failed": "boolean",
     "on_filament_low": "boolean",
+    "on_filament_out_of_stock": "boolean",
     "on_first_layer_complete": "boolean",
     "on_ha_sensor_alert": "boolean",
     "on_location_ha_sensor_alert": "boolean",
     "on_maintenance_due": "boolean",
+    "on_plate_changer_empty": "boolean",
     "on_plate_clear_required": "boolean",
     "on_plate_not_empty": "boolean",
     "on_print_complete": "boolean",
@@ -23086,6 +23471,7 @@
     "name": "anyOf(string,null)",
     "on_ai_failure_detection": "anyOf(boolean,null)",
     "on_aito_payment_received": "anyOf(boolean,null)",
+    "on_ams_drying_complete": "anyOf(boolean,null)",
     "on_ams_drying_suspended": "anyOf(boolean,null)",
     "on_ams_ht_humidity_high": "anyOf(boolean,null)",
     "on_ams_ht_temperature_high": "anyOf(boolean,null)",
@@ -23095,10 +23481,12 @@
     "on_bed_cooled": "anyOf(boolean,null)",
     "on_billing_charge_failed": "anyOf(boolean,null)",
     "on_filament_low": "anyOf(boolean,null)",
+    "on_filament_out_of_stock": "anyOf(boolean,null)",
     "on_first_layer_complete": "anyOf(boolean,null)",
     "on_ha_sensor_alert": "anyOf(boolean,null)",
     "on_location_ha_sensor_alert": "anyOf(boolean,null)",
     "on_maintenance_due": "anyOf(boolean,null)",
+    "on_plate_changer_empty": "anyOf(boolean,null)",
     "on_plate_clear_required": "anyOf(boolean,null)",
     "on_plate_not_empty": "anyOf(boolean,null)",
     "on_print_complete": "anyOf(boolean,null)",
@@ -23201,6 +23589,7 @@
     "nozzle_type": "string",
     "print_time_s": "anyOf(integer,null)",
     "serial_number": "string",
+    "snow": "anyOf(integer,null)",
     "stat": "anyOf(integer,null)",
     "wear": "anyOf(integer,null)"
    },
@@ -23676,6 +24065,35 @@
     "quantity"
    ]
   },
+  "PendingLoadRequest": {
+   "properties": {
+    "printer_id": "integer",
+    "spool_id": "integer",
+    "timeout_s": "integer"
+   },
+   "required": [
+    "printer_id",
+    "spool_id"
+   ]
+  },
+  "PendingLoadResponse": {
+   "properties": {
+    "ams_id": "anyOf(integer,null)",
+    "configured": "anyOf(boolean,null)",
+    "device_id": "string",
+    "expires_in_s": "anyOf(integer,null)",
+    "printer_id": "anyOf(integer,null)",
+    "printer_offline": "anyOf(boolean,null)",
+    "reason": "anyOf(string,null)",
+    "spool_id": "anyOf(integer,null)",
+    "state": "string",
+    "tray_id": "anyOf(integer,null)"
+   },
+   "required": [
+    "device_id",
+    "state"
+   ]
+  },
   "PendingUploadResponse": {
    "properties": {
     "display_name": "string",
@@ -23877,6 +24295,14 @@
     "ids"
    ]
   },
+  "PresetNozzleRangeResponse": {
+   "properties": {
+    "nozzle_temp_max": "anyOf(integer,null)",
+    "nozzle_temp_min": "anyOf(integer,null)",
+    "source": "anyOf(string,null)"
+   },
+   "required": []
+  },
   "PresetRef": {
    "properties": {
     "id": "string",
@@ -23999,8 +24425,7 @@
     "name": "anyOf(string,null)",
     "notes": "anyOf(string,null)",
     "plates": "anyOf([PrintBatchPlateTarget],null)",
-    "project_id": "anyOf(integer,null)",
-    "status": "anyOf(string,null)"
+    "project_id": "anyOf(integer,null)"
    },
    "required": []
   },
@@ -24088,12 +24513,14 @@
    "properties": {
     "auto_off_after": "anyOf(boolean,null)",
     "bed_levelling": "anyOf(string,null)",
+    "clears_plate": "anyOf(boolean,null)",
     "confirm_outcome": "anyOf(boolean,null)",
     "cost_center_id": "anyOf(integer,null)",
     "estimated_cost": "anyOf(number,null)",
     "flow_cali": "anyOf(string,null)",
     "gcode_injection": "anyOf(boolean,null)",
     "item_ids": "[integer]",
+    "label": "anyOf(string,null)",
     "layer_inspect": "anyOf(boolean,null)",
     "manual_start": "anyOf(boolean,null)",
     "nozzle_offset_cali": "anyOf(string,null)",
@@ -24171,6 +24598,7 @@
     "batch_id": "anyOf(integer,null)",
     "bed_levelling": "string",
     "cleanup_library_after_dispatch": "boolean",
+    "clears_plate": "anyOf(boolean,null)",
     "confirm_outcome": "boolean",
     "cost_center_id": "anyOf(integer,null)",
     "estimated_cost": "anyOf(number,null)",
@@ -24179,6 +24607,7 @@
     "gcode_injection": "boolean",
     "insert_at_top": "boolean",
     "insert_position": "anyOf(integer,null)",
+    "label": "anyOf(string,null)",
     "layer_inspect": "boolean",
     "library_file_id": "anyOf(integer,null)",
     "manual_start": "boolean",
@@ -24224,6 +24653,7 @@
     "bed_type": "anyOf(string,null)",
     "been_jumped": "boolean",
     "cleanup_library_after_dispatch": "boolean",
+    "clears_plate": "boolean",
     "color_substitutions": "anyOf([ColorSubstitution],null)",
     "completed_at": "anyOf(string,null)",
     "confirm_outcome": "boolean",
@@ -24239,8 +24669,10 @@
     "filament_type": "anyOf(string,null)",
     "filament_used_grams": "anyOf(number,null)",
     "flow_cali": "string",
+    "gate_failed_models": "[string]",
     "gcode_injection": "boolean",
     "id": "integer",
+    "label": "anyOf(string,null)",
     "layer_height": "anyOf(number,null)",
     "layer_inspect": "boolean",
     "library_file_id": "anyOf(integer,null)",
@@ -24254,6 +24686,7 @@
     "plate_id": "anyOf(integer,null)",
     "position": "integer",
     "preheat_chamber_target_override": "anyOf(integer,null)",
+    "preheat_note": "anyOf(object,null)",
     "preheat_override": "string",
     "print_time_seconds": "anyOf(integer,null)",
     "printer_id": "anyOf(integer,null)",
@@ -24304,12 +24737,14 @@
     "ams_mapping": "anyOf([integer],null)",
     "auto_off_after": "anyOf(boolean,null)",
     "bed_levelling": "anyOf(string,null)",
+    "clears_plate": "anyOf(boolean,null)",
     "confirm_outcome": "anyOf(boolean,null)",
     "cost_center_id": "anyOf(integer,null)",
     "estimated_cost": "anyOf(number,null)",
     "filament_overrides": "anyOf([object],null)",
     "flow_cali": "anyOf(string,null)",
     "gcode_injection": "anyOf(boolean,null)",
+    "label": "anyOf(string,null)",
     "layer_inspect": "anyOf(boolean,null)",
     "manual_start": "anyOf(boolean,null)",
     "nozzle_mapping": "anyOf([integer],null)",
@@ -24631,6 +25066,7 @@
   },
   "PrinterResponse": {
    "properties": {
+    "abrasive_wear_cost_per_hour": "anyOf(number,null)",
     "auto_archive": "boolean",
     "camera_light_auto": "boolean",
     "camera_rotation": "integer",
@@ -24647,8 +25083,11 @@
     "model": "anyOf(string,null)",
     "name": "string",
     "nozzle_count": "integer",
+    "plate_capacity": "anyOf(integer,null)",
+    "plate_changer_show_count": "boolean",
     "plate_detection_enabled": "boolean",
     "plate_detection_roi": "anyOf(PlateDetectionROI,null)",
+    "plates_remaining": "anyOf(integer,null)",
     "print_hours_offset": "number",
     "require_plate_clear": "anyOf(boolean,null)",
     "serial_number": "string",
@@ -24728,6 +25167,7 @@
     "print_options": "anyOf(PrintOptionsResponse,null)",
     "printable_objects_count": "integer",
     "progress": "anyOf(number,null)",
+    "queue_preheat": "anyOf(QueuePreheat,null)",
     "remaining_time": "anyOf(integer,null)",
     "sdcard": "boolean",
     "speed_level": "integer",
@@ -24784,6 +25224,7 @@
   },
   "PrinterUpdate": {
    "properties": {
+    "abrasive_wear_cost_per_hour": "anyOf(number,null)",
     "access_code": "anyOf(string,null)",
     "auto_archive": "anyOf(boolean,null)",
     "camera_light_auto": "anyOf(boolean,null)",
@@ -24798,8 +25239,11 @@
     "location": "anyOf(string,null)",
     "model": "anyOf(string,null)",
     "name": "anyOf(string,null)",
+    "plate_capacity": "anyOf(integer,null)",
+    "plate_changer_show_count": "anyOf(boolean,null)",
     "plate_detection_enabled": "anyOf(boolean,null)",
     "plate_detection_roi": "anyOf(PlateDetectionROI,null)",
+    "plates_remaining": "anyOf(integer,null)",
     "print_hours_offset": "anyOf(number,null)",
     "require_plate_clear": "anyOf(boolean,null)",
     "wear_cost_per_hour": "anyOf(number,null)",
@@ -24940,7 +25384,11 @@
   "ProjectFileProgress": {
    "properties": {
     "completed_count": "integer",
-    "file_id": "integer"
+    "failed_count": "integer",
+    "file_id": "integer",
+    "printing_count": "integer",
+    "queued_count": "integer",
+    "rejected_count": "integer"
    },
    "required": [
     "completed_count",
@@ -25088,10 +25536,25 @@
     "note": "anyOf(string,null)",
     "project_id": "integer",
     "quantity": "anyOf(integer,null)",
+    "roll": "anyOf(RollSpec,null)",
     "template": "anyOf(string,string)"
    },
    "required": [
     "project_id",
+    "template"
+   ]
+  },
+  "ProjectLabelPrintRequest": {
+   "properties": {
+    "fields": "anyOf([string],null)",
+    "items": "[ProjectLabelItem]",
+    "layout": "anyOf(SheetLayoutSpec,null)",
+    "monochrome": "boolean",
+    "roll": "anyOf(RollSpec,null)",
+    "template": "anyOf(string,string)"
+   },
+   "required": [
+    "items",
     "template"
    ]
   },
@@ -25103,6 +25566,7 @@
     "items": "[ProjectLabelItem]",
     "layout": "anyOf(SheetLayoutSpec,null)",
     "monochrome": "boolean",
+    "roll": "anyOf(RollSpec,null)",
     "starting_position": "integer",
     "template": "anyOf(string,string)"
    },
@@ -25561,6 +26025,30 @@
     "status"
    ]
   },
+  "QueuePreheat": {
+   "properties": {
+    "bed_reached": "anyOf(number,null)",
+    "bed_target": "integer",
+    "chamber_measured": "boolean",
+    "chamber_reached": "anyOf(number,null)",
+    "chamber_target": "integer",
+    "created_by_id": "anyOf(integer,null)",
+    "job_name": "anyOf(string,null)",
+    "queue_item_id": "integer",
+    "soak_ends_at": "anyOf(string,null)",
+    "soak_seconds": "integer",
+    "stage": "string",
+    "started_at": "string",
+    "timed_out": "boolean",
+    "wait_ends_at": "anyOf(string,null)"
+   },
+   "required": [
+    "bed_target",
+    "queue_item_id",
+    "stage",
+    "started_at"
+   ]
+  },
   "QueueStatusResponse": {
    "properties": {
     "items": "[object]",
@@ -25577,9 +26065,94 @@
     "printing"
    ]
   },
+  "QueueTodoEntry": {
+   "properties": {
+    "detail": "anyOf(string,null)",
+    "filaments": "[QueueTodoFilament]",
+    "jobs": "[QueueTodoJob]",
+    "kind": "string",
+    "plate_capacity": "anyOf(integer,null)",
+    "printers": "[QueueTodoPrinter]"
+   },
+   "required": [
+    "jobs",
+    "kind"
+   ]
+  },
+  "QueueTodoFilament": {
+   "properties": {
+    "color": "string",
+    "color_name": "string",
+    "no_stock": "boolean",
+    "nozzle": "anyOf(integer,null)",
+    "required_grams": "anyOf(number,null)",
+    "short": "boolean",
+    "short_trays": "[QueueTodoShortTray]",
+    "type": "string"
+   },
+   "required": [
+    "type"
+   ]
+  },
+  "QueueTodoGroup": {
+   "properties": {
+    "entries": "[QueueTodoEntry]",
+    "printer_id": "anyOf(integer,null)",
+    "printer_model": "anyOf(string,null)",
+    "printer_name": "string",
+    "target_model": "anyOf(string,null)"
+   },
+   "required": [
+    "entries",
+    "printer_name"
+   ]
+  },
+  "QueueTodoJob": {
+   "properties": {
+    "can_start": "boolean",
+    "id": "integer",
+    "name": "string"
+   },
+   "required": [
+    "id",
+    "name"
+   ]
+  },
+  "QueueTodoPrinter": {
+   "properties": {
+    "id": "integer",
+    "name": "string"
+   },
+   "required": [
+    "id",
+    "name"
+   ]
+  },
+  "QueueTodoResponse": {
+   "properties": {
+    "count": "integer",
+    "groups": "[QueueTodoGroup]"
+   },
+   "required": [
+    "count",
+    "groups"
+   ]
+  },
+  "QueueTodoShortTray": {
+   "properties": {
+    "ams_id": "integer",
+    "remaining_grams": "anyOf(number,null)",
+    "tray_id": "integer"
+   },
+   "required": [
+    "ams_id",
+    "tray_id"
+   ]
+  },
   "QueueVariantCreate": {
    "properties": {
     "ams_mapping": "anyOf([integer],null)",
+    "clears_plate": "anyOf(boolean,null)",
     "filament_overrides": "anyOf([object],null)",
     "library_file_id": "integer",
     "nozzle_mapping": "anyOf([integer],null)",
@@ -25593,9 +26166,15 @@
   },
   "QueueVariantSummary": {
    "properties": {
+    "clears_plate": "boolean",
+    "filament_overrides": "anyOf([object],null)",
+    "file_available": "boolean",
     "filename": "string",
     "library_file_id": "integer",
+    "plate_id": "anyOf(integer,null)",
     "position": "integer",
+    "print_time_seconds": "anyOf(integer,null)",
+    "required_filament_types": "anyOf([string],null)",
     "target_model": "string"
    },
    "required": [
@@ -25608,7 +26187,8 @@
   "QuoteEditBody": {
    "properties": {
     "customer_id": "string",
-    "lines": "[QuoteLine]"
+    "lines": "[QuoteLine]",
+    "version": "anyOf(string,null)"
    },
    "required": [
     "customer_id",
@@ -25785,6 +26365,16 @@
    "required": [
     "revision",
     "warnings"
+   ]
+  },
+  "RollSpec": {
+   "properties": {
+    "length_mm": "number",
+    "tape": "string"
+   },
+   "required": [
+    "length_mm",
+    "tape"
    ]
   },
   "SMTPSettings": {
@@ -26060,6 +26650,7 @@
     "auto_arrange": "boolean",
     "auto_orient": "boolean",
     "bed_type": "anyOf(string,null)",
+    "design_filament_setting_keys": "anyOf([anyOf([string],null)],null)",
     "design_overrides": "anyOf([string],null)",
     "export_3mf": "boolean",
     "filament_colours": "[string]",
@@ -26067,6 +26658,8 @@
     "filament_preset": "anyOf(PresetRef,null)",
     "filament_preset_id": "anyOf(integer,null)",
     "filament_presets": "[PresetRef]",
+    "filament_setting_overrides": "anyOf([anyOf(object,null)],null)",
+    "mixed_edits": "[MixedEdit]",
     "nozzle_volume_type": "anyOf([string],null)",
     "plate": "anyOf(integer,null)",
     "printer_preset": "anyOf(PresetRef,null)",
@@ -26082,6 +26675,7 @@
    "properties": {
     "bed_type": "anyOf(string,null)",
     "description": "anyOf(string,null)",
+    "filament_map": "anyOf([integer],null)",
     "filament_presets": "[PresetRef]",
     "name": "string",
     "printer_preset": "PresetRef",
@@ -26107,6 +26701,7 @@
     "created_by": "anyOf(integer,null)",
     "description": "anyOf(string,null)",
     "fanout_strategy": "string",
+    "filament_map": "anyOf([integer],null)",
     "filament_presets": "[PresetRef]",
     "id": "integer",
     "name": "string",
@@ -26133,6 +26728,7 @@
     "bed_type": "anyOf(string,null)",
     "description": "anyOf(string,null)",
     "fanout_strategy": "anyOf(string,null)",
+    "filament_map": "anyOf([integer],null)",
     "filament_presets": "anyOf([PresetRef],null)",
     "name": "anyOf(string,null)",
     "printer_preset": "anyOf(PresetRef,null)",
@@ -26581,6 +27177,7 @@
     "printer_id": "integer",
     "printer_model": "anyOf(string,null)",
     "printer_name": "anyOf(string,null)",
+    "printer_offline": "boolean",
     "spool": "anyOf(SpoolResponse,null)",
     "spool_id": "integer",
     "tray_id": "integer"
@@ -26701,6 +27298,7 @@
     "k_value": "number",
     "name": "anyOf(string,null)",
     "nozzle_diameter": "string",
+    "nozzle_pos": "anyOf(integer,null)",
     "nozzle_type": "anyOf(string,null)",
     "printer_id": "integer",
     "setting_id": "anyOf(string,null)"
@@ -26719,6 +27317,7 @@
     "k_value": "number",
     "name": "anyOf(string,null)",
     "nozzle_diameter": "string",
+    "nozzle_pos": "anyOf(integer,null)",
     "nozzle_type": "anyOf(string,null)",
     "printer_id": "integer",
     "setting_id": "anyOf(string,null)",
@@ -27982,6 +28581,7 @@
   },
   "VariantGroupMemberResponse": {
    "properties": {
+    "clears_plate": "boolean",
     "filename": "string",
     "library_file_id": "integer",
     "position": "integer",

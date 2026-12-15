@@ -751,28 +751,7 @@
       "outstanding_balance": 145000.0,
       "outstanding_count": 2
     },
-    "islands": [
-      {
-        "count": 3,
-        "island": "Tahiti",
-        "shipping_total": 0.0
-      },
-      {
-        "count": 2,
-        "island": "Moorea",
-        "shipping_total": 0.0
-      },
-      {
-        "count": 1,
-        "island": "Raiatea",
-        "shipping_total": 0.0
-      },
-      {
-        "count": 2,
-        "island": null,
-        "shipping_total": 0.0
-      }
-    ],
+    "islands": [],
     "overdue": {
       "buckets": [
         {
@@ -852,6 +831,7 @@
       {
         "accepted": 1,
         "declined": 1,
+        "declined_total": 8000.0,
         "max": 33000.0,
         "min": 8000.0,
         "rate": 0.5
@@ -859,6 +839,7 @@
       {
         "accepted": 3,
         "declined": 0,
+        "declined_total": 0.0,
         "max": 250000.0,
         "min": 45000.0,
         "rate": 1.0
@@ -2319,18 +2300,7 @@
       "outstanding_balance": 145000.0,
       "outstanding_count": 2
     },
-    "islands": [
-      {
-        "count": 2,
-        "island": "Moorea",
-        "shipping_total": 0.0
-      },
-      {
-        "count": 1,
-        "island": null,
-        "shipping_total": 0.0
-      }
-    ],
+    "islands": [],
     "overdue": {
       "buckets": [
         {
@@ -2417,6 +2387,7 @@
       {
         "accepted": 1,
         "declined": 1,
+        "declined_total": 8000.0,
         "max": 33000.0,
         "min": 8000.0,
         "rate": 0.5
@@ -2846,23 +2817,7 @@
       "outstanding_balance": 145000.0,
       "outstanding_count": 2
     },
-    "islands": [
-      {
-        "count": 2,
-        "island": "Moorea",
-        "shipping_total": 0.0
-      },
-      {
-        "count": 1,
-        "island": "Tahiti",
-        "shipping_total": 0.0
-      },
-      {
-        "count": 1,
-        "island": null,
-        "shipping_total": 0.0
-      }
-    ],
+    "islands": [],
     "overdue": {
       "buckets": [
         {
@@ -2949,6 +2904,7 @@
       {
         "accepted": 1,
         "declined": 1,
+        "declined_total": 8000.0,
         "max": 33000.0,
         "min": 8000.0,
         "rate": 0.5
@@ -3618,23 +3574,7 @@
       "outstanding_balance": 145000.0,
       "outstanding_count": 2
     },
-    "islands": [
-      {
-        "count": 2,
-        "island": "Tahiti",
-        "shipping_total": 0.0
-      },
-      {
-        "count": 1,
-        "island": "Raiatea",
-        "shipping_total": 0.0
-      },
-      {
-        "count": 1,
-        "island": null,
-        "shipping_total": 0.0
-      }
-    ],
+    "islands": [],
     "overdue": {
       "buckets": [
         {
@@ -3714,6 +3654,7 @@
       {
         "accepted": 3,
         "declined": 0,
+        "declined_total": 0.0,
         "max": 250000.0,
         "min": 45000.0,
         "rate": 1.0
@@ -4133,6 +4074,7 @@
       {
         "accepted": 1,
         "declined": 0,
+        "declined_total": 0.0,
         "max": 33000.0,
         "min": 33000.0,
         "rate": 1.0

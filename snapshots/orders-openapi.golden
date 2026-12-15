@@ -2,6 +2,79 @@
 ### stdout:
 {
  "operations": {
+  "DELETE /api/v1/order-board/orders/{salesorder_id}/picklists/{picklist_id}": {
+   "description": "Cancel a preparation: delete the open picklist in Books so the order can be edited again.",
+   "operationId": "cancel_picklist_api_v1_order_board_orders__salesorder_id__picklists__picklist_id__delete",
+   "parameters": [
+    {
+     "in": "path",
+     "name": "salesorder_id",
+     "required": true,
+     "schema": {
+      "title": "Salesorder Id",
+      "type": "string"
+     }
+    },
+    {
+     "in": "path",
+     "name": "picklist_id",
+     "required": true,
+     "schema": {
+      "title": "Picklist Id",
+      "type": "string"
+     }
+    },
+    {
+     "in": "header",
+     "name": "X-API-Key",
+     "required": false,
+     "schema": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "X-Api-Key"
+     }
+    }
+   ],
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": true,
+        "title": "Response Cancel Picklist Api V1 Order Board Orders  Salesorder Id  Picklists  Picklist Id  Delete",
+        "type": "object"
+       }
+      }
+     },
+     "description": "Successful Response"
+    },
+    "422": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/HTTPValidationError"
+       }
+      }
+     },
+     "description": "Validation Error"
+    }
+   },
+   "security": [
+    {
+     "HTTPBearer": []
+    }
+   ],
+   "summary": "Cancel Picklist",
+   "tags": [
+    "order-board"
+   ]
+  },
   "DELETE /api/v1/order-board/orders/{salesorder_id}/watch": {
    "description": "Stop watching; no 404 for an order that has since gone, so a stale watch can always be dropped.",
    "operationId": "unwatch_order_api_v1_order_board_orders__salesorder_id__watch_delete",
@@ -117,6 +190,70 @@
     }
    ],
    "summary": "Get Order Board",
+   "tags": [
+    "order-board"
+   ]
+  },
+  "GET /api/v1/order-board/customers/{customer_id}/credit": {
+   "description": "The same figure for the client picked in the new-order dialog, before any order exists. Gated like creating\nthe order (orders:update): the caller names the customer, so reading is not enough.",
+   "operationId": "get_credit_of_customer_api_v1_order_board_customers__customer_id__credit_get",
+   "parameters": [
+    {
+     "in": "path",
+     "name": "customer_id",
+     "required": true,
+     "schema": {
+      "title": "Customer Id",
+      "type": "string"
+     }
+    },
+    {
+     "in": "header",
+     "name": "X-API-Key",
+     "required": false,
+     "schema": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "X-Api-Key"
+     }
+    }
+   ],
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": true,
+        "title": "Response Get Credit Of Customer Api V1 Order Board Customers  Customer Id  Credit Get",
+        "type": "object"
+       }
+      }
+     },
+     "description": "Successful Response"
+    },
+    "422": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/HTTPValidationError"
+       }
+      }
+     },
+     "description": "Validation Error"
+    }
+   },
+   "security": [
+    {
+     "HTTPBearer": []
+    }
+   ],
+   "summary": "Get Credit Of Customer",
    "tags": [
     "order-board"
    ]
@@ -4553,6 +4690,18 @@
   },
   "EditLine": {
    "properties": {
+    "discount": {
+     "anyOf": [
+      {
+       "maxLength": 20,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Discount"
+    },
     "item_id": {
      "anyOf": [
       {
@@ -4583,6 +4732,18 @@
      "exclusiveMinimum": 0.0,
      "title": "Quantity",
      "type": "number"
+    },
+    "rate": {
+     "anyOf": [
+      {
+       "minimum": 0.0,
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Rate"
     }
    },
    "required": [
@@ -5465,6 +5626,18 @@
      "minItems": 1,
      "title": "Lines",
      "type": "array"
+    },
+    "version": {
+     "anyOf": [
+      {
+       "maxLength": 64,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Version"
     }
    },
    "required": [
