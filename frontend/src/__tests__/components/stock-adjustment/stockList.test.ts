@@ -76,4 +76,9 @@ describe('the saved list', () => {
     expect(loadList('u1')).toEqual([]);
     expect(() => saveList('u1', [good])).not.toThrow();
   });
+
+  it('reads a bare number as an addition on an empty shelf', () => {
+    const lines = addItem([], item(0));
+    expect(setDelta(setDelta(lines, 'A', '5'), 'A', '50')[0].value).toBe(50);
+  });
 });

@@ -9,6 +9,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Literal
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services import order_board_sync as sync
@@ -218,7 +219,7 @@ async def _landed(
                     return doc
     except ZohoUpstreamError as e:
         raise StockRefused("unclear") from e
-    raise StockRefused("not_applied")
+    raise StockRefused("unclear")  # Books may still apply a write it was slow to answer
 
 
 async def send(db: AsyncSession, reason: Reason, lines: list[Line], *, by: str | None) -> dict:
@@ -258,7 +259,9 @@ async def _send(db: AsyncSession, reason: Reason, lines: list[Line], by: str | N
             doc = await zoho_service.update_inventory_adjustment(db, edited["inventory_adjustment_id"], body)
         else:
             doc = await zoho_service.create_inventory_adjustment(db, body)
-    except (ZohoUnreachable, ZohoAmbiguous):
+    except (ZohoUnreachable, ZohoAmbiguous) as e:
+        if isinstance(e.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
+            raise StockRefused("not_applied") from e  # it never left
         logger.warning("Stock adjustment: no clear answer from Zoho, reading it back (user=%s)", by or "-")
         doc = await _landed(db, reason, today, edited, known, expected)
     if doc.get("line_items") and _totals(doc["line_items"]) != expected:

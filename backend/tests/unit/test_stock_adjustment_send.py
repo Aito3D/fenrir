@@ -4,6 +4,7 @@ import asyncio
 import copy
 from datetime import datetime, timezone
 
+import httpx
 import pytest
 
 from backend.app.models.order_board_doc import OrderBoardDoc
@@ -245,13 +246,20 @@ async def test_a_timeout_after_books_applied_it_is_a_success(db_session, books, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("edit", [False, True])
-async def test_a_timeout_without_effect_says_so_and_is_not_retried(db_session, books, edit):
+async def test_a_timeout_without_visible_effect_is_unclear_and_not_retried(db_session, books, edit):
     if edit:
         await stock.send(db_session, PRODUCTION, [take("B", -1, 5)], by=None)
     books.writes.clear()
     books.error = ZohoUnreachable("timeout")
-    assert (await _refused(db_session, [take("A", -1, 10)])).code == "not_applied"
+    assert (await _refused(db_session, [take("A", -1, 10)])).code == "unclear"  # Books may still apply it
     assert len(books.writes) == 1 and books.stock("A") == 10
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_never_left_is_not_applied(db_session, books):
+    books.error = ZohoUnreachable("connect")
+    books.error.__cause__ = httpx.ConnectTimeout("connect")
+    assert (await _refused(db_session, [take("A", -1, 10)])).code == "not_applied"
 
 
 @pytest.mark.asyncio

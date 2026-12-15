@@ -169,4 +169,59 @@ describe('StockAdjustmentPage', () => {
     await waitFor(() => expect(s.live).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: /^Review/ })).toBeNull();
   });
+
+  it('a scan made with the cursor in a quantity field adds the product and leaves the quantity', async () => {
+    saveList('7', [line('A', 10)]);
+    s.search.mockResolvedValue({ items: [{ ...item('B', 5), ean: '6922572201576' }] });
+    render(<StockAdjustmentPage />);
+    const field = delta('A');
+    act(() => field.focus());
+    const key = (k: string, text?: string) => {
+      fireEvent.keyDown(field, { key: k });
+      if (text !== undefined) fireEvent.change(field, { target: { value: text } });
+    };
+    key('3', '3');
+    await new Promise(r => setTimeout(r, 150));
+    let typed = '3';
+    for (const c of '6922572201576') key(c, (typed += c));
+    key('Enter');
+    expect(delta('A').value).toBe('−3');
+    expect(await screen.findByLabelText('Taken or added: eSUN B')).toBeInTheDocument();
+    expect(delta('A').value).toBe('−3');
+  });
+
+  it('warns on reopening when the page was left during a send, until an answer is known', async () => {
+    saveList('7', [line('A', 10)]);
+    s.send.mockReturnValueOnce(new Promise(() => {}));
+    const first = render(<StockAdjustmentPage />);
+    fireEvent.click(within(await openRecap()).getByRole('button', { name: 'Send to Zoho' }));
+    await waitFor(() => expect(s.send).toHaveBeenCalled());
+    first.unmount();
+    render(<StockAdjustmentPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent('check it there before sending again');
+    const dialog = await openRecap();
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('check it there before sending again');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send to Zoho' }));
+    await waitFor(() => expect(screen.queryByLabelText('Counted: eSUN A')).toBeNull());
+    expect(screen.queryByText(/check it there/)).toBeNull();
+  });
+
+  it('follows the list emptied by a send in another tab', async () => {
+    saveList('7', [line('A', 10)]);
+    render(<StockAdjustmentPage />);
+    expect(delta('A')).toBeInTheDocument();
+    saveList('7', []);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'fenrir.stockAdjustment.7' })); });
+    expect(screen.queryByLabelText('Counted: eSUN A')).toBeNull();
+  });
+
+  it('names the product a refusal is about', async () => {
+    saveList('7', [line('A', 10), line('B', 10)]);
+    s.send.mockRejectedValue(new ApiError('x', 409, 'serial_tracked', { items: [{ id: 'B', stock: 10 }] }));
+    render(<StockAdjustmentPage />);
+    const dialog = await openRecap();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send to Zoho' }));
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('eSUN B'));
+    expect(within(dialog).getByRole('alert')).not.toHaveTextContent('eSUN A');
+  });
 });

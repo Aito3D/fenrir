@@ -42,12 +42,12 @@ function moved(line: StockLine, value: number): StockLine {
   return { ...line, mode: 'delta', value: Math.max(value, Math.min(0, -Math.floor(stock))) || 0, typedAt: stock };
 }
 
-/** A number typed without a sign keeps the line's sign: phone keypads have no minus key. */
+/** A number typed without a sign keeps the line's sign (phone keypads have no minus key), and adds on an empty shelf. */
 export function setDelta(lines: StockLine[], id: string, raw: string): StockLine[] {
   const match = /^([+\-−]?)(\d{1,6})$/.exec(raw.trim());
   if (!match) return lines;
   const size = Number(match[2]);
-  return edit(lines, id, l => moved(l, match[1] === '+' || (!match[1] && deltaOf(l) > 0) ? size : -size));
+  return edit(lines, id, l => moved(l, match[1] === '+' || (!match[1] && (deltaOf(l) > 0 || (deltaOf(l) === 0 && stockOf(l) <= 0))) ? size : -size));
 }
 
 export function setCount(lines: StockLine[], id: string, raw: string): StockLine[] {
@@ -67,7 +67,7 @@ export function withLiveStock(lines: StockLine[], items: OrderItemHit[]): StockL
   return lines.map(l => ({ ...l, item: live.get(l.item.id) ?? l.item }));
 }
 
-const storageKey = (userKey: string) => `fenrir.stockAdjustment.${userKey}`;
+export const storageKey = (userKey: string) => `fenrir.stockAdjustment.${userKey}`;
 
 function isLine(x: unknown): x is StockLine {
   const l = x as StockLine | null;
@@ -89,5 +89,25 @@ export function saveList(userKey: string, lines: StockLine[]): void {
     localStorage.setItem(storageKey(userKey), JSON.stringify(lines));
   } catch {
     // storage full or blocked: the list still works until the page closes
+  }
+}
+
+/** A send left without a known answer: closing the page during one must not make its list look unsent. */
+const unsureKey = (userKey: string) => `${storageKey(userKey)}.unsure`;
+
+export function loadUnsure(userKey: string): boolean {
+  try {
+    return localStorage.getItem(unsureKey(userKey)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function saveUnsure(userKey: string, unsure: boolean): void {
+  try {
+    if (unsure) localStorage.setItem(unsureKey(userKey), '1');
+    else localStorage.removeItem(unsureKey(userKey));
+  } catch {
+    // storage blocked: the list is not kept either
   }
 }

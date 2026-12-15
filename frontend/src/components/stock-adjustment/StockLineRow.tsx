@@ -1,15 +1,18 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Minus, Plus, X } from 'lucide-react';
 import { ItemSwatch } from '../orders/ItemSwatch';
 import { formatQty } from '../orders/orderBoard';
 import { TONE } from '../orders/orderStatus';
+import { SCAN_GAP_MS, SCAN_MIN_KEYS } from '../orders/useScan';
 import { focusRingCls } from '../formStyles';
 import { countOf, deltaOf, deltaTone, formatDelta, stockOf, type StockLine } from './stockList';
 
 /** A number the operator types: shows their own `text` until they leave the field, the list's value otherwise. */
-function QtyInput({ value, text, typed, label, className, onType, onLeave }: {
-  value: string; text: string | null; typed: boolean; label: string; className: string; onType: (raw: string) => void; onLeave: () => void;
+function QtyInput({ value, text, typed, label, className, onType, onKey, onLeave }: {
+  value: string; text: string | null; typed: boolean; label: string; className: string; onType: (raw: string) => void;
+  onKey: (e: KeyboardEvent<HTMLInputElement>) => void; onLeave: () => void;
 }) {
   return (
     <input
@@ -18,11 +21,12 @@ function QtyInput({ value, text, typed, label, className, onType, onLeave }: {
       autoComplete="off"
       aria-label={label}
       data-typed={typed}
+      data-scan-through="true"
       value={text ?? value}
       onFocus={e => e.target.select()}
       onChange={e => onType(e.target.value)}
       onBlur={onLeave}
-      onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+      onKeyDown={onKey}
       className={`min-w-0 bg-transparent text-center text-base font-semibold tabular-nums focus:outline-none disabled:opacity-60 ${className}`}
     />
   );
@@ -33,12 +37,13 @@ const boxCls = (typed: boolean) =>
   `rounded-lg border bg-bambu-dark focus-within:ring-2 focus-within:ring-bambu-green/20 ${typed ? 'border-bambu-green' : 'border-bambu-dark-tertiary'}`;
 
 /** One product of the list. The two fields say the same thing two ways; the outlined one was typed and is what is sent. */
-export function StockLineRow({ line, problem, onDelta, onStep, onCount, onRemove }: {
+export function StockLineRow({ line, problem, onDelta, onStep, onCount, onRestore, onRemove }: {
   line: StockLine;
   problem: string | null;
   onDelta: (raw: string) => void;
   onStep: (by: 1 | -1) => void;
   onCount: (raw: string) => void;
+  onRestore: (line: StockLine) => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
@@ -47,6 +52,17 @@ export function StockLineRow({ line, problem, onDelta, onStep, onCount, onRemove
   const [typing, setTyping] = useState<{ field: 'delta' | 'count'; raw: string } | null>(null);
   const textOf = (field: 'delta' | 'count') => (typing?.field === field ? typing.raw : null);
   const type = (field: 'delta' | 'count', send: (raw: string) => void) => (raw: string) => { setTyping({ field, raw }); send(raw); };
+  // The line before the current burst of fast keys: a barcode scanned into the field is taken back out of it.
+  const burst = useRef({ line, last: 0, keys: 0 });
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.timeStamp - burst.current.last > SCAN_GAP_MS) burst.current = { line, last: 0, keys: 0 };
+    burst.current.last = e.timeStamp;
+    if (e.key === 'Enter') {
+      if (burst.current.keys >= SCAN_MIN_KEYS) onRestore(burst.current.line);
+      e.currentTarget.blur();
+      leave();
+    } else if (e.key.length === 1) burst.current.keys += 1;
+  };
   const leave = () => setTyping(null);
   // Safari leaves the focus in the field when a button is tapped: drop the typed text here too.
   const step = (by: 1 | -1) => { leave(); onStep(by); };
@@ -70,7 +86,7 @@ export function StockLineRow({ line, problem, onDelta, onStep, onCount, onRemove
           <button type="button" onClick={() => step(-1)} aria-label={t('stockAdjustment.takeOne', { name })} className={STEP_CLS}>
             <Minus aria-hidden="true" className="h-4 w-4" />
           </button>
-          <QtyInput value={formatDelta(delta)} text={textOf('delta')} onLeave={leave} typed={line.mode === 'delta'} label={t('stockAdjustment.deltaOf', { name })} onType={type('delta', onDelta)} className={`w-full flex-1 ${deltaTone(delta)}`} />
+          <QtyInput value={formatDelta(delta)} text={textOf('delta')} onKey={onKey} onLeave={leave} typed={line.mode === 'delta'} label={t('stockAdjustment.deltaOf', { name })} onType={type('delta', onDelta)} className={`w-full flex-1 ${deltaTone(delta)}`} />
           <button type="button" onClick={() => step(1)} aria-label={t('stockAdjustment.addOne', { name })} className={STEP_CLS}>
             <Plus aria-hidden="true" className="h-4 w-4" />
           </button>
@@ -79,7 +95,7 @@ export function StockLineRow({ line, problem, onDelta, onStep, onCount, onRemove
       <div>
         <span aria-hidden="true" className="mb-1 block text-xs text-bambu-gray md:hidden">{t('stockAdjustment.counted')}</span>
         <div className={`flex ${boxCls(line.mode === 'count')}`}>
-          <QtyInput value={formatQty(countOf(line))} text={textOf('count')} onLeave={leave} typed={line.mode === 'count'} label={t('stockAdjustment.countedOf', { name })} onType={type('count', onCount)} className="min-h-[44px] w-full text-white" />
+          <QtyInput value={formatQty(countOf(line))} text={textOf('count')} onKey={onKey} onLeave={leave} typed={line.mode === 'count'} label={t('stockAdjustment.countedOf', { name })} onType={type('count', onCount)} className="min-h-[44px] w-full text-white" />
         </div>
       </div>
       <button type="button" onClick={onRemove} aria-label={t('stockAdjustment.remove', { name })}

@@ -10,7 +10,8 @@ import { TONE } from '../components/orders/orderStatus';
 import { StockLineRow } from '../components/stock-adjustment/StockLineRow';
 import { StockRecap } from '../components/stock-adjustment/StockRecap';
 import {
-  addItem, countOf, deltaOf, loadList, MAX_LINES, removeItem, saveList, setCount, setDelta, stepDelta, withLiveStock,
+  addItem, countOf, deltaOf, loadList, loadUnsure, MAX_LINES, removeItem, saveList, saveUnsure, setCount, setDelta, stepDelta, storageKey,
+  withLiveStock,
 } from '../components/stock-adjustment/stockList';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -18,6 +19,9 @@ import { formatRelativeTime } from '../utils/date';
 
 const SEARCH = { key: 'stock-items', search: (q: string) => api.searchStockItems(q) };
 const ERRORS = ['busy', 'unknown_item', 'serial_tracked', 'stock_changed', 'below_zero', 'not_applied', 'unclear', 'zoho_busy', 'not_configured'];
+
+/** The list may be in Zoho all the same: the server says so, or it was not the server that answered. */
+const isUnclear = (e: unknown) => !(e instanceof ApiError) || e.code === 'unclear' || (e.status >= 500 && !e.code);
 
 export function StockAdjustmentPage() {
   const { t } = useTranslation();
@@ -29,6 +33,19 @@ export function StockAdjustmentPage() {
 
   const [lines, setLines] = useState(() => loadList(userKey));
   useEffect(() => saveList(userKey, lines), [userKey, lines]);
+  // The same list open in another tab: sent or edited there, it must not be sent again from here.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => { if (e.key === storageKey(userKey)) setLines(loadList(userKey)); };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [userKey]);
+  const [unsure, setUnsure] = useState(() => loadUnsure(userKey));
+  useEffect(() => {
+    if (lines.length > 0) return;
+    setUnsure(false); // the warning is about that list, not the next one
+    saveUnsure(userKey, false);
+  }, [lines.length, userKey]);
+  const markUnsure = (on: boolean) => { setUnsure(on); saveUnsure(userKey, on); };
   const [gone, setGone] = useState<string[]>([]); // products Zoho no longer offers
   const [pickedReason, setPickedReason] = useState<string | null>(null);
   const [recap, setRecap] = useState(false);
@@ -45,10 +62,13 @@ export function StockAdjustmentPage() {
   });
 
   const errorText = (e: unknown, sending: boolean): string => {
-    if (e instanceof ApiError && e.code && ERRORS.includes(e.code)) return t(`stockAdjustment.err.${e.code}`);
+    if (e instanceof ApiError && e.code && ERRORS.includes(e.code)) {
+      const ids = ((e.detail?.items ?? []) as { id: string }[]).map(i => i.id);
+      const names = lines.filter(l => ids.includes(l.item.id)).map(l => l.item.name);
+      return [t(`stockAdjustment.err.${e.code}`), names.join(', ')].filter(Boolean).join(' ');
+    }
     if (e instanceof ApiError && e.code === 'refused') return t('stockAdjustment.err.refused', { reason: e.message });
-    // No answer from the server itself: a send may have gone through all the same.
-    if (sending && !(e instanceof ApiError && e.status < 500)) return t('stockAdjustment.err.unclear');
+    if (sending && isUnclear(e)) return t('stockAdjustment.err.unclear');
     return sending && e instanceof Error ? e.message : t('stockAdjustment.err.stock');
   };
 
@@ -84,6 +104,7 @@ export function StockAdjustmentPage() {
     gone.includes(line.item.id) ? t('stockAdjustment.gone')
     : line.mode === 'delta' && line.value < 0 && countOf(line) < 0 ? t('stockAdjustment.tooMuch')
     : null;
+  const shownError = error ?? (unsure && lines.length > 0 ? t('stockAdjustment.err.unclear') : null);
   const toSend = lines.filter(l => deltaOf(l) !== 0);
   const blocked = lines.some(l => problemOf(l) !== null);
 
@@ -104,12 +125,15 @@ export function StockAdjustmentPage() {
       reason_id: reason.id,
       lines: toSend.map(l => ({ item_id: l.item.id, mode: l.mode, value: l.value, expected_stock: l.item.stock_on_hand ?? 0 })),
     }),
+    onMutate: () => saveUnsure(userKey, true), // in case the page is closed before the answer
     onSuccess: ({ sent }) => {
+      markUnsure(false);
       setLines([]);
       setRecap(false);
       showToast(sent ? t('stockAdjustment.sent', { reason: reason.label, n: sent }) : t('stockAdjustment.nothing'), 'success');
     },
     onError: async (e) => {
+      markUnsure(isUnclear(e));
       setError(errorText(e, true));
       if (e instanceof ApiError && ['stock_changed', 'below_zero', 'unknown_item'].includes(e.code ?? '')) await reread();
     },
@@ -145,7 +169,7 @@ export function StockAdjustmentPage() {
         {lines.length >= MAX_LINES && <p role="status" className={`mt-1 text-xs ${TONE.warning.text}`}>{t('stockAdjustment.full', { n: MAX_LINES })}</p>}
       </div>
 
-      {error && !recap && <p role="alert" className={`rounded-lg px-3 py-2 text-sm ${TONE.danger.soft} ${TONE.danger.text}`}>{error}</p>}
+      {shownError && !recap && <p role="alert" className={`rounded-lg px-3 py-2 text-sm ${TONE.danger.soft} ${TONE.danger.text}`}>{shownError}</p>}
 
       {lines.length === 0 ? (
         <p className="px-4 py-14 text-center text-bambu-gray">{t('stockAdjustment.empty')}</p>
@@ -165,6 +189,7 @@ export function StockAdjustmentPage() {
                   onDelta={raw => setLines(now => setDelta(now, id, raw))}
                   onStep={by => setLines(now => stepDelta(now, id, by))}
                   onCount={raw => setLines(now => setCount(now, id, raw))}
+                  onRestore={before => setLines(now => now.map(l => (l.item.id === id ? before : l)))}
                   onRemove={() => setLines(now => removeItem(now, id))} />
               );
             })}
@@ -189,7 +214,7 @@ export function StockAdjustmentPage() {
 
       {recap && (
         <StockRecap lines={toSend} subtitle={[reason?.label, target].filter(Boolean).join(' · ')} reading={reading} sending={send.isPending}
-          canSend={toSend.length > 0 && !blocked} error={error} onSend={() => { if (!send.isPending) { setError(null); send.mutate(); } }}
+          canSend={toSend.length > 0 && !blocked} error={shownError} onSend={() => { if (!send.isPending) { setError(null); send.mutate(); } }}
           onClose={() => setRecap(false)} />
       )}
     </div>
