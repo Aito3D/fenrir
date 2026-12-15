@@ -20,6 +20,10 @@ vi.mock('../../../contexts/AuthContext', async importOriginal => {
   return { ...actual, useAuth: () => mockUseAuth };
 });
 const print = vi.fn((produce: () => Promise<Blob>) => produce());
+// The hold gesture is HoldButton's own business: here a click stands for a completed hold.
+vi.mock('../../../components/aito/HoldButton', () => ({
+  HoldButton: ({ onHold, label, disabled }: { onHold: () => void; label: string; disabled?: boolean }) => <button data-hold disabled={disabled} onClick={onHold}>{label}</button>,
+}));
 vi.mock('../../../components/aito/usePrintBlob', () => ({ usePrintBlob: () => ({ print, busy: false }) }));
 
 import { render } from '../../utils';
@@ -163,6 +167,21 @@ describe('editing a parcel', () => {
     expect(del).toBeEnabled();
     expect(del).toHaveClass('bg-red-500');
     expect(screen.queryByRole('button', { name: 'Save the parcel' })).not.toBeInTheDocument();
+  });
+
+  it('holding Delete the parcel sends an empty parcel at once, whatever the rows show', async () => {
+    const user = userEvent.setup();
+    let body: unknown;
+    server.use(content, http.put(`${BASE}/packages/p1`, async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ board, row: null });
+    }));
+    render(<OrderLinesPanel row={panelRow()} />);
+    await openParcel(user);
+    await user.click(more('Filament B')); // an unsaved change does not turn the delete into an update
+    await user.click(screen.getByRole('button', { name: 'Delete the parcel' }));
+    expect(await screen.findByText('Parcel PKG-00031 deleted in Zoho Books')).toBeInTheDocument();
+    expect(body).toEqual({ version: 'v1', was: [{ line_id: 'l1', quantity: 2 }], lines: [] });
   });
 
   it('saves was and lines, drops zeros, and toasts', async () => {

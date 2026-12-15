@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { BookOpen, Check, Loader2, Pencil, Trash2 } from 'lucide-react';
 import type { OrderPanelRow } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
+import { HoldButton } from '../aito/HoldButton';
 import { errorReason, isRefused } from './orderErrors';
 import { FIT_VIEWPORT } from './orderStatus';
 import { formatQty, parcelDiff, parcelLines, parcelWas } from './orderBoard';
@@ -14,12 +15,13 @@ export function OrderParcelEditBar({ row, parcel, onClose, onBusy, onSaved }: { 
   const { t } = useTranslation();
   const { showToast } = useToast();
   const d = parcelDiff(parcel);
+  const gone = useRef(false); // the hold-to-delete sent an empty parcel, whatever the rows show
   const { editParcel } = useOrderActions({
     parcelEdit: {
       onSuccess: () => {
         // What moved, in the bar's own words: "+2 from the shelf · −1 back to prepare" (a deleted parcel moved everything back).
-        const moved = d.units > 0 ? [d.added > 0 && t('orders.parcelEdit.added', { n: formatQty(d.added) }), d.removed > 0 && t('orders.parcelEdit.removed', { n: formatQty(d.removed) })].filter(Boolean) : [];
-        showToast([d.units > 0 ? t('orders.parcelEdit.done', { number: parcel.number, units: formatQty(d.units) }) : t('orders.parcelEdit.deleted', { number: parcel.number }), ...moved].join(' · '));
+        const moved = d.units > 0 && !gone.current ? [d.added > 0 && t('orders.parcelEdit.added', { n: formatQty(d.added) }), d.removed > 0 && t('orders.parcelEdit.removed', { n: formatQty(d.removed) })].filter(Boolean) : [];
+        showToast([d.units > 0 && !gone.current ? t('orders.parcelEdit.done', { number: parcel.number, units: formatQty(d.units) }) : t('orders.parcelEdit.deleted', { number: parcel.number }), ...moved].join(' · '));
         onSaved?.();
         onClose();
       },
@@ -36,14 +38,16 @@ export function OrderParcelEditBar({ row, parcel, onClose, onBusy, onSaved }: { 
   const empty = d.units <= 0;
 
   const sent = useRef(false); // a ref, so two clicks in one tick send one request
-  const save = () => {
-    if (busy || sent.current || !(changed || finish)) return;
+  const send = (lines: ReturnType<typeof parcelLines>) => {
     sent.current = true;
+    gone.current = lines.length === 0;
     editParcel.mutate(
-      { id: row.id, packageId: parcel.packageId, version: parcel.version, was: parcelWas(parcel), lines: parcelLines(parcel) },
+      { id: row.id, packageId: parcel.packageId, version: parcel.version, was: parcelWas(parcel), lines },
       { onSettled: () => { sent.current = false; } },
     );
   };
+  const save = () => { if (!busy && !sent.current && (changed || finish)) send(parcelLines(parcel)); };
+  const remove = () => { if (!busy && !sent.current) send([]); };
 
   return (
     <div className={`space-y-2 ${FIT_VIEWPORT} rounded-md border border-blue-500/40 bg-blue-500/10 px-3 py-2 text-xs`}>
@@ -62,6 +66,21 @@ export function OrderParcelEditBar({ row, parcel, onClose, onBusy, onSaved }: { 
           {empty ? t('orders.parcelEdit.deletes', { number: parcel.number, picklist: parcel.picklist }) : t('orders.parcelEdit.writes', { picklist: parcel.picklist })}
         </span>
         <span className="ml-auto flex items-center gap-2">
+          {/* Deletes the parcel as it stands, whatever the rows show: an empty parcel is a delete in Books. */}
+          {!empty && (
+            <HoldButton
+              onHold={remove}
+              disabled={busy}
+              durationMs={1000}
+              label={t('orders.parcelEdit.delete')}
+              hint={t('aito.holdToDelete')}
+              progress="bar"
+              className="border border-bambu-dark-tertiary px-2.5 py-1 text-xs text-bambu-gray hover:border-red-400/45 hover:text-red-400 focus-visible:ring-red-400/40 data-[holding=true]:border-red-400 data-[holding=true]:text-red-400"
+            >
+              <Trash2 aria-hidden="true" className="relative h-3.5 w-3.5" />
+              <span className="relative">{t('orders.parcelEdit.delete')}</span>
+            </HoldButton>
+          )}
           <button type="button" disabled={busy} onClick={onClose} className="btn-press rounded-md px-2.5 py-1 text-bambu-gray hover:text-white disabled:opacity-50">
             {t('common.cancel')}
           </button>
