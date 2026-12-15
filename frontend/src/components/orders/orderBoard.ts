@@ -393,6 +393,25 @@ export function lineTotal(l: NewOrderDraftLine): number | null {
   return n <= gross + 1e-9 ? gross - n : null;
 }
 
+/** A line's amount after its discount, for `qty` of its units (a flat discount is spread over the whole line). */
+export const lineNet = (line: OrderBoardLine, qty = line.quantity): number => {
+  const full = lineTotal({ item: { rate: line.rate }, quantity: line.quantity, discount: shownDiscount(line.discount) } as NewOrderDraftLine);
+  return full === null || !line.quantity ? line.rate * qty : (full * qty) / line.quantity;
+};
+
+/** The order's list amount and what its line discounts take off; null without a discount or a Books total.
+ *  `other` is what the lines do not explain (shipping charge, adjustment), so the three always add up to the total. */
+export const orderDiscount = (row: Pick<OrderBoardRow, 'lines' | 'total'>): { gross: number; discount: number; other: number } | null => {
+  if (row.total === null) return null;
+  const lines = row.lines.filter(l => l.state !== 'cancelled');
+  const gross = round2(lines.reduce((n, l) => n + l.rate * l.quantity, 0));
+  const discount = round2(gross - lines.reduce((n, l) => n + lineNet(l), 0));
+  if (discount <= 0) return null;
+  const other = round2(row.total - (gross - discount));
+  // Books rounds each discounted line: a gap that small is the discount itself, not a charge.
+  return Math.abs(other) <= lines.length / 2 ? { gross, discount: round2(gross - row.total), other: 0 } : { gross, discount, other };
+};
+
 export const PAY_CHIPS: Exclude<PayFilter, 'all' | 'overdue'>[] = ['unpaid', 'partial', 'paid'];
 export const chipCls = (active: boolean) =>
   `btn-press rounded-full border px-3 py-1.5 text-xs ${active ? 'border-bambu-green bg-bambu-green/15 text-white' : 'border-bambu-dark-tertiary bg-bambu-dark-secondary text-bambu-gray hover:text-white'}`;

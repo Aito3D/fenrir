@@ -13263,6 +13263,8 @@ export default {
       invoiced: '已開立發票',
       priceDiffers: "此訂單售價為 {{order}},但該產品目前在 Zoho 中的價格為 {{zoho}}(每件 {{diff}})。",
       priceDiffersLabel: "價格與 Zoho 不一致",
+      beforeDiscount: "折扣前",
+      otherAdjustments: "其他調整",
     },
     pkg: {
       packed: '{{number}} · {{date}} 裝箱',

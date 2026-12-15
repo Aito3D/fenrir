@@ -12884,6 +12884,8 @@ export default {
       invoiced: 'выставлен счёт',
       priceDiffers: "Здесь продано за {{order}}, но сейчас товар стоит в Zoho {{zoho}} ({{diff}} за штуку).",
       priceDiffersLabel: "Цена отличается от Zoho",
+      beforeDiscount: "До скидки",
+      otherAdjustments: "Прочие корректировки",
     },
     pkg: {
       packed: '{{number}} · упаковано {{date}}',

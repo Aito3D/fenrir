@@ -13207,6 +13207,8 @@ export default {
       invoiced: 'faturalandı',
       priceDiffers: "Burada {{order}} fiyatla satıldı, ancak ürün bugün Zoho'da {{zoho}} ({{diff}} / adet).",
       priceDiffersLabel: "Fiyat Zoho'dan farklı",
+      beforeDiscount: "İndirim öncesi",
+      otherAdjustments: "Diğer düzeltmeler",
     },
     pkg: {
       packed: '{{number}} · {{date}} paketlendi',

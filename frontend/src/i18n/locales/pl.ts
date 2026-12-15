@@ -13485,6 +13485,8 @@ export default {
       invoiced: 'zafakturowano',
       priceDiffers: "Tutaj sprzedano za {{order}}, ale produkt kosztuje dziś w Zoho {{zoho}} ({{diff}} za sztukę).",
       priceDiffersLabel: "Cena różni się od Zoho",
+      beforeDiscount: "Przed rabatem",
+      otherAdjustments: "Inne korekty",
     },
     pkg: {
       packed: '{{number}} · spakowano {{date}}',

@@ -10,7 +10,7 @@ import { formatMoney } from '../../utils/pricing';
 import { Card } from '../Card';
 import { useAuth } from '../../contexts/AuthContext';
 import { useIsMobile } from '../../hooks/useIsMobile';
-import { ageTone, formatQty, nextStep, packableUnits, parseDay } from './orderBoard';
+import { ageTone, formatQty, nextStep, orderDiscount, packableUnits, parseDay } from './orderBoard';
 import { OrderLinesPanel } from './OrderLinesPanel';
 import { OrderMobileView } from './OrderMobileView';
 import { OrderRowAction } from './OrderRowAction';
@@ -78,6 +78,7 @@ export function OrderCard({
   leaving?: boolean;
 }) {
   const { t } = useTranslation();
+  const discounted = orderDiscount(row);
   const phone = useIsMobile();
   const meta = STATUS_META[row.status];
   const tone = TONE[meta.tone];
@@ -176,6 +177,7 @@ export function OrderCard({
           </span>
           <span data-testid="order-value" className={`text-right text-sm tabular-nums [grid-area:value] lg:[grid-area:auto] ${row.total === null ? 'text-bambu-gray' : 'text-white'}`}>
             {row.total === null ? '–' : formatMoney(row.total, row.currency)}
+            {discounted && <s data-testid="order-list-value" className="block text-[11px] leading-tight text-bambu-gray">{formatMoney(discounted.gross, row.currency)}</s>}
           </span>
           <ChevronDown aria-hidden="true" className={`h-4 w-4 text-bambu-gray transition-transform [grid-area:chev] lg:[grid-area:auto] lg:justify-self-end ${open ? 'rotate-180' : ''}`} />
         </button>

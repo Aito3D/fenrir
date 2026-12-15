@@ -13337,6 +13337,8 @@ errors: {
       invoiced: 'fakturerad',
       priceDiffers: "Såld för {{order}} här, men produkten kostar {{zoho}} i Zoho i dag ({{diff}} per styck).",
       priceDiffersLabel: "Priset skiljer sig från Zoho",
+      beforeDiscount: "Före rabatt",
+      otherAdjustments: "Övriga justeringar",
     },
     pkg: {
       packed: '{{number}} · packat {{date}}',

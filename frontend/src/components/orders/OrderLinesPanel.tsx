@@ -17,7 +17,7 @@ import { OrderRefActions } from './OrderRefActions';
 import { OrderSidePanel } from './OrderSidePanel';
 import type { PhoneTab } from './OrderSidePanel';
 import { OrderTodoCheckRow, OrderTodoEditRows } from './OrderTodoBand';
-import { boxablePicklists, canPick, editTotal, packableUnits, panelGroups, parseDay, scanCheck, startEdit, waitingPackages } from './orderBoard';
+import { boxablePicklists, canPick, editTotal, orderDiscount, packableUnits, panelGroups, parseDay, scanCheck, startEdit, waitingPackages } from './orderBoard';
 import type { OrderCheck, OrderEdit, PanelGroup, ParcelEdit } from './orderBoard';
 import { EDIT_BTN, GROUP } from './orderLinesShared';
 import { TONE } from './orderStatus';
@@ -25,6 +25,7 @@ import { useHandOverPending, useOrderActions } from './useOrderActions';
 import { useOrderOutcomeToasts } from './useOrderOutcomeToasts';
 import { useScan } from './useScan';
 import { chime } from '../../utils/chime';
+import { formatMoney } from '../../utils/pricing';
 
 
 /** The expanded order: one table, split into what is left to prepare, what is
@@ -214,6 +215,9 @@ export function OrderLinesPanel({
     setEdit({ ...edit, gone: next });
   };
   const editingTotal = edit ? editTotal(row, edit) : null;
+  // An open edit shows its own running total.
+  const totals = edit ? null : orderDiscount(row);
+  const money = (n: number) => formatMoney(n, row.currency);
   // After a bar closes, focus goes back to the button that opened it (found again by `data-opens`).
   const root = useRef<HTMLDivElement>(null);
   const refocus = useRef<string | null>(null);
@@ -362,6 +366,22 @@ export function OrderLinesPanel({
           })}
         </table>
       </div>
+      {totals && (
+        <dl data-testid="order-totals" className="ml-auto mt-2 grid w-full max-w-72 grid-cols-[1fr_auto] gap-x-6 gap-y-1 border-t border-bambu-dark-tertiary pt-2 text-sm tabular-nums text-bambu-gray">
+          <dt>{t('orders.line.beforeDiscount')}</dt>
+          <dd className="text-right">{money(totals.gross)}</dd>
+          <dt className="text-bambu-green">{t('orders.newOrder.discount')}</dt>
+          <dd className="text-right text-bambu-green">−{money(totals.discount)}</dd>
+          {totals.other !== 0 && (
+            <>
+              <dt>{t('orders.line.otherAdjustments')}</dt>
+              <dd className="text-right">{money(totals.other)}</dd>
+            </>
+          )}
+          <dt className="font-semibold text-white">{t('orders.newOrder.total')}</dt>
+          <dd className="text-right text-base font-semibold text-white">{money(row.total ?? 0)}</dd>
+        </dl>
+      )}
       </div>
       <OrderSidePanel
         row={row}

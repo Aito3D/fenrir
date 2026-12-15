@@ -13280,6 +13280,8 @@ export default {
       invoiced: 'berechnet',
       priceDiffers: "Hier für {{order}} verkauft, das Produkt kostet in Zoho heute aber {{zoho}} ({{diff}} pro Stück).",
       priceDiffersLabel: "Preis weicht von Zoho ab",
+      beforeDiscount: "Vor Rabatt",
+      otherAdjustments: "Sonstige Anpassungen",
     },
     pkg: {
       packed: '{{number}} · verpackt {{date}}',

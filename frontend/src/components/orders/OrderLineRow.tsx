@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Check, Package, Trash2, Undo2 } from 'lucide-react';
 import type { OrderBoardLine } from '../../api/client';
-import { editedDiscount, editedRate, formatQty, lineTotal, shownDiscount } from './orderBoard';
+import { editedDiscount, editedRate, formatQty, lineNet, lineTotal, shownDiscount } from './orderBoard';
 import type { NewOrderDraftLine } from '../../hooks/useNewOrderDraft';
 import { getCurrencySymbol } from '../../utils/currency';
 import type { OrderCheck, OrderEdit, PanelGroup } from './orderBoard';
@@ -61,7 +61,6 @@ export function OrderLineRow({
   const short = todo && (line.state === 'backorder' || line.state === 'to_order');
   const editing = todo && edit;
   const gone = !!edit && todo && edit.gone.has(line.id);
-  // shortcut: Books' rate is before any line discount, so a discounted line shows its list price; read item_total if that matters.
   const priced = line.rate > 0;
   // An item Books prices at 0 has no catalogue price to differ from.
   const priceGap = priced && line.item_rate ? line.rate - line.item_rate : 0;
@@ -108,7 +107,6 @@ export function OrderLineRow({
             {line.sku && <span className="font-mono">{line.sku}</span>}
             {line.sku && priced && ' · '}
             {priced && <span className="tabular-nums">{formatMoney(line.rate, currency)}</span>}
-            {line.discount && <span className="tabular-nums text-bambu-green"> · −{shownDiscount(line.discount)}</span>}
           </div>
         )}
       </td>
@@ -249,7 +247,13 @@ export function OrderLineRow({
             {line.po_numbers.join(', ')} · +{formatQty(line.covered_by_po)}
           </span>
         )}
-        {priced && <span className="float-right pl-4 tabular-nums text-bambu-gray">{formatMoney(line.rate * qty, currency)}</span>}
+        {priced && (
+          <span data-testid="line-amount" className="float-right pl-4 text-right tabular-nums">
+            {line.discount && <span className="mr-2 rounded bg-bambu-green/15 px-1.5 py-0.5 text-[11px] font-semibold text-bambu-green">−{shownDiscount(line.discount)}</span>}
+            <span className="font-medium text-white">{formatMoney(lineNet(line, qty), currency)}</span>
+            {line.discount && <s className="block text-xs text-bambu-gray">{formatMoney(line.rate * qty, currency)}</s>}
+          </span>
+        )}
       </td>
       )}
     </tr>
