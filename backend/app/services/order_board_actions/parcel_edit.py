@@ -260,9 +260,11 @@ async def _rewrite_parcel(
     old: dict[str, float],
     new: dict[str, float],
     landed: list[str],
+    resume: dict | None = None,
 ) -> None:
     """The Books writes of a parcel edit, in an order that never shows a package row above its picklist row. Each
-    step is skipped when Books already shows its result; a step that ran is followed by a re-read."""
+    step is skipped when Books already shows its result; a step that ran is followed by a re-read. ``resume`` is the
+    marker of a delete whose package is already gone: only its picklist-down step is left."""
     package_id, picklist_id = package["package_id"], picklist["picklist_id"]
 
     def body(rows: list[dict]) -> dict:
@@ -273,13 +275,26 @@ async def _rewrite_parcel(
         await _write(salesorder_id, number, step, zoho_service.update_picklist(db, picklist_id, body(rows)))
         return await _picklist(db, order, picklist_id)
 
+    marker = resume
     if not new:
-        await _write(salesorder_id, number, "delete_package", zoho_service.delete_package(db, package_id))
-        landed.append("package")
-        await _unmark(db, package_id)  # no parcel left to finish an edit of
-        picklist = await _picklist(db, order, picklist_id)
+        if resume is None:
+            in_parcel = _boxed(package)
+            # Another parcel on the picklist: its down step follows the delete, so a marker says it is owed.
+            shared = any(
+                _num(r.get("quantity_packed")) - in_parcel.get(r.get("so_line_item_id") or "", 0.0) > 1e-9
+                for r in picklist.get("line_items") or []
+            )
+            if shared:
+                marker = {"old": old, "new": new, "picklist_id": picklist_id}
+                await _mark(db, package_id, marker)
+            await _write(salesorder_id, number, "delete_package", zoho_service.delete_package(db, package_id))
+            landed.append("package")
+            if not shared:
+                await _unmark(db, package_id)  # no parcel left to finish an edit of
+            picklist = await _picklist(db, order, picklist_id)
         if not any(_num(r.get("quantity_packed")) > 0 for r in picklist.get("line_items") or []):
             await _write(salesorder_id, number, "delete_picklist", zoho_service.delete_picklist(db, picklist_id))
+            await _unmark(db, package_id)
             return
         package = {}
     if any(q > old.get(line_id, 0.0) + 1e-9 for line_id, q in new.items()):  # A: picklist up
@@ -287,7 +302,8 @@ async def _rewrite_parcel(
         if not same:
             picklist = await update_picklist("picklist_up", rows)
     lowering = any(q > new.get(line_id, 0.0) + 1e-9 for line_id, q in old.items())
-    marker = await _marker(db, package_id) if new and lowering else None
+    if new and lowering:
+        marker = await _marker(db, package_id)
     if new and lowering and not (marker and _same(marker["old"], old) and _same(marker["new"], new)):
         marker = {"old": old, "new": new}
         await _mark(db, package_id, marker)
@@ -307,8 +323,7 @@ async def _rewrite_parcel(
         rows, same = _rows_at(picklist, down)
         if not same:
             await update_picklist("picklist_down", rows)
-        if new:
-            await _unmark(db, package_id)
+        await _unmark(db, package_id)
 
 
 async def _applied_despite_error(
@@ -341,6 +356,13 @@ async def _record_edit(db, salesorder_id, by, package, names, old, new) -> None:
     )
 
 
+async def _final_row(db: AsyncSession, salesorder_id: str) -> dict:
+    try:
+        return await _row(db, salesorder_id)
+    except OrderNotOnBoard:
+        return {}  # the edit took it off the board; the write is done
+
+
 async def edit_parcel(
     db: AsyncSession,
     salesorder_id: str,
@@ -360,25 +382,40 @@ async def edit_parcel(
         doc = await confirm_stored_copy(db, salesorder_id)
         number = doc.header.get("salesorder_number") or ""
         detail = await _reread(db, salesorder_id)
-        if detail.get("last_modified_time", "") != version:
+        resume = None
+        if not new and not any(p.get("package_id") == package_id for p in detail.get("packages") or []):
+            # A delete that landed and left its picklist-down step owed: the retry finishes that step.
+            resume = await _marker(db, package_id)
+            if resume is not None and (resume["new"] or not resume.get("picklist_id")):
+                resume = None
+        # The package delete moved the version: the retry of an owed delete (empty lines) is not out of date.
+        if detail.get("last_modified_time", "") != version and resume is None:
             raise OrderActionRefused("version")
         row = await _row(db, salesorder_id)
-        package, picklist, boxed, ceiling = await _parcel(db, salesorder_id, package_id, detail, row)
-        if not _same(boxed, old) and not _same(boxed, new):
-            raise OrderActionRefused("package_changed")
-        _within(new, ceiling, {line["id"] for line in row["lines"]})
-        if _same(old, new):
-            # No change asked: only a marked edit whose picklist step is still owed has something to finish.
-            marker = await _marker(db, package_id)
-            if marker is None or not _owed(marker, picklist, package, boxed, salesorder_id):
-                if marker is not None:
-                    await _unmark(db, package_id)  # done or out of date
-                raise OrderActionRefused("nothing_changed")
-            old, new = marker["old"], marker["new"]
+        if resume is not None:
+            package, old, new = {"package_id": package_id}, resume["old"], {}
+            try:
+                picklist = await _picklist(db, detail, resume["picklist_id"])
+            except OrderActionRefused:  # the picklist is gone too: Books shows the finished state
+                await _unmark(db, package_id)
+                return await _final_row(db, salesorder_id)
+        else:
+            package, picklist, boxed, ceiling = await _parcel(db, salesorder_id, package_id, detail, row)
+            if not _same(boxed, old) and not _same(boxed, new):
+                raise OrderActionRefused("package_changed")
+            _within(new, ceiling, {line["id"] for line in row["lines"]})
+            if _same(old, new):
+                # No change asked: only a marked edit whose picklist step is still owed has something to finish.
+                marker = await _marker(db, package_id)
+                if marker is None or not _owed(marker, picklist, package, boxed, salesorder_id):
+                    if marker is not None:
+                        await _unmark(db, package_id)  # done or out of date
+                    raise OrderActionRefused("nothing_changed")
+                old, new = marker["old"], marker["new"]
         landed: list[str] = []  # filled once Books has changed the package, the step that makes the edit real
         names = {line["id"]: line["name"] for line in row["lines"]}
         try:
-            await _rewrite_parcel(db, salesorder_id, number, detail, package, picklist, old, new, landed)
+            await _rewrite_parcel(db, salesorder_id, number, detail, package, picklist, old, new, landed, resume)
         except Exception as e:
             if not landed and await _applied_despite_error(db, e, package_id, package, new):
                 landed.append("package")
@@ -389,7 +426,4 @@ async def edit_parcel(
         if landed:
             await _record_edit(db, salesorder_id, by, package, names, old, new)
         await _best_effort_refresh(db, salesorder_id, number)
-    try:
-        return await _row(db, salesorder_id)
-    except OrderNotOnBoard:
-        return {}  # the edit took it off the board; the write is done
+    return await _final_row(db, salesorder_id)

@@ -337,6 +337,8 @@ async def _mirror_on_quote(
             )
             return "updated"
     except Exception as e:
+        if isinstance(e, ZohoRateLimited):
+            sync.open_rate_limit_window(e)  # the re-read after the save and the next pass wait out the throttle
         logger.warning(
             "Order board: mirroring order %s on quote %s failed (%s)",
             order.get("salesorder_number"),

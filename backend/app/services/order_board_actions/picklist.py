@@ -2,15 +2,14 @@
 
 from typing import Any
 
-from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.models.order_board_doc import OrderBoardDoc
 from backend.app.services import order_board_sync as sync
 from backend.app.services.order_board import picked_waiting
 from backend.app.services.order_board_actions._common import (
     OrderActionRefused,
     _best_effort_refresh,
+    _forget_prep_stamp,
     _lines,
     _log,
     _num,
@@ -27,7 +26,7 @@ from backend.app.services.order_board_actions._common import (
 )
 from backend.app.services.order_board_payment import _r
 from backend.app.services.revenue.dates import org_today
-from backend.app.services.zoho import ZohoUpstreamError, zoho_service
+from backend.app.services.zoho import ZohoAmbiguous, ZohoUnreachable, ZohoUpstreamError, zoho_service
 
 
 async def _pickable(
@@ -136,11 +135,20 @@ async def cancel_picklist(db: AsyncSession, salesorder_id: str, picklist_id: str
             raise OrderActionRefused("picklist_packed")
         try:
             await _write(salesorder_id, number, "delete_picklist", zoho_service.delete_picklist(db, picklist_id))
-        except ZohoUpstreamError:
-            await _best_effort_refresh(db, salesorder_id, number)  # a timeout can mean Books did delete it
-            raise
-        await db.execute(
-            delete(OrderBoardDoc).where(OrderBoardDoc.kind == "prep", OrderBoardDoc.zoho_id == salesorder_id)
-        )
+        except ZohoUpstreamError as e:
+            refreshed = await _best_effort_refresh(db, salesorder_id, number)  # a timeout can mean Books did delete it
+            if not (
+                refreshed
+                and isinstance(e, ZohoUnreachable | ZohoAmbiguous)
+                and not any(
+                    p.get("picklist_id") == picklist_id
+                    for p in (await _stored_order(db, salesorder_id)).get("picklists") or []
+                )
+            ):
+                raise
+            await _forget_prep_stamp(db, salesorder_id, number)
+            await _log(db, salesorder_id, "picklist.cancelled", by, picklist=picklist.get("picklist_number") or "")
+            return
+        await _forget_prep_stamp(db, salesorder_id, number)
         await _log(db, salesorder_id, "picklist.cancelled", by, picklist=picklist.get("picklist_number") or "")
         await _best_effort_refresh(db, salesorder_id, number)
