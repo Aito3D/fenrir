@@ -43,7 +43,7 @@ async def search_items(db: AsyncSession, query: str) -> list[dict]:
     asked; a barcode also by UPC and EAN, and those items come first."""
     local = await sync.search_catalog(db, query, SEARCH_LIMIT)
     if local is not None and (local or not _BARCODE.fullmatch(query)):
-        return [_hit(item) for item in local]
+        return [item_hit(item) for item in local]
     if sync.zoho_busy():
         raise sync.ZohoBusy(query)
     # Books matches search_text as one phrase ("petg jaune" misses "PETG Basic Jaune"): ask by the longest word,
@@ -60,12 +60,12 @@ async def search_items(db: AsyncSession, query: str) -> list[dict]:
     merged: dict[str, dict] = {}
     for item in [*coded, *found]:
         merged.setdefault(item.get("item_id") or "", item)
-    return [_hit(item) for item in merged.values() if not (item.get("product_type") or "").endswith("service")][
+    return [item_hit(item) for item in merged.values() if not (item.get("product_type") or "").endswith("service")][
         :SEARCH_LIMIT
     ]
 
 
-def _hit(item: dict) -> dict:
+def item_hit(item: dict) -> dict:
     return {
         "id": item.get("item_id") or "",
         "name": item.get("name") or "",

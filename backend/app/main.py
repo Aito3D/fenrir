@@ -104,6 +104,7 @@ from backend.app.api.routes import (
     spoolbuddy,
     spoolman,
     spoolman_inventory,
+    stock_adjustment,
     support,
     system,
     threedfp,
@@ -15316,6 +15317,7 @@ app.include_router(zoho.router, prefix=app_settings.api_prefix)
 app.include_router(heimdall.router, prefix=app_settings.api_prefix)
 app.include_router(order_board.router, prefix=app_settings.api_prefix)
 app.include_router(revenue.router, prefix=app_settings.api_prefix)
+app.include_router(stock_adjustment.router, prefix=app_settings.api_prefix)
 app.include_router(users.router, prefix=app_settings.api_prefix)
 app.include_router(groups.router, prefix=app_settings.api_prefix)
 app.include_router(
