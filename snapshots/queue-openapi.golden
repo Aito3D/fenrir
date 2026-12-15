@@ -465,6 +465,24 @@
      }
     },
     {
+     "description": "Filter by part of the job's label (#3847)",
+     "in": "query",
+     "name": "label",
+     "required": false,
+     "schema": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Filter by part of the job's label (#3847)",
+      "title": "Label"
+     }
+    },
+    {
      "in": "query",
      "name": "sort_by",
      "required": false,
@@ -559,6 +577,59 @@
     }
    ],
    "summary": "List Queue History",
+   "tags": [
+    "queue"
+   ]
+  },
+  "GET /api/v1/queue/todo": {
+   "description": "What the waiting queue needs a person for, grouped by printer (#3615).",
+   "operationId": "queue_todo_api_v1_queue_todo_get",
+   "parameters": [
+    {
+     "in": "header",
+     "name": "X-API-Key",
+     "required": false,
+     "schema": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "X-Api-Key"
+     }
+    }
+   ],
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/QueueTodoResponse"
+       }
+      }
+     },
+     "description": "Successful Response"
+    },
+    "422": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/HTTPValidationError"
+       }
+      }
+     },
+     "description": "Validation Error"
+    }
+   },
+   "security": [
+    {
+     "HTTPBearer": []
+    }
+   ],
+   "summary": "Queue Todo",
    "tags": [
     "queue"
    ]
@@ -1214,6 +1285,24 @@
      }
     },
     {
+     "description": "Filter by part of the job's label (#3847)",
+     "in": "query",
+     "name": "label",
+     "required": false,
+     "schema": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Filter by part of the job's label (#3847)",
+      "title": "Label"
+     }
+    },
+    {
      "in": "header",
      "name": "X-API-Key",
      "required": false,
@@ -1631,6 +1720,66 @@
     }
    ],
    "summary": "Start Queue Item",
+   "tags": [
+    "queue"
+   ]
+  },
+  "POST /api/v1/queue/{item_id}/start-now": {
+   "description": "End a job's queue preheat or heat soak and send it now (#3839).\n\nThe same rights as starting a job. 409 when the job is not heating (the\nstage just ended, or it never ran), so a late click changes nothing.",
+   "operationId": "start_queue_item_now_api_v1_queue__item_id__start_now_post",
+   "parameters": [
+    {
+     "in": "path",
+     "name": "item_id",
+     "required": true,
+     "schema": {
+      "title": "Item Id",
+      "type": "integer"
+     }
+    },
+    {
+     "in": "header",
+     "name": "X-API-Key",
+     "required": false,
+     "schema": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "X-Api-Key"
+     }
+    }
+   ],
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {}
+      }
+     },
+     "description": "Successful Response"
+    },
+    "422": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/HTTPValidationError"
+       }
+      }
+     },
+     "description": "Validation Error"
+    }
+   },
+   "security": [
+    {
+     "HTTPBearer": []
+    }
+   ],
+   "summary": "Start Queue Item Now",
    "tags": [
     "queue"
    ]
@@ -2390,21 +2539,6 @@
       }
      ],
      "title": "Project Id"
-    },
-    "status": {
-     "anyOf": [
-      {
-       "enum": [
-        "active",
-        "cancelled"
-       ],
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "title": "Status"
     }
    },
    "title": "PrintBatchUpdate",
@@ -2439,6 +2573,17 @@
       }
      ],
      "title": "Bed Levelling"
+    },
+    "clears_plate": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Clears Plate"
     },
     "confirm_outcome": {
      "anyOf": [
@@ -2504,8 +2649,21 @@
      "items": {
       "type": "integer"
      },
+     "maxItems": 500,
      "title": "Item Ids",
      "type": "array"
+    },
+    "label": {
+     "anyOf": [
+      {
+       "maxLength": 100,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Label"
     },
     "layer_inspect": {
      "anyOf": [
@@ -2830,6 +2988,17 @@
      "title": "Cleanup Library After Dispatch",
      "type": "boolean"
     },
+    "clears_plate": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Clears Plate"
+    },
     "confirm_outcome": {
      "default": false,
      "title": "Confirm Outcome",
@@ -2903,6 +3072,18 @@
      ],
      "title": "Insert Position"
     },
+    "label": {
+     "anyOf": [
+      {
+       "maxLength": 100,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Label"
+    },
     "layer_inspect": {
      "default": false,
      "title": "Layer Inspect",
@@ -2951,6 +3132,7 @@
     "plate_id": {
      "anyOf": [
       {
+       "minimum": 0.0,
        "type": "integer"
       },
       {
@@ -3283,6 +3465,11 @@
      "title": "Cleanup Library After Dispatch",
      "type": "boolean"
     },
+    "clears_plate": {
+     "default": false,
+     "title": "Clears Plate",
+     "type": "boolean"
+    },
     "color_substitutions": {
      "anyOf": [
       {
@@ -3442,6 +3629,14 @@
      "title": "Flow Cali",
      "type": "string"
     },
+    "gate_failed_models": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "title": "Gate Failed Models",
+     "type": "array"
+    },
     "gcode_injection": {
      "default": false,
      "title": "Gcode Injection",
@@ -3450,6 +3645,17 @@
     "id": {
      "title": "Id",
      "type": "integer"
+    },
+    "label": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Label"
     },
     "layer_height": {
      "anyOf": [
@@ -3578,6 +3784,18 @@
       }
      ],
      "title": "Preheat Chamber Target Override"
+    },
+    "preheat_note": {
+     "anyOf": [
+      {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Preheat Note"
     },
     "preheat_override": {
      "default": "inherit",
@@ -3909,6 +4127,17 @@
      ],
      "title": "Bed Levelling"
     },
+    "clears_plate": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Clears Plate"
+    },
     "confirm_outcome": {
      "anyOf": [
       {
@@ -3984,6 +4213,18 @@
      ],
      "title": "Gcode Injection"
     },
+    "label": {
+     "anyOf": [
+      {
+       "maxLength": 100,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Label"
+    },
     "layer_inspect": {
      "anyOf": [
       {
@@ -4053,6 +4294,7 @@
     "plate_id": {
      "anyOf": [
       {
+       "minimum": 1.0,
        "type": "integer"
       },
       {
@@ -4200,6 +4442,7 @@
      "items": {
       "$ref": "#/components/schemas/PrintQueueReorderItem"
      },
+     "maxItems": 1000,
      "title": "Items",
      "type": "array"
     }
@@ -4217,6 +4460,7 @@
      "type": "integer"
     },
     "position": {
+     "minimum": 1.0,
      "title": "Position",
      "type": "integer"
     }
@@ -4226,6 +4470,284 @@
     "position"
    ],
    "title": "PrintQueueReorderItem",
+   "type": "object"
+  },
+  "QueueTodoEntry": {
+   "properties": {
+    "detail": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Detail"
+    },
+    "filaments": {
+     "default": [],
+     "items": {
+      "$ref": "#/components/schemas/QueueTodoFilament"
+     },
+     "title": "Filaments",
+     "type": "array"
+    },
+    "jobs": {
+     "items": {
+      "$ref": "#/components/schemas/QueueTodoJob"
+     },
+     "title": "Jobs",
+     "type": "array"
+    },
+    "kind": {
+     "enum": [
+      "plate_clear",
+      "plate_changer_empty",
+      "load_filament",
+      "start_staged",
+      "sensor_interlock",
+      "power_on_failed",
+      "restore_file"
+     ],
+     "title": "Kind",
+     "type": "string"
+    },
+    "plate_capacity": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Plate Capacity"
+    },
+    "printers": {
+     "default": [],
+     "items": {
+      "$ref": "#/components/schemas/QueueTodoPrinter"
+     },
+     "title": "Printers",
+     "type": "array"
+    }
+   },
+   "required": [
+    "kind",
+    "jobs"
+   ],
+   "title": "QueueTodoEntry",
+   "type": "object"
+  },
+  "QueueTodoFilament": {
+   "description": "One filament a waiting job needs loaded (#3615). ``color`` is \"#RRGGBB\" or empty.",
+   "properties": {
+    "color": {
+     "default": "",
+     "title": "Color",
+     "type": "string"
+    },
+    "color_name": {
+     "default": "",
+     "title": "Color Name",
+     "type": "string"
+    },
+    "no_stock": {
+     "default": false,
+     "title": "No Stock",
+     "type": "boolean"
+    },
+    "nozzle": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Nozzle"
+    },
+    "required_grams": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Required Grams"
+    },
+    "short": {
+     "default": false,
+     "title": "Short",
+     "type": "boolean"
+    },
+    "short_trays": {
+     "default": [],
+     "items": {
+      "$ref": "#/components/schemas/QueueTodoShortTray"
+     },
+     "title": "Short Trays",
+     "type": "array"
+    },
+    "type": {
+     "title": "Type",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type"
+   ],
+   "title": "QueueTodoFilament",
+   "type": "object"
+  },
+  "QueueTodoGroup": {
+   "properties": {
+    "entries": {
+     "items": {
+      "$ref": "#/components/schemas/QueueTodoEntry"
+     },
+     "title": "Entries",
+     "type": "array"
+    },
+    "printer_id": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Printer Id"
+    },
+    "printer_model": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Printer Model"
+    },
+    "printer_name": {
+     "title": "Printer Name",
+     "type": "string"
+    },
+    "target_model": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Target Model"
+    }
+   },
+   "required": [
+    "printer_name",
+    "entries"
+   ],
+   "title": "QueueTodoGroup",
+   "type": "object"
+  },
+  "QueueTodoJob": {
+   "properties": {
+    "can_start": {
+     "default": false,
+     "title": "Can Start",
+     "type": "boolean"
+    },
+    "id": {
+     "title": "Id",
+     "type": "integer"
+    },
+    "name": {
+     "title": "Name",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "name"
+   ],
+   "title": "QueueTodoJob",
+   "type": "object"
+  },
+  "QueueTodoPrinter": {
+   "properties": {
+    "id": {
+     "title": "Id",
+     "type": "integer"
+    },
+    "name": {
+     "title": "Name",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "name"
+   ],
+   "title": "QueueTodoPrinter",
+   "type": "object"
+  },
+  "QueueTodoResponse": {
+   "properties": {
+    "count": {
+     "title": "Count",
+     "type": "integer"
+    },
+    "groups": {
+     "items": {
+      "$ref": "#/components/schemas/QueueTodoGroup"
+     },
+     "title": "Groups",
+     "type": "array"
+    }
+   },
+   "required": [
+    "count",
+    "groups"
+   ],
+   "title": "QueueTodoResponse",
+   "type": "object"
+  },
+  "QueueTodoShortTray": {
+   "description": "The tray of a spool that holds too little for the job (#3137).",
+   "properties": {
+    "ams_id": {
+     "title": "Ams Id",
+     "type": "integer"
+    },
+    "remaining_grams": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Remaining Grams"
+    },
+    "tray_id": {
+     "title": "Tray Id",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "ams_id",
+    "tray_id"
+   ],
+   "title": "QueueTodoShortTray",
    "type": "object"
   },
   "QueueVariantCreate": {
@@ -4244,6 +4766,17 @@
       }
      ],
      "title": "Ams Mapping"
+    },
+    "clears_plate": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Clears Plate"
     },
     "filament_overrides": {
      "anyOf": [
@@ -4324,6 +4857,31 @@
   "QueueVariantSummary": {
    "description": "One candidate on a cross-model queue item, for display (#671).",
    "properties": {
+    "clears_plate": {
+     "default": false,
+     "title": "Clears Plate",
+     "type": "boolean"
+    },
+    "filament_overrides": {
+     "anyOf": [
+      {
+       "items": {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Filament Overrides"
+    },
+    "file_available": {
+     "default": true,
+     "title": "File Available",
+     "type": "boolean"
+    },
     "filename": {
      "title": "Filename",
      "type": "string"
@@ -4332,9 +4890,45 @@
      "title": "Library File Id",
      "type": "integer"
     },
+    "plate_id": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Plate Id"
+    },
     "position": {
      "title": "Position",
      "type": "integer"
+    },
+    "print_time_seconds": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Print Time Seconds"
+    },
+    "required_filament_types": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Required Filament Types"
     },
     "target_model": {
      "title": "Target Model",

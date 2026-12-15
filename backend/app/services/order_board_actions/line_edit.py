@@ -285,6 +285,12 @@ async def _mirror_on_quote(
         # The quote's own writer lock, as every quote action takes: a quote being edited or accepted right now is
         # busy (OrderBusy), which answers "failed" below, and saving the order again retries the copy.
         with writing(estimate_id):
+            mirrored = [
+                line.get("item_id") for line in sent if line.get("line_item_id") in live or "line_item_id" not in line
+            ]
+            # one quote line per item: two order lines of an item cannot be copied faithfully
+            if len(set(mirrored)) != len(mirrored):
+                return "skipped"
             if estimate_id in await _aito_quote_ids(db):  # an Aito card owns it and writes its own lines
                 return "skipped"
             estimate = await zoho_service.get_estimate(db, estimate_id)
@@ -337,6 +343,8 @@ async def _mirror_on_quote(
             )
             return "updated"
     except Exception as e:
+        if isinstance(e, ZohoRateLimited):
+            sync.open_rate_limit_window(e)  # the re-read after the save and the next pass wait out the throttle
         logger.warning(
             "Order board: mirroring order %s on quote %s failed (%s)",
             order.get("salesorder_number"),

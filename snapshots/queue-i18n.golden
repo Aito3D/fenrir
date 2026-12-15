@@ -1,7 +1,7 @@
 ### exit: 0
 ### stdout:
 locale files (16): de.ts en.ts es.ts fr.ts it.ts ja.ts ko.ts nl.ts pl.ts pt-BR.ts ru.ts sv.ts tr.ts uk.ts zh-CN.ts zh-TW.ts
---- en keys (319)
+--- en keys (343)
 queue.actions.duplicate
 queue.actions.requeue
 queue.actions.startPrint
@@ -10,8 +10,14 @@ queue.activeBatches
 queue.addedBy
 queue.adding
 queue.addingProgress
+queue.alternative
+queue.alternativeHint
 queue.badges.autoPowerOff
 queue.badges.awaitingReview
+queue.badges.clearsPlate
+queue.badges.clearsPlatePartial
+queue.badges.clearsPlatePartialTitle
+queue.badges.clearsPlateTitle
 queue.badges.confirmOutcome
 queue.badges.confirmOutcomeTitle
 queue.badges.gcodeInjection
@@ -66,6 +72,8 @@ queue.bulkEdit.applyChanges
 queue.bulkEdit.autoPowerOff
 queue.bulkEdit.bedLevelling
 queue.bulkEdit.cancelSelected
+queue.bulkEdit.clearsPlate
+queue.bulkEdit.clearsPlateHint
 queue.bulkEdit.confirmOutcome
 queue.bulkEdit.description
 queue.bulkEdit.deselectAll
@@ -74,6 +82,8 @@ queue.bulkEdit.duplicateSelected
 queue.bulkEdit.editSelected
 queue.bulkEdit.flowCalibration
 queue.bulkEdit.gcodeInjection
+queue.bulkEdit.labelClear
+queue.bulkEdit.labelSet
 queue.bulkEdit.layerInspection
 queue.bulkEdit.noChange
 queue.bulkEdit.nozzleOffsetCali
@@ -117,6 +127,7 @@ queue.dragGhost.multiCount
 queue.dragToReorder
 queue.editQueueItem
 queue.empty.description
+queue.empty.noMatch
 queue.empty.title
 queue.emptyQueue
 queue.filamentMissing.confirmIntro
@@ -132,6 +143,7 @@ queue.filter.allLocations
 queue.filter.allPrinters
 queue.filter.allStatus
 queue.filter.any
+queue.filter.label
 queue.filter.unassigned
 queue.history.emptyDescription
 queue.history.emptyTitle
@@ -168,6 +180,10 @@ queue.plateQuantityTotal_one
 queue.plateQuantityTotal_other
 queue.plateSelectionRequired
 queue.position
+queue.preheat.noteMaxWait
+queue.preheat.noteMaxWaitBed
+queue.preheat.onPrinter
+queue.preheat.soakOnPrinter
 queue.printQueued
 queue.printQueuedWillStartWhenIdle
 queue.printingInProgress
@@ -201,6 +217,7 @@ queue.sort.ascendingOldest
 queue.sort.byDate
 queue.sort.byName
 queue.sort.byPosition
+queue.sort.byPrintTime
 queue.sort.byPrinter
 queue.sort.bySchedule
 queue.sort.descendingNewest
@@ -208,8 +225,10 @@ queue.startNow
 queue.status.cancelled
 queue.status.completed
 queue.status.failed
+queue.status.heatSoak
 queue.status.paused
 queue.status.pending
+queue.status.preheating
 queue.status.printing
 queue.status.skipped
 queue.status.slice_failed
@@ -226,12 +245,15 @@ queue.tabs.history
 queue.tabs.pipelines
 queue.tabs.queue
 queue.tabs.timeline
+queue.time.eta
 queue.time.etaIfStartedNow
 queue.time.inHours
 queue.time.inMinutes
 queue.time.lessThanMinute
 queue.time.now
 queue.time.overdue
+queue.time.perModel
+queue.time.upTo
 queue.time.whenFree
 queue.timeline.allDoneBy
 queue.timeline.card.batch
@@ -281,9 +303,11 @@ queue.timeline.time.hoursMinutesLeft
 queue.timeline.time.minutesLeft
 queue.timeline.timelineView
 queue.timeline.unassigned
-queue.timeline.window.back12h
-queue.timeline.window.forward12h
+queue.timeline.window.back
+queue.timeline.window.forward
+queue.timeline.window.hours
 queue.timeline.window.now
+queue.timeline.window.zoom
 queue.title
 queue.toast.batchCreateFailed
 queue.toast.batchCreated
@@ -322,22 +346,22 @@ queue.waiting.hasPriority
 queue.waiting.noMatch
 queue.waiting.priorityIn
 --- per locale
-de.ts keys=319 values-sha256=6207fcfff3f592c4 missing=[] extra=[]
-en.ts keys=319 values-sha256=20ea166c062ce966 missing=[] extra=[]
-es.ts keys=319 values-sha256=67ea8df91b9d7106 missing=[] extra=[]
-fr.ts keys=319 values-sha256=e91587b96a0d08af missing=[] extra=[]
-it.ts keys=319 values-sha256=9b61f423e3cf361a missing=[] extra=[]
-ja.ts keys=319 values-sha256=b8d9069e035be07e missing=[] extra=[]
-ko.ts keys=319 values-sha256=97c6ee27366b6bae missing=[] extra=[]
-nl.ts keys=319 values-sha256=65e359bc5f6436a7 missing=[] extra=[]
-pl.ts keys=319 values-sha256=501f510203f8b2d6 missing=[] extra=[]
-pt-BR.ts keys=319 values-sha256=e6bf778a937b440e missing=[] extra=[]
-ru.ts keys=319 values-sha256=f663decacd89fa78 missing=[] extra=[]
-sv.ts keys=319 values-sha256=798fbcedd2543fe2 missing=[] extra=[]
-tr.ts keys=319 values-sha256=ed297ff4299d98bc missing=[] extra=[]
-uk.ts keys=319 values-sha256=0906ff77ecbdae23 missing=[] extra=[]
-zh-CN.ts keys=319 values-sha256=ea9225a8ddc76852 missing=[] extra=[]
-zh-TW.ts keys=319 values-sha256=ef7a8db30748f039 missing=[] extra=[]
+de.ts keys=343 values-sha256=236599d1f4e9a419 missing=[] extra=[]
+en.ts keys=343 values-sha256=095aff9275161208 missing=[] extra=[]
+es.ts keys=343 values-sha256=ac5aed3e25e139fc missing=[] extra=[]
+fr.ts keys=343 values-sha256=dc6547116f58766d missing=[] extra=[]
+it.ts keys=343 values-sha256=ab2d2d8410c502fd missing=[] extra=[]
+ja.ts keys=343 values-sha256=68e37c9503b75118 missing=[] extra=[]
+ko.ts keys=343 values-sha256=2f370ef3f7e27109 missing=[] extra=[]
+nl.ts keys=343 values-sha256=5e615a477cf7257e missing=[] extra=[]
+pl.ts keys=343 values-sha256=f2748124686635c9 missing=[] extra=[]
+pt-BR.ts keys=343 values-sha256=10fd53cbf464dd83 missing=[] extra=[]
+ru.ts keys=343 values-sha256=edfa49db442e9d1b missing=[] extra=[]
+sv.ts keys=343 values-sha256=5fa081c4e1f7e85f missing=[] extra=[]
+tr.ts keys=343 values-sha256=ff2b3bbf023f00e7 missing=[] extra=[]
+uk.ts keys=343 values-sha256=36dfd99ba6fdeb03 missing=[] extra=[]
+zh-CN.ts keys=343 values-sha256=ecf9f29ddcab5f71 missing=[] extra=[]
+zh-TW.ts keys=343 values-sha256=43491c992e661cc5 missing=[] extra=[]
 
 ### stderr:
 

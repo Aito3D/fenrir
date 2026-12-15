@@ -25,6 +25,7 @@
   "calculator:read",
   "calculator:update",
   "camera:view",
+  "camera:view_own",
   "cloud:auth",
   "cost_centers:create",
   "cost_centers:modify",
@@ -174,7 +175,8 @@
    "calculator:update"
   ],
   "Camera": [
-   "camera:view"
+   "camera:view",
+   "camera:view_own"
   ],
   "Cloud": [
    "cloud:auth",
@@ -403,6 +405,7 @@
     "smart_plugs:delete",
     "smart_plugs:control",
     "camera:view",
+    "camera:view_own",
     "maintenance:read",
     "maintenance:create",
     "maintenance:update",

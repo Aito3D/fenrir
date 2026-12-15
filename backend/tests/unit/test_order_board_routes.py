@@ -1166,3 +1166,31 @@ async def test_a_refused_contact_edit_records_nothing(async_client, tokens, db_s
         await db_session.execute(select(OrderBoardEvent).where(OrderBoardEvent.kind == "contact.edited"))
     ).scalars()
     assert list(events) == []
+
+
+@pytest.mark.asyncio
+async def test_cancel_picklist_returns_the_board_and_stamps_the_user(async_client, tokens, monkeypatch):
+    from backend.app.services import order_board_actions as actions
+
+    seen = {}
+
+    async def fake(db, salesorder_id, picklist_id, by=None):
+        seen["args"] = (salesorder_id, picklist_id, by)
+
+    monkeypatch.setattr(actions, "cancel_picklist", fake)
+    r = await async_client.delete(f"{BASE}/orders/so1/picklists/pl1", headers=tokens["both"])
+    assert r.status_code == 200
+    assert list(r.json()) == ["board"] and "rows" in r.json()["board"]
+    assert seen["args"][:2] == ("so1", "pl1") and seen["args"][2]
+
+
+@pytest.mark.asyncio
+async def test_cancel_picklist_refusal_maps_to_400(async_client, tokens, monkeypatch):
+    from backend.app.services import order_board_actions as actions
+
+    async def boom(*a, **k):
+        raise actions.OrderActionRefused("picklist_packed")
+
+    monkeypatch.setattr(actions, "cancel_picklist", boom)
+    r = await async_client.delete(f"{BASE}/orders/so1/picklists/pl1", headers=tokens["both"])
+    assert r.status_code == 400 and r.json()["detail"] == "picklist_packed"

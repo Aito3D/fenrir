@@ -425,6 +425,76 @@ async def test_cancel_picklist_is_refused_once_a_parcel_holds_its_units(db_sessi
 
 
 @pytest.mark.asyncio
+async def test_cancel_picklist_is_refused_when_it_also_holds_another_orders_lines(db_session, parcels):
+    await _board(db_session, parcels, order(1, qty=2))
+    picklist = await actions.create_picklist(db_session, "so1", {"l1": 2})
+    parcels.picklists[picklist["id"]]["line_items"][0]["salesorder_id"] = "so2"
+    writes = len(parcels.steps)
+    with pytest.raises(actions.OrderActionRefused, match="picklist_shared"):
+        await actions.cancel_picklist(db_session, "so1", picklist["id"])
+    assert len(parcels.steps) == writes
+    assert not any(step[0] == "delete_picklist" for step in parcels.steps)
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_picklist_timeout_refreshes_once_and_keeps_stamp_and_log(db_session, parcels, monkeypatch):
+    await _board(db_session, parcels, order(1, qty=2))
+    picklist = await actions.create_picklist(db_session, "so1", {"l1": 2})
+    await actions.stamp_print(db_session, "so1", "paul", picklist["number"])
+
+    async def timeout(db, picklist_id):
+        raise ZohoUpstreamError("timeout")
+
+    monkeypatch.setattr(zoho_service, "delete_picklist", timeout)
+    reads = parcels.calls["detail"]
+    with pytest.raises(ZohoUpstreamError, match="timeout"):
+        await actions.cancel_picklist(db_session, "so1", picklist["id"], by="paul")
+    # stored-copy check and re-read before the write, then the best-effort refresh
+    assert parcels.calls["detail"] == reads + 3
+    assert (await sync.read_board(db_session))["rows"][0]["prep"]
+    assert "picklist.cancelled" not in [e.kind for e in await events_of(db_session, "so1")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [ZohoUnreachable("timeout"), ZohoAmbiguous("late")])
+async def test_a_cancel_picklist_timeout_after_books_deleted_it_counts_as_done(db_session, parcels, monkeypatch, error):
+    await _board(db_session, parcels, order(1, qty=2))
+    picklist = await actions.create_picklist(db_session, "so1", {"l1": 2})
+    await actions.stamp_print(db_session, "so1", "paul", picklist["number"])
+    real_delete = zoho_service.delete_picklist
+
+    async def applied_then_late(db, picklist_id):
+        await real_delete(db, picklist_id)
+        raise error
+
+    monkeypatch.setattr(zoho_service, "delete_picklist", applied_then_late)
+    await actions.cancel_picklist(db_session, "so1", picklist["id"], by="paul")
+    assert not (await sync.read_board(db_session))["rows"][0]["prep"]
+    assert "picklist.cancelled" in [e.kind for e in await events_of(db_session, "so1")]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_stamp_delete_after_a_books_picklist_delete_is_not_an_error(
+    db_session, parcels, monkeypatch, caplog
+):
+    await _board(db_session, parcels, order(1, qty=2))
+    picklist = await actions.create_picklist(db_session, "so1", {"l1": 2})
+    await actions.stamp_print(db_session, "so1", "paul", picklist["number"])
+    real_execute = db_session.execute
+
+    async def execute(stmt, *a, **kw):
+        if str(stmt).startswith("DELETE"):
+            raise OperationalError("DELETE", {}, Exception("database is locked"))
+        return await real_execute(stmt, *a, **kw)
+
+    monkeypatch.setattr(db_session, "execute", execute)
+    with caplog.at_level("WARNING"):
+        await actions.cancel_picklist(db_session, "so1", picklist["id"], by="paul")
+    assert "OperationalError" in caplog.text
+    assert "picklist.cancelled" in [e.kind for e in await events_of(db_session, "so1")]
+
+
+@pytest.mark.asyncio
 async def test_a_forced_line_ignores_the_shelf(db_session, parcels):
     parcels.stock["A"] = 0
     await _board(db_session, parcels, order(1, qty=2))
@@ -4162,3 +4232,376 @@ async def test_apply_credit_to_an_unlisted_invoice_is_refused(db_session, books,
     with pytest.raises(actions.OrderActionRefused) as refused:
         await actions.apply_credit(db_session, "so1", "inv-9")
     assert refused.value.args[0] == "unknown_invoice"
+
+
+@pytest.mark.asyncio
+async def test_a_line_discount_on_a_whole_order_discount_refuses_but_item_level_is_accepted(db_session, lines_edit):
+    doc = _edit_order()
+    doc["discount_type"] = "entity_level"
+    await _board(db_session, lines_edit, doc)
+    edit = [{"line_id": "l1", "quantity": 2}, {"line_id": "l2", "quantity": 1, "discount": "10%"}]
+    with pytest.raises(actions.OrderActionRefused, match="bad_discount"):
+        await actions.edit_lines(db_session, "so1", VERSION, edit)
+    assert "lines" not in lines_edit.bodies
+    lines_edit.orders["so1"]["discount_type"] = "item_level"
+    await actions.edit_lines(db_session, "so1", VERSION, edit)
+    assert lines_edit.bodies["lines"]["discount_type"] == "item_level"
+
+
+# --- A parcel delete whose picklist-down step failed after the package went --------------------------------------
+
+
+def _shared(zoho):
+    return _packed(zoho, qty=5, picked=5, parcels_=(("p1", 2), ("p2", 3)))
+
+
+@pytest.mark.asyncio
+async def test_a_shared_picklist_delete_writes_package_then_picklist_down(db_session, parcels):
+    await _board(db_session, parcels, _shared(parcels))
+    await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert _labels(parcels) == ["delete_package", "picklist"]
+    assert parcels.picklists["pl1"]["line_items"][0]["quantity_picked"] == 3
+    assert await _marker_rows(db_session) == []
+
+
+@pytest.mark.asyncio
+async def test_retrying_a_delete_whose_picklist_step_failed_finishes_it(db_session, parcels):
+    await _board(db_session, parcels, _shared(parcels))
+    parcels.fail_step = "picklist"
+    with pytest.raises(ZohoUpstreamError):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert _labels(parcels) == ["delete_package"] and "p1" not in parcels.packages
+    assert parcels.picklists["pl1"]["line_items"][0]["quantity_picked"] == 5
+    assert await _marker_rows(db_session) == ["p1"]
+    parcels.steps.clear()
+    version = (await actions.package_content(db_session, "so1", "p2"))["version"]
+    await actions.edit_parcel(db_session, "so1", "p1", version, {"l1": 2}, {})  # the same request again
+    assert _labels(parcels) == ["picklist"]
+    assert parcels.picklists["pl1"]["line_items"][0]["quantity_picked"] == 3
+    assert await _marker_rows(db_session) == []
+    assert [e.kind for e in await events_of(db_session, "so1")] == ["package.edited"]  # logged once
+    version = (await actions.package_content(db_session, "so1", "p2"))["version"]
+    with pytest.raises(actions.OrderActionRefused, match="unknown_package"):  # nothing owed any more
+        await actions.edit_parcel(db_session, "so1", "p1", version, {"l1": 2}, {})
+
+
+@pytest.mark.asyncio
+async def test_retrying_a_delete_whose_picklist_step_went_through_behind_a_timeout(db_session, parcels, monkeypatch):
+    await _board(db_session, parcels, _shared(parcels))
+    real = zoho_service.update_picklist
+    _applied_then_fail(monkeypatch, "update_picklist", ZohoUnreachable)
+    with pytest.raises(ZohoUnreachable):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert parcels.picklists["pl1"]["line_items"][0]["quantity_picked"] == 3
+    monkeypatch.setattr(zoho_service, "update_picklist", real)
+    parcels.steps.clear()
+    version = (await actions.package_content(db_session, "so1", "p2"))["version"]
+    await actions.edit_parcel(db_session, "so1", "p1", version, {"l1": 2}, {})
+    assert parcels.steps == []  # Books already shows the step: not taken twice
+    assert parcels.picklists["pl1"]["line_items"][0]["quantity_picked"] == 3
+    assert await _marker_rows(db_session) == []
+
+
+@pytest.mark.asyncio
+async def test_a_package_never_on_the_order_is_still_unknown_after_a_delete(db_session, parcels):
+    await _board(db_session, parcels, _shared(parcels))
+    with pytest.raises(actions.OrderActionRefused, match="unknown_package"):
+        await actions.edit_parcel(db_session, "so1", "nope", VERSION, {"l1": 2}, {})
+    assert parcels.steps == []
+
+
+@pytest.mark.asyncio
+async def test_a_lowering_marker_of_a_package_gone_from_books_does_not_resume_a_delete(db_session, parcels):
+    await _board(db_session, parcels, _shared(parcels))
+    parcels.fail_step = "picklist"
+    with pytest.raises(ZohoUpstreamError):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {"l1": 1})
+    await zoho_service.delete_package(None, "p1")  # removed in Books by someone else
+    parcels.steps.clear()
+    with pytest.raises(actions.OrderActionRefused, match="unknown_package"):
+        await actions.edit_parcel(db_session, "so1", "p1", parcels.orders["so1"]["last_modified_time"], {"l1": 1}, {})
+    assert parcels.steps == []
+
+
+def _quote_mirror_setup(monkeypatch, lines_edit, *, read_error=None, write_error=None):
+    """An order on quote est1 whose quote read / write raises; returns the Books order reads made after the save."""
+    monkeypatch.setattr(sync_common, "_rate_limited_until", 0.0)  # restored at teardown: no leak across tests
+    doc = _edit_order()
+    doc["estimate_id"] = "est1"
+    quote_lines = [
+        {"line_item_id": f"q-{raw['line_item_id']}", "item_id": raw["item_id"], "rate": raw["rate"], "quantity": 9}
+        for raw in doc["line_items"]
+        if raw.get("item_id")
+    ]
+    order_reads = []
+
+    async def get_estimate(db, estimate_id):
+        if read_error:
+            raise read_error
+        return {"is_inclusive_tax": True, "discount_type": "item_level", "line_items": quote_lines}
+
+    async def update_estimate_lines(db, estimate_id, lines, **kw):
+        raise write_error
+
+    real_get = zoho_service.get_salesorder
+
+    async def get_salesorder(db, salesorder_id):
+        order_reads.append(salesorder_id)
+        return await real_get(db, salesorder_id)
+
+    monkeypatch.setattr(zoho_service, "get_estimate", get_estimate)
+    monkeypatch.setattr(zoho_service, "update_estimate_lines", update_estimate_lines)
+    monkeypatch.setattr(zoho_service, "get_salesorder", get_salesorder)
+    return doc, order_reads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["read", "write"])
+async def test_a_throttled_quote_copy_opens_the_window_and_the_re_read_waits(
+    db_session, lines_edit, monkeypatch, where
+):
+    errors = {"read_error": _rate_limited()} if where == "read" else {"write_error": _rate_limited()}
+    doc, order_reads = _quote_mirror_setup(monkeypatch, lines_edit, **errors)
+    await _board(db_session, lines_edit, doc)
+    order_reads.clear()
+    row = await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    assert row["_quote"] == "failed" and "lines" in lines_edit.bodies  # the order itself is saved
+    _assert_window_open()
+    assert order_reads == ["so1"]  # only the edit's own read before the save: none after, inside the back-off
+
+
+@pytest.mark.asyncio
+async def test_another_quote_copy_failure_leaves_the_window_closed(db_session, lines_edit, monkeypatch):
+    doc, order_reads = _quote_mirror_setup(monkeypatch, lines_edit, write_error=ZohoUpstreamError("down"))
+    await _board(db_session, lines_edit, doc)
+    order_reads.clear()
+    row = await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    assert row["_quote"] == "failed"
+    assert sync_common._rate_limited_until == 0.0
+    assert order_reads == ["so1", "so1"]  # the edit's own read, then the re-read after the save as before
+
+
+# --- The retry of an owed parcel delete is not "out of date" when the delete itself moved the version ------------
+
+
+@pytest.mark.asyncio
+async def test_the_same_delete_request_with_its_stale_version_finishes_an_owed_picklist_step(db_session, parcels):
+    await _board(db_session, parcels, _shared(parcels))
+    parcels.fail_step = "picklist"
+    with pytest.raises(ZohoUpstreamError):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert parcels.orders["so1"]["last_modified_time"] != VERSION  # the package delete moved it
+    parcels.steps.clear()
+    await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})  # same request, same stale version
+    assert _labels(parcels) == ["picklist"]
+    assert parcels.picklists["pl1"]["line_items"][0]["quantity_picked"] == 3
+    assert await _marker_rows(db_session) == []
+
+
+@pytest.mark.asyncio
+async def test_a_stale_version_on_a_non_empty_edit_of_a_gone_package_with_a_delete_marker_is_still_version(
+    db_session, parcels
+):
+    await _board(db_session, parcels, _shared(parcels))
+    parcels.fail_step = "picklist"
+    with pytest.raises(ZohoUpstreamError):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    parcels.steps.clear()
+    with pytest.raises(actions.OrderActionRefused, match="version"):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {"l1": 1})
+    assert parcels.steps == [] and await _marker_rows(db_session) == ["p1"]
+
+
+@pytest.mark.asyncio
+async def test_a_current_version_non_empty_edit_of_a_gone_package_with_a_delete_marker_is_unknown_package(
+    db_session, parcels
+):
+    await _board(db_session, parcels, _shared(parcels))
+    parcels.fail_step = "picklist"
+    with pytest.raises(ZohoUpstreamError):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    parcels.steps.clear()
+    current = parcels.orders["so1"]["last_modified_time"]
+    with pytest.raises(actions.OrderActionRefused, match="unknown_package"):
+        await actions.edit_parcel(db_session, "so1", "p1", current, {"l1": 2}, {"l1": 1})
+    assert parcels.steps == [] and await _marker_rows(db_session) == ["p1"]
+
+
+@pytest.mark.asyncio
+async def test_a_stale_version_on_a_gone_package_without_a_marker_is_still_version(db_session, parcels):
+    await _board(db_session, parcels, _shared(parcels))
+    await zoho_service.delete_package(None, "p1")  # gone, and no delete of ours owes anything
+    parcels.steps.clear()
+    with pytest.raises(actions.OrderActionRefused, match="version"):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert parcels.steps == []
+
+
+@pytest.mark.asyncio
+async def test_a_stale_version_on_an_ordinary_edit_is_still_version(db_session, parcels):
+    await _board(db_session, parcels, _shared(parcels))
+    with pytest.raises(actions.OrderActionRefused, match="version"):
+        await actions.edit_parcel(db_session, "so1", "p1", "2026-01-01T00:00:00-1000", {"l1": 2}, {"l1": 1})
+    assert parcels.steps == []
+
+
+# --- A repeated parcel delete finishes whatever step is owed (user-approved 2026-12-15) --------------------------
+
+
+def _other_parcel_goes_with_ours(monkeypatch):
+    """Books drops parcel p2 right after our package delete, so the picklist has nothing packed left to re-read."""
+    real = zoho_service.delete_package
+
+    async def delete_both(db, package_id):
+        await real(db, package_id)
+        await real(db, "p2")
+
+    monkeypatch.setattr(zoho_service, "delete_package", delete_both)
+    return real
+
+
+@pytest.mark.asyncio
+async def test_a_delete_whose_package_step_timed_out_but_applied_is_finished_by_the_retry(
+    db_session, parcels, monkeypatch
+):
+    await _board(db_session, parcels, _shared(parcels))
+    real = zoho_service.delete_package
+    _applied_then_fail(monkeypatch, "delete_package", ZohoUnreachable)
+    with pytest.raises(ZohoUnreachable):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert _labels(parcels) == ["delete_package"] and "p1" not in parcels.packages
+    assert await _marker_rows(db_session) == ["p1"]
+    monkeypatch.setattr(zoho_service, "delete_package", real)
+    parcels.steps.clear()
+    await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert _labels(parcels) == ["picklist"]
+    assert parcels.picklists["pl1"]["line_items"][0]["quantity_picked"] == 3
+    assert await _marker_rows(db_session) == []
+
+
+@pytest.mark.asyncio
+async def test_a_delete_whose_picklist_re_read_failed_is_finished_by_the_retry(db_session, parcels, monkeypatch):
+    await _board(db_session, parcels, _shared(parcels))
+    real_get, real_delete = zoho_service.get_picklist, zoho_service.delete_package
+    armed = []
+
+    async def delete_then_arm(db, package_id):
+        await real_delete(db, package_id)
+        armed.append(True)
+
+    async def get_failing_once(db, picklist_id):
+        if armed:
+            armed.clear()
+            raise ZohoUpstreamError("picklist read failed")
+        return await real_get(db, picklist_id)
+
+    monkeypatch.setattr(zoho_service, "delete_package", delete_then_arm)
+    monkeypatch.setattr(zoho_service, "get_picklist", get_failing_once)
+    with pytest.raises(ZohoUpstreamError):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert _labels(parcels) == ["delete_package"] and await _marker_rows(db_session) == ["p1"]
+    parcels.steps.clear()
+    await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert _labels(parcels) == ["picklist"]
+    assert parcels.picklists["pl1"]["line_items"][0]["quantity_picked"] == 3
+    assert await _marker_rows(db_session) == []
+
+
+@pytest.mark.asyncio
+async def test_a_retried_delete_with_nothing_packed_left_deletes_the_picklist(db_session, parcels, monkeypatch):
+    await _board(db_session, parcels, _shared(parcels))
+    _other_parcel_goes_with_ours(monkeypatch)
+    parcels.fail_step = "delete_picklist"
+    with pytest.raises(ZohoUpstreamError):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert _labels(parcels) == ["delete_package", "delete_package"] and "pl1" in parcels.picklists
+    assert await _marker_rows(db_session) == ["p1"]
+    parcels.steps.clear()
+    await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert parcels.steps == [("delete_picklist", "pl1")]  # not lowered to zero with update_picklist
+    assert "pl1" not in parcels.picklists
+    assert await _marker_rows(db_session) == []
+
+
+@pytest.mark.asyncio
+async def test_a_retried_delete_whose_picklist_is_already_gone_writes_nothing(db_session, parcels, monkeypatch):
+    await _board(db_session, parcels, _shared(parcels))
+    _other_parcel_goes_with_ours(monkeypatch)
+    _applied_then_fail(monkeypatch, "delete_picklist", ZohoUnreachable)
+    with pytest.raises(ZohoUnreachable):
+        await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert "pl1" not in parcels.picklists and await _marker_rows(db_session) == ["p1"]
+    parcels.steps.clear()
+    await actions.edit_parcel(db_session, "so1", "p1", VERSION, {"l1": 2}, {})
+    assert parcels.steps == []
+    assert await _marker_rows(db_session) == []
+
+
+def _twin_quote_setup(monkeypatch, lines_edit, *, twin):
+    """An order on quote est1; with twin=True its l2 carries the same item as l1. Returns (doc, Books calls)."""
+    doc = _edit_order()
+    doc["estimate_id"] = "est1"
+    if twin:
+        doc["line_items"][1]["item_id"] = doc["line_items"][0]["item_id"]
+    quote_lines = [
+        {"line_item_id": "q-A", "item_id": doc["line_items"][0]["item_id"], "rate": 1000, "quantity": 9},
+        {"line_item_id": "q-C", "item_id": "C", "rate": 1000, "quantity": 9},
+    ]
+    calls = []
+
+    async def get_estimate(db, estimate_id):
+        calls.append(("get_estimate", estimate_id))
+        return {"is_inclusive_tax": True, "discount_type": "item_level", "line_items": quote_lines}
+
+    async def update_estimate_lines(db, estimate_id, lines, **kw):
+        calls.append(("update_estimate_lines", estimate_id, lines))
+
+    monkeypatch.setattr(zoho_service, "get_estimate", get_estimate)
+    monkeypatch.setattr(zoho_service, "update_estimate_lines", update_estimate_lines)
+    return doc, calls
+
+
+@pytest.mark.asyncio
+async def test_an_order_with_one_item_on_two_lines_saves_but_skips_the_quote(db_session, lines_edit, monkeypatch):
+    doc, calls = _twin_quote_setup(monkeypatch, lines_edit, twin=True)
+    await _board(db_session, lines_edit, doc)
+    row = await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    assert row["_quote"] == "skipped"
+    assert "lines" in lines_edit.bodies  # the order itself is saved
+    assert not [c for c in calls if c[0] == "update_estimate_lines"]  # the quote is not rewritten
+    assert (await events_of(db_session, "so1"))[0].detail["quote"] == "skipped"
+
+
+@pytest.mark.asyncio
+async def test_the_same_order_with_distinct_items_still_updates_the_quote(db_session, lines_edit, monkeypatch):
+    doc, calls = _twin_quote_setup(monkeypatch, lines_edit, twin=False)
+    await _board(db_session, lines_edit, doc)
+    row = await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    assert row["_quote"] == "updated"
+    assert calls[-1] == (
+        "update_estimate_lines",
+        "est1",
+        [
+            {"line_item_id": "q-A", "item_id": "A", "rate": 1000, "quantity": 3, "discount": 0},
+            {"line_item_id": "q-C", "item_id": "C", "rate": 1000, "quantity": 1, "discount": 0},
+        ],
+    )
+
+
+@pytest.mark.asyncio
+async def test_saving_unchanged_lines_of_a_repeated_item_order_is_nothing_changed(db_session, lines_edit, monkeypatch):
+    doc, calls = _twin_quote_setup(monkeypatch, lines_edit, twin=True)
+    await _board(db_session, lines_edit, doc)
+    with pytest.raises(actions.OrderActionRefused, match="nothing_changed"):  # the quote copy is skipped, not a retry
+        await actions.edit_lines(
+            db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 2}, {"line_id": "l2", "quantity": 1}]
+        )
+    assert "lines" not in lines_edit.bodies and not [c for c in calls if c[0] == "update_estimate_lines"]

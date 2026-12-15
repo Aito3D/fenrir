@@ -79,6 +79,7 @@
          ],
          "covered": 2.0,
          "covered_by_po": 0.0,
+         "discount": null,
          "floor": 0.0,
          "id": "l1",
          "invoiced": 0.0,
@@ -176,6 +177,7 @@
          ],
          "covered": 1.0,
          "covered_by_po": 2.0,
+         "discount": null,
          "floor": 0.0,
          "id": "l2",
          "invoiced": 0.0,
@@ -412,6 +414,7 @@
          ],
          "covered": 2.0,
          "covered_by_po": 0.0,
+         "discount": null,
          "floor": 0.0,
          "id": "l1",
          "invoiced": 0.0,
@@ -509,6 +512,7 @@
          ],
          "covered": 1.0,
          "covered_by_po": 2.0,
+         "discount": null,
          "floor": 0.0,
          "id": "l2",
          "invoiced": 0.0,
@@ -705,6 +709,7 @@
          ],
          "covered": 2.0,
          "covered_by_po": 0.0,
+         "discount": null,
          "floor": 0.0,
          "id": "l1",
          "invoiced": 0.0,
@@ -802,6 +807,7 @@
          ],
          "covered": 1.0,
          "covered_by_po": 2.0,
+         "discount": null,
          "floor": 0.0,
          "id": "l2",
          "invoiced": 0.0,
@@ -967,6 +973,7 @@
        ],
        "covered": 0.0,
        "covered_by_po": 0.0,
+       "discount": null,
        "floor": 0.0,
        "id": "l3",
        "invoiced": 0.0,
@@ -1544,6 +1551,7 @@
          ],
          "covered": 2.0,
          "covered_by_po": 0.0,
+         "discount": null,
          "floor": 0.0,
          "id": "l1",
          "invoiced": 0.0,
@@ -1640,6 +1648,7 @@
          ],
          "covered": 1.0,
          "covered_by_po": 2.0,
+         "discount": null,
          "floor": 0.0,
          "id": "l2",
          "invoiced": 0.0,
@@ -1968,6 +1977,7 @@
           ],
           "covered": 3.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 0.0,
           "id": "l1",
           "invoiced": 0.0,
@@ -1993,6 +2003,7 @@
           ],
           "covered": 1.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 0.0,
           "id": "lb",
           "invoiced": 0.0,
@@ -2138,6 +2149,16 @@
       "kwargs": {}
      },
      {
+      "args": [
+       [
+        "A",
+        "B"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
       "args": [],
       "call": "zoho.books_salesorder_url_base",
       "kwargs": {}
@@ -2199,6 +2220,16 @@
        "c1"
       ],
       "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A",
+        "B"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
       "kwargs": {}
      },
      {
@@ -2478,6 +2509,7 @@
           ],
           "covered": 3.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 2.0,
           "id": "l1",
           "invoiced": 0.0,
@@ -2503,6 +2535,7 @@
           ],
           "covered": 1.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 1.0,
           "id": "lb",
           "invoiced": 0.0,
@@ -2679,6 +2712,16 @@
       "kwargs": {}
      },
      {
+      "args": [
+       [
+        "A",
+        "B"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
       "args": [],
       "call": "zoho.books_salesorder_url_base",
       "kwargs": {}
@@ -2741,6 +2784,16 @@
        "c1"
       ],
       "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A",
+        "B"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
       "kwargs": {}
      },
      {
@@ -3119,6 +3172,16 @@
       "kwargs": {}
      },
      {
+      "args": [
+       [
+        "A",
+        "C"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
       "args": [],
       "call": "zoho.books_salesorder_url_base",
       "kwargs": {}
@@ -3189,6 +3252,7 @@
           ],
           "covered": 3.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 3.0,
           "id": "l1",
           "invoiced": 0.0,
@@ -3214,6 +3278,7 @@
           ],
           "covered": 4.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 1.0,
           "id": "l2",
           "invoiced": 0.0,
@@ -3335,6 +3400,7 @@
         ],
         "covered": 3.0,
         "covered_by_po": 0.0,
+        "discount": null,
         "floor": 3.0,
         "id": "l1",
         "invoiced": 0.0,
@@ -3360,6 +3426,7 @@
         ],
         "covered": 4.0,
         "covered_by_po": 0.0,
+        "discount": null,
         "floor": 1.0,
         "id": "l2",
         "invoiced": 0.0,
@@ -3470,6 +3537,16 @@
       "kwargs": {}
      },
      {
+      "args": [
+       [
+        "A",
+        "C"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
       "args": [],
       "call": "zoho.books_salesorder_url_base",
       "kwargs": {}
@@ -3507,6 +3584,16 @@
        "c1"
       ],
       "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A",
+        "C"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
       "kwargs": {}
      },
      {
@@ -3630,6 +3717,16 @@
        "c1"
       ],
       "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A",
+        "C"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
       "kwargs": {}
      },
      {
@@ -3955,6 +4052,15 @@
       "kwargs": {}
      },
      {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
       "args": [],
       "call": "zoho.books_salesorder_url_base",
       "kwargs": {}
@@ -4026,6 +4132,7 @@
           ],
           "covered": 3.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 0.0,
           "id": "l1",
           "invoiced": 0.0,
@@ -4049,6 +4156,7 @@
           "codes": [],
           "covered": 0.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 0.0,
           "id": "s1",
           "invoiced": 0.0,
@@ -4069,14 +4177,17 @@
          },
          {
           "cancelled": 0.0,
-          "codes": [],
+          "codes": [
+           "B1"
+          ],
           "covered": 0.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 0.0,
           "id": "new-B",
           "invoiced": 0.0,
           "item_id": "B",
-          "item_rate": null,
+          "item_rate": 2900.0,
           "name": "",
           "packable": 0.0,
           "packed_waiting": 0.0,
@@ -4140,6 +4251,7 @@
        "running": false
       }
      },
+     "quote": null,
      "row": {
       "age_days": 5,
       "contact": null,
@@ -4179,6 +4291,7 @@
         ],
         "covered": 3.0,
         "covered_by_po": 0.0,
+        "discount": null,
         "floor": 0.0,
         "id": "l1",
         "invoiced": 0.0,
@@ -4202,6 +4315,7 @@
         "codes": [],
         "covered": 0.0,
         "covered_by_po": 0.0,
+        "discount": null,
         "floor": 0.0,
         "id": "s1",
         "invoiced": 0.0,
@@ -4222,14 +4336,17 @@
        },
        {
         "cancelled": 0.0,
-        "codes": [],
+        "codes": [
+         "B1"
+        ],
         "covered": 0.0,
         "covered_by_po": 0.0,
+        "discount": null,
         "floor": 0.0,
         "id": "new-B",
         "invoiced": 0.0,
         "item_id": "B",
-        "item_rate": null,
+        "item_rate": 2900.0,
         "name": "",
         "packable": 0.0,
         "packed_waiting": 0.0,
@@ -4314,6 +4431,15 @@
       "kwargs": {}
      },
      {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
       "args": [],
       "call": "zoho.books_salesorder_url_base",
       "kwargs": {}
@@ -4351,6 +4477,15 @@
        "c1"
       ],
       "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
       "kwargs": {}
      },
      {
@@ -4429,6 +4564,16 @@
        "c1"
       ],
       "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A",
+        "B"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
       "kwargs": {}
      },
      {
@@ -4578,6 +4723,13 @@
        "c1"
       ],
       "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       "c1"
+      ],
+      "call": "zoho.list_customer_payments",
       "kwargs": {}
      },
      {
@@ -4793,6 +4945,7 @@
           ],
           "covered": 1.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 2.0,
           "id": "l1",
           "invoiced": 0.0,
@@ -5007,6 +5160,22 @@
       "kwargs": {}
      },
      {
+      "args": [
+       "c1"
+      ],
+      "call": "zoho.list_customer_payments",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
       "args": [],
       "call": "zoho.books_salesorder_url_base",
       "kwargs": {}
@@ -5090,6 +5259,7 @@
           ],
           "covered": 1.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 2.0,
           "id": "l1",
           "invoiced": 0.0,
@@ -5213,6 +5383,22 @@
       "kwargs": {}
      },
      {
+      "args": [
+       "c1"
+      ],
+      "call": "zoho.list_customer_payments",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
       "args": [],
       "call": "zoho.books_salesorder_url_base",
       "kwargs": {}
@@ -5264,6 +5450,22 @@
        "c1"
       ],
       "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       "c1"
+      ],
+      "call": "zoho.list_customer_payments",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
       "kwargs": {}
      },
      {
@@ -5414,6 +5616,7 @@
           ],
           "covered": 1.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 2.0,
           "id": "l1",
           "invoiced": 0.0,
@@ -5522,6 +5725,22 @@
        "c1"
       ],
       "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       "c1"
+      ],
+      "call": "zoho.list_customer_payments",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
       "kwargs": {}
      },
      {
@@ -5872,6 +6091,7 @@
           ],
           "covered": 1.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 2.0,
           "id": "l1",
           "invoiced": 0.0,
@@ -5895,6 +6115,7 @@
           "codes": [],
           "covered": 0.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 1.0,
           "id": "l1s",
           "invoiced": 1.0,
@@ -6011,6 +6232,7 @@
           ],
           "covered": 1.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 0.0,
           "id": "l2",
           "invoiced": 0.0,
@@ -6169,6 +6391,15 @@
       "kwargs": {}
      },
      {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
       "args": [],
       "call": "zoho.books_salesorder_url_base",
       "kwargs": {}
@@ -6274,6 +6505,7 @@
           ],
           "covered": 1.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 2.0,
           "id": "l1",
           "invoiced": 0.0,
@@ -6297,6 +6529,7 @@
           "codes": [],
           "covered": 0.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 1.0,
           "id": "l1s",
           "invoiced": 1.0,
@@ -6395,6 +6628,55 @@
       "args": [
        "so2"
       ],
+      "call": "zoho.get_salesorder",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       "c1"
+      ],
+      "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
+      "args": [],
+      "call": "zoho.books_salesorder_url_base",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       ""
+      ],
+      "call": "zoho.books_invoice_url",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       ""
+      ],
+      "call": "zoho.books_app_url",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       ""
+      ],
+      "call": "zoho.books_retainer_url",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       "so2"
+      ],
       "call": "zoho.void_salesorder",
       "kwargs": {}
      },
@@ -6410,6 +6692,15 @@
        "c1"
       ],
       "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
       "kwargs": {}
      },
      {
@@ -6491,6 +6782,7 @@
           ],
           "covered": 1.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 2.0,
           "id": "l1",
           "invoiced": 0.0,
@@ -6514,6 +6806,7 @@
           "codes": [],
           "covered": 0.0,
           "covered_by_po": 0.0,
+          "discount": null,
           "floor": 1.0,
           "id": "l1s",
           "invoiced": 1.0,
@@ -6623,6 +6916,64 @@
       "kwargs": {}
      },
      {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
+      "args": [],
+      "call": "zoho.books_salesorder_url_base",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       ""
+      ],
+      "call": "zoho.books_invoice_url",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       ""
+      ],
+      "call": "zoho.books_app_url",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       ""
+      ],
+      "call": "zoho.books_retainer_url",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       "so2"
+      ],
+      "call": "zoho.get_salesorder",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       "c1"
+      ],
+      "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
+      "kwargs": {}
+     },
+     {
       "args": [],
       "call": "zoho.books_salesorder_url_base",
       "kwargs": {}
@@ -6667,6 +7018,15 @@
        "c1"
       ],
       "call": "zoho.list_customer_retainers",
+      "kwargs": {}
+     },
+     {
+      "args": [
+       [
+        "A"
+       ]
+      ],
+      "call": "zoho.list_items_by_ids",
       "kwargs": {}
      },
      {
@@ -6747,6 +7107,7 @@
          ],
          "covered": 1.0,
          "covered_by_po": 0.0,
+         "discount": null,
          "floor": 2.0,
          "id": "l1",
          "invoiced": 0.0,
@@ -6770,6 +7131,7 @@
          "codes": [],
          "covered": 0.0,
          "covered_by_po": 0.0,
+         "discount": null,
          "floor": 1.0,
          "id": "l1s",
          "invoiced": 1.0,
@@ -7264,6 +7626,7 @@
        ],
        "covered": 1.0,
        "covered_by_po": 0.0,
+       "discount": null,
        "floor": 0.0,
        "id": "l1",
        "invoiced": 0.0,

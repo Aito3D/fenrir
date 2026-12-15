@@ -2593,6 +2593,7 @@
      "impression_filament_id": {
       "anyOf": [
        {
+        "maximum": 2147483647,
         "type": "integer"
        },
        {
@@ -2605,6 +2606,7 @@
      "impression_printer_id": {
       "anyOf": [
        {
+        "maximum": 2147483647,
         "type": "integer"
        },
        {
@@ -2617,6 +2619,7 @@
      "impression_quantity": {
       "anyOf": [
        {
+        "maximum": 100000,
         "minimum": 1,
         "type": "integer"
        },
@@ -2630,6 +2633,7 @@
      "impression_time_min": {
       "anyOf": [
        {
+        "maximum": 10000000,
         "minimum": 0,
         "type": "integer"
        },
@@ -2732,6 +2736,7 @@
      "modelisation_quantity": {
       "anyOf": [
        {
+        "maximum": 100000,
         "minimum": 1,
         "type": "integer"
        },
@@ -2790,6 +2795,7 @@
      "scan_quantity": {
       "anyOf": [
        {
+        "maximum": 100000,
         "minimum": 1,
         "type": "integer"
        },
@@ -2861,6 +2867,7 @@
      "usinage_quantity": {
       "anyOf": [
        {
+        "maximum": 100000,
         "minimum": 1,
         "type": "integer"
        },
@@ -3192,95 +3199,6 @@
    "client_name"
   ],
   "title": "AitoProjectCreate",
-  "type": "object"
- },
- "AitoProjectImport": {
-  "$defs": {
-   "AitoProjectImportItem": {
-    "properties": {
-     "column": {
-      "enum": [
-       "devis",
-       "waiting",
-       "scan",
-       "model",
-       "print",
-       "finish",
-       "done"
-      ],
-      "title": "Column",
-      "type": "string"
-     },
-     "description": {
-      "maxLength": 10000,
-      "minLength": 1,
-      "title": "Description",
-      "type": "string"
-     },
-     "position": {
-      "minimum": 0,
-      "title": "Position",
-      "type": "integer"
-     }
-    },
-    "required": [
-     "description",
-     "column",
-     "position"
-    ],
-    "title": "AitoProjectImportItem",
-    "type": "object"
-   }
-  },
-  "properties": {
-   "projects": {
-    "items": {
-     "$ref": "#/$defs/AitoProjectImportItem"
-    },
-    "maxItems": 1000,
-    "title": "Projects",
-    "type": "array"
-   }
-  },
-  "required": [
-   "projects"
-  ],
-  "title": "AitoProjectImport",
-  "type": "object"
- },
- "AitoProjectImportItem": {
-  "properties": {
-   "column": {
-    "enum": [
-     "devis",
-     "waiting",
-     "scan",
-     "model",
-     "print",
-     "finish",
-     "done"
-    ],
-    "title": "Column",
-    "type": "string"
-   },
-   "description": {
-    "maxLength": 10000,
-    "minLength": 1,
-    "title": "Description",
-    "type": "string"
-   },
-   "position": {
-    "minimum": 0,
-    "title": "Position",
-    "type": "integer"
-   }
-  },
-  "required": [
-   "description",
-   "column",
-   "position"
-  ],
-  "title": "AitoProjectImportItem",
   "type": "object"
  },
  "AitoProjectMove": {
@@ -7790,6 +7708,11 @@
       "title": "Declined",
       "type": "integer"
      },
+     "declined_total": {
+      "default": 0.0,
+      "title": "Declined Total",
+      "type": "number"
+     },
      "max": {
       "title": "Max",
       "type": "number"
@@ -8273,6 +8196,11 @@
     "title": "Declined",
     "type": "integer"
    },
+   "declined_total": {
+    "default": 0.0,
+    "title": "Declined Total",
+    "type": "number"
+   },
    "max": {
     "title": "Max",
     "type": "number"
@@ -8608,6 +8536,7 @@
      "impression_filament_id": {
       "anyOf": [
        {
+        "maximum": 2147483647,
         "type": "integer"
        },
        {
@@ -8620,6 +8549,7 @@
      "impression_printer_id": {
       "anyOf": [
        {
+        "maximum": 2147483647,
         "type": "integer"
        },
        {
@@ -8632,6 +8562,7 @@
      "impression_quantity": {
       "anyOf": [
        {
+        "maximum": 100000,
         "minimum": 1,
         "type": "integer"
        },
@@ -8645,6 +8576,7 @@
      "impression_time_min": {
       "anyOf": [
        {
+        "maximum": 10000000,
         "minimum": 0,
         "type": "integer"
        },
@@ -8747,6 +8679,7 @@
      "modelisation_quantity": {
       "anyOf": [
        {
+        "maximum": 100000,
         "minimum": 1,
         "type": "integer"
        },
@@ -8805,6 +8738,7 @@
      "scan_quantity": {
       "anyOf": [
        {
+        "maximum": 100000,
         "minimum": 1,
         "type": "integer"
        },
@@ -8876,6 +8810,7 @@
      "usinage_quantity": {
       "anyOf": [
        {
+        "maximum": 100000,
         "minimum": 1,
         "type": "integer"
        },
@@ -9331,6 +9266,7 @@
    "impression_filament_id": {
     "anyOf": [
      {
+      "maximum": 2147483647,
       "type": "integer"
      },
      {
@@ -9343,6 +9279,7 @@
    "impression_printer_id": {
     "anyOf": [
      {
+      "maximum": 2147483647,
       "type": "integer"
      },
      {
@@ -9355,6 +9292,7 @@
    "impression_quantity": {
     "anyOf": [
      {
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -9368,6 +9306,7 @@
    "impression_time_min": {
     "anyOf": [
      {
+      "maximum": 10000000,
       "minimum": 0,
       "type": "integer"
      },
@@ -9470,6 +9409,7 @@
    "modelisation_quantity": {
     "anyOf": [
      {
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -9528,6 +9468,7 @@
    "scan_quantity": {
     "anyOf": [
      {
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -9599,6 +9540,7 @@
    "usinage_quantity": {
     "anyOf": [
      {
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -11108,6 +11050,7 @@
    "impression_filament_id": {
     "anyOf": [
      {
+      "maximum": 2147483647,
       "type": "integer"
      },
      {
@@ -11120,6 +11063,7 @@
    "impression_printer_id": {
     "anyOf": [
      {
+      "maximum": 2147483647,
       "type": "integer"
      },
      {
@@ -11132,6 +11076,7 @@
    "impression_quantity": {
     "anyOf": [
      {
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -11145,6 +11090,7 @@
    "impression_time_min": {
     "anyOf": [
      {
+      "maximum": 10000000,
       "minimum": 0,
       "type": "integer"
      },
@@ -11247,6 +11193,7 @@
    "modelisation_quantity": {
     "anyOf": [
      {
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -11305,6 +11252,7 @@
    "scan_quantity": {
     "anyOf": [
      {
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -11376,6 +11324,7 @@
    "usinage_quantity": {
     "anyOf": [
      {
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -12150,6 +12099,18 @@
    "id": {
     "title": "Id",
     "type": "string"
+   },
+   "linked_to": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Linked To"
    },
    "number": {
     "title": "Number",

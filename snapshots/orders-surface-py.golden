@@ -26,6 +26,7 @@ GET /api/v1/order-board/orders/{salesorder_id}/terminal-payment  -> get_order_te
 POST /api/v1/order-board/orders/{salesorder_id}/manual-payment  -> record_order_manual_payment_route  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:update']"} <- (HTTPBearer)]
 GET /api/v1/order-board/orders/{salesorder_id}/picklist  -> get_picklist_preview  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:read']"} <- (HTTPBearer)]
 POST /api/v1/order-board/orders/{salesorder_id}/picklists  -> create_picklist  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:update']"} <- (HTTPBearer)]
+DELETE /api/v1/order-board/orders/{salesorder_id}/picklists/{picklist_id}  -> cancel_picklist  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:update']"} <- (HTTPBearer)]
 GET /api/v1/order-board/orders/{salesorder_id}/picklists/{picklist_id}  -> get_picklist_content  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:read']"} <- (HTTPBearer)]
 POST /api/v1/order-board/orders/{salesorder_id}/packages  -> create_parcel  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:update']"} <- (HTTPBearer)]
 GET /api/v1/order-board/items  -> search_items  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:read']"} <- (HTTPBearer)]
@@ -46,6 +47,7 @@ GET /api/v1/order-board/orders/{salesorder_id}/documents/{kind}/{document_id}/em
 POST /api/v1/order-board/orders/{salesorder_id}/documents/{kind}/{document_id}/email  -> send_document_email  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:update']"} <- (HTTPBearer)]
 POST /api/v1/order-board/orders/{salesorder_id}/sync  -> sync_order  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:update']"} <- (HTTPBearer)]
 GET /api/v1/order-board/orders/{salesorder_id}/customer-credit  -> get_customer_credit  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:read']"} <- (HTTPBearer)]
+GET /api/v1/order-board/customers/{customer_id}/credit  -> get_credit_of_customer  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:update']"} <- (HTTPBearer)]
 GET /api/v1/order-board/orders/{salesorder_id}/client-rating  -> get_order_client_rating  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:read']"} <- (HTTPBearer)]
 PUT /api/v1/order-board/orders/{salesorder_id}/contact  -> edit_order_contact  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:update']"} <- (HTTPBearer)]
 POST /api/v1/order-board/orders/{salesorder_id}/invoices/{invoice_id}/apply-credit  -> apply_order_credit  [get_db; require_permission_if_auth_enabled.<locals>.permission_checker{'perm_strings': "['orders:update']"} <- (HTTPBearer)]
@@ -101,6 +103,7 @@ class ParcelLine(BaseModel)
 class ParcelQty(BaseModel)
 class PicklistBody(ParcelBody)
 async def cancel_order(salesorder_id: str, db: sqlalchemy.ext.asyncio.session.AsyncSession = Depends(dependency=<function get_db>, use_cache=True, scope='function'), user: backend.app.models.user.User | None = Depends(dependency=<function require_permission_if_auth_enabled.<locals>.permission_checker>, use_cache=True, scope=None)) -> dict
+async def cancel_picklist(salesorder_id: str, picklist_id: str, db: sqlalchemy.ext.asyncio.session.AsyncSession = Depends(dependency=<function get_db>, use_cache=True, scope='function'), user: backend.app.models.user.User | None = Depends(dependency=<function require_permission_if_auth_enabled.<locals>.permission_checker>, use_cache=True, scope=None)) -> dict
 async def create_counter_order(body: backend.app.api.routes.order_board.fulfilment.CounterOrderBody, db: sqlalchemy.ext.asyncio.session.AsyncSession = Depends(dependency=<function get_db>, use_cache=True, scope='function'), user: backend.app.models.user.User | None = Depends(dependency=<function require_permission_if_auth_enabled.<locals>.permission_checker>, use_cache=True, scope=None)) -> dict
 async def create_parcel(salesorder_id: str, body: backend.app.api.routes.order_board.fulfilment.PackBody, db: sqlalchemy.ext.asyncio.session.AsyncSession = Depends(dependency=<function get_db>, use_cache=True, scope='function'), user: backend.app.models.user.User | None = Depends(dependency=<function require_permission_if_auth_enabled.<locals>.permission_checker>, use_cache=True, scope=None)) -> dict
 async def create_picklist(salesorder_id: str, body: backend.app.api.routes.order_board.fulfilment.PicklistBody, db: sqlalchemy.ext.asyncio.session.AsyncSession = Depends(dependency=<function get_db>, use_cache=True, scope='function'), user: backend.app.models.user.User | None = Depends(dependency=<function require_permission_if_auth_enabled.<locals>.permission_checker>, use_cache=True, scope=None)) -> dict
@@ -207,6 +210,7 @@ async def _row(db: sqlalchemy.ext.asyncio.session.AsyncSession, salesorder_id: s
 async def accept_quote(db: sqlalchemy.ext.asyncio.session.AsyncSession, estimate_id: str, *, by: str | None) -> str
 async def apply_credit(db: sqlalchemy.ext.asyncio.session.AsyncSession, salesorder_id: str, invoice_id: str, *, cap: float | None = None, by: str | None = None) -> float
 async def cancel_order(db: sqlalchemy.ext.asyncio.session.AsyncSession, salesorder_id: str, *, by: str | None = None) -> None
+async def cancel_picklist(db: sqlalchemy.ext.asyncio.session.AsyncSession, salesorder_id: str, picklist_id: str, *, by: str | None = None) -> None
 async def confirm_stored_copy(db: sqlalchemy.ext.asyncio.session.AsyncSession, salesorder_id: str) -> backend.app.models.order_board_doc.OrderBoardDoc
 async def create_counter_order(db: sqlalchemy.ext.asyncio.session.AsyncSession, customer_id: str, lines: list[dict], client_ref: str, *, by: str | None) -> str
 async def create_order_from_quote(db: sqlalchemy.ext.asyncio.session.AsyncSession, estimate_id: str, *, by: str | None) -> str
@@ -219,7 +223,7 @@ async def document_pdf(db: sqlalchemy.ext.asyncio.session.AsyncSession, salesord
 async def edit_contact(db: sqlalchemy.ext.asyncio.session.AsyncSession, salesorder_id: str, *, email: str, phone: str, phone_field: Literal['phone', 'mobile'], by: str | None = None) -> None
 async def edit_lines(db: sqlalchemy.ext.asyncio.session.AsyncSession, salesorder_id: str, version: str, lines: list[dict], *, by: str | None = None) -> dict
 async def edit_parcel(db: sqlalchemy.ext.asyncio.session.AsyncSession, salesorder_id: str, package_id: str, version: str, was: dict[str, float], lines: dict[str, float], *, by: str | None = None) -> dict
-async def edit_quote(db: sqlalchemy.ext.asyncio.session.AsyncSession, estimate_id: str, customer_id: str, lines: list[dict], *, by: str | None) -> None
+async def edit_quote(db: sqlalchemy.ext.asyncio.session.AsyncSession, estimate_id: str, customer_id: str, lines: list[dict], *, by: str | None, version: str | None = None) -> None
 async def email_document(db: sqlalchemy.ext.asyncio.session.AsyncSession, salesorder_id: str, kind: Literal['quote', 'retainer'], document: dict, to: str, *, by: str | None = None) -> None
 async def email_invoice(db: sqlalchemy.ext.asyncio.session.AsyncSession, salesorder_id: str, number: str, invoice_id: str, to: str, *, by: str | None = None, invoice_number: str = '') -> None
 async def email_quote(db: sqlalchemy.ext.asyncio.session.AsyncSession, estimate_id: str, to: str, *, by: str | None) -> None
@@ -312,7 +316,7 @@ class OrderEventResponse(BaseModel)
     detail: dict | None  required
     note: str | None  required
 class PrepSheetBatchBody(BaseModel)
-    ids: list[typing.Annotated[str, StringConstraints(strip_whitespace=None, to_upper=None, to_lower=None, strict=None, min_length=1, max_length=64, pattern=None)]]  required
+    ids: list[typing.Annotated[str, StringConstraints(strip_whitespace=None, to_upper=None, to_lower=None, strict=None, min_length=1, max_length=64, pattern=None, ascii_only=None)]]  required
 
 ## backend.app.api.routes.order_board.fulfilment
 class CounterLine(BaseModel)
@@ -327,6 +331,8 @@ class EditLine(BaseModel)
     line_id: str | None  default=None
     item_id: str | None  default=None
     quantity: <class 'float'>  required
+    rate: float | None  default=None
+    discount: str | None  default=None
 class HandoverBody(BaseModel)
     mode: typing.Literal['pickup', 'delivery']  required
     apply_credit: <class 'bool'>  required

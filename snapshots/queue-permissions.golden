@@ -4,6 +4,10 @@ GET /api/v1/queue/ -> list_queue
     auth_result: require_ownership_permission.<locals>.checker {"_api_key_ownership": {"all_perm": ["queue:read_all"], "own_perm": ["queue:read_own"]}, "all_perm": ["queue:read_all"], "own_perm": ["queue:read_own"]} <- (HTTPBearer)
     can_read_aito: probe_permissions_if_auth_enabled.<locals>.checker {"permission_checker": {"perm_strings": ["aito:read"]}} <- (HTTPBearer)
     printer_scope: get_printer_scope_if_auth_enabled <- (HTTPBearer)
+GET /api/v1/queue/todo -> queue_todo
+    auth_result: require_ownership_permission.<locals>.checker {"_api_key_ownership": {"all_perm": ["queue:read_all"], "own_perm": ["queue:read_own"]}, "all_perm": ["queue:read_all"], "own_perm": ["queue:read_own"]} <- (HTTPBearer)
+    printer_scope: get_printer_scope_if_auth_enabled <- (HTTPBearer)
+    actor: get_request_actor <- (HTTPBearer)
 GET /api/v1/queue/history -> list_queue_history
     auth_result: require_ownership_permission.<locals>.checker {"_api_key_ownership": {"all_perm": ["queue:read_all"], "own_perm": ["queue:read_own"]}, "all_perm": ["queue:read_all"], "own_perm": ["queue:read_own"]} <- (HTTPBearer)
     can_read_aito: probe_permissions_if_auth_enabled.<locals>.checker {"permission_checker": {"perm_strings": ["aito:read"]}} <- (HTTPBearer)
@@ -66,7 +70,7 @@ DELETE /api/v1/queue/{item_id} -> delete_queue_item
     auth_result: require_ownership_permission.<locals>.checker {"_api_key_ownership": {"all_perm": ["queue:delete_all"], "own_perm": ["queue:delete_own"]}, "all_perm": ["queue:delete_all"], "own_perm": ["queue:delete_own"]} <- (HTTPBearer)
     printer_scope: get_printer_scope_if_auth_enabled <- (HTTPBearer)
 POST /api/v1/queue/reorder -> reorder_queue
-    _: require_permission_if_auth_enabled.<locals>.permission_checker {"perm_strings": ["queue:update_all"]} <- (HTTPBearer)
+    _: require_permission_if_auth_enabled.<locals>.permission_checker {"perm_strings": ["queue:reorder"]} <- (HTTPBearer)
     printer_scope: get_printer_scope_if_auth_enabled <- (HTTPBearer)
 POST /api/v1/queue/printer/{printer_id}/resume -> resume_queue_after_failure
     _: require_printer_permission_if_auth_enabled.<locals>.checker {"permission_checker": {"perm_strings": ["queue:update_all"]}} <- (HTTPBearer)
@@ -81,6 +85,9 @@ POST /api/v1/queue/{item_id}/retry-slice -> retry_queue_item_slice
     can_read_aito: probe_permissions_if_auth_enabled.<locals>.checker {"permission_checker": {"perm_strings": ["aito:read"]}} <- (HTTPBearer)
     printer_scope: get_printer_scope_if_auth_enabled <- (HTTPBearer)
     actor: get_request_actor <- (HTTPBearer)
+POST /api/v1/queue/{item_id}/start-now -> start_queue_item_now
+    auth_result: require_ownership_permission.<locals>.checker {"_api_key_ownership": {"all_perm": ["queue:update_all"], "own_perm": ["queue:update_own"]}, "all_perm": ["queue:update_all"], "own_perm": ["queue:update_own"]} <- (HTTPBearer)
+    printer_scope: get_printer_scope_if_auth_enabled <- (HTTPBearer)
 POST /api/v1/queue/{item_id}/stop -> stop_queue_item
     auth_result: require_ownership_permission.<locals>.checker {"_api_key_ownership": {"all_perm": ["queue:update_all"], "own_perm": ["queue:update_own"]}, "all_perm": ["queue:update_all"], "own_perm": ["queue:update_own"]} <- (HTTPBearer)
     printer_scope: get_printer_scope_if_auth_enabled <- (HTTPBearer)

@@ -206,6 +206,7 @@
       "properties": {
         "accepted": "integer",
         "declined": "integer",
+        "declined_total": "number",
         "max": "number",
         "min": "number",
         "rate": "number | null"

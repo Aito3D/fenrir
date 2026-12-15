@@ -2,14 +2,13 @@
 
 import logging
 
-from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.models.order_board_doc import OrderBoardDoc
 from backend.app.services import order_board_sync as sync
 from backend.app.services.order_board import picked_waiting
 from backend.app.services.order_board_actions._common import (
     _best_effort_refresh,
+    _forget_prep_stamp,
     _lines,
     _log,
     _picklist,
@@ -77,18 +76,6 @@ def _picklist_update_body(picklist: dict, on_list: dict, wanted: dict[str, float
             if boxed + wanted.get(line_id, 0.0) > 0
         ],
     }
-
-
-async def _forget_prep_stamp(db: AsyncSession, salesorder_id: str, number: str) -> None:
-    # The parcel exists in Books: nothing here may turn that into an error.
-    try:
-        await db.execute(
-            delete(OrderBoardDoc).where(OrderBoardDoc.kind == "prep", OrderBoardDoc.zoho_id == salesorder_id)
-        )
-        await db.commit()
-    except Exception as e:
-        logger.warning("Order board: bookkeeping after a parcel failed for %s (%s)", number, type(e).__name__)
-        await db.rollback()
 
 
 async def create_parcel(

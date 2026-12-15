@@ -8,6 +8,7 @@ import time
 from collections.abc import Mapping
 from contextlib import contextmanager
 
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.order_board_doc import OrderBoardDoc
@@ -95,6 +96,18 @@ async def _best_effort_refresh(db: AsyncSession, salesorder_id: str, number: str
             with contextlib.suppress(Exception):
                 await db.rollback()
         return False
+
+
+async def _forget_prep_stamp(db: AsyncSession, salesorder_id: str, number: str) -> None:
+    # The parcel exists in Books: nothing here may turn that into an error.
+    try:
+        await db.execute(
+            delete(OrderBoardDoc).where(OrderBoardDoc.kind == "prep", OrderBoardDoc.zoho_id == salesorder_id)
+        )
+        await db.commit()
+    except Exception as e:
+        logger.warning("Order board: bookkeeping after a parcel failed for %s (%s)", number, type(e).__name__)
+        await db.rollback()
 
 
 async def _log(
