@@ -5986,6 +5986,9 @@ export interface OrderLastEvent {
 export type OrderEvent = Omit<AitoEvent, 'occurred_until' | 'subject_type' | 'subject_id' | 'subject_label'>;
 
 export interface OrderItemHit { id: string; name: string; sku: string; upc?: string; ean?: string; part_number?: string; reference?: string; rate: number; stock_on_hand: number | null; available?: number | null; product_type: string; filament?: boolean }
+export interface StockAdjustmentInfo { loaded_at: string | null; reasons: { id: string; label: string }[] }
+export interface StockSendLine { item_id: string; mode: 'delta' | 'count'; value: number; expected_stock: number }
+export interface StockSendResult { adjustment_id: string | null; created: boolean; sent: number; skipped: number }
 /** `rate` / `discount` only when changed: left out, the line keeps its own; an empty discount clears it. */
 export type OrderEditLine = { line_id: string; quantity: number; rate?: number; discount?: string } | { item_id: string; quantity: number };
 /** `pending`: the parcel matches but its picklist rows are still above it (a failed last step a save finishes). */
@@ -11227,6 +11230,14 @@ export const api = {
       body: JSON.stringify({ picklist_id: picklistId, lines }),
     }),
   searchOrderItems: (q: string) => request<{ items: OrderItemHit[] }>(`/order-board/items?q=${encodeURIComponent(q)}`),
+  getStockAdjustment: () => request<StockAdjustmentInfo>('/stock-adjustment'),
+  searchStockItems: (q: string) => request<{ items: OrderItemHit[] }>(`/stock-adjustment/items?q=${encodeURIComponent(q)}`),
+  getLiveStockItems: (ids: string[]) =>
+    request<{ items: OrderItemHit[] }>(`/stock-adjustment/items/live?ids=${encodeURIComponent(ids.join(','))}`),
+  getTodaysStockAdjustment: (reasonId: string) =>
+    request<{ adjustment: { id: string; items: number } | null }>(`/stock-adjustment/today?reason_id=${encodeURIComponent(reasonId)}`),
+  sendStockAdjustment: (body: { reason_id: string; lines: StockSendLine[] }) =>
+    request<StockSendResult>('/stock-adjustment/send', { method: 'POST', body: JSON.stringify(body) }),
   createCounterOrder: (body: { customer_id: string; client_ref: string; lines: CounterOrderLine[] }) =>
     request<OrderEditResult & { salesorder_id: string }>('/order-board/orders', { method: 'POST', body: JSON.stringify(body) }),
   updateOrderLines: (id: string, body: { version: string; lines: OrderEditLine[] }) =>
