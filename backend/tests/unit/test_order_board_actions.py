@@ -425,6 +425,37 @@ async def test_cancel_picklist_is_refused_once_a_parcel_holds_its_units(db_sessi
 
 
 @pytest.mark.asyncio
+async def test_cancel_picklist_is_refused_when_it_also_holds_another_orders_lines(db_session, parcels):
+    await _board(db_session, parcels, order(1, qty=2))
+    picklist = await actions.create_picklist(db_session, "so1", {"l1": 2})
+    parcels.picklists[picklist["id"]]["line_items"][0]["salesorder_id"] = "so2"
+    writes = len(parcels.steps)
+    with pytest.raises(actions.OrderActionRefused, match="picklist_shared"):
+        await actions.cancel_picklist(db_session, "so1", picklist["id"])
+    assert len(parcels.steps) == writes
+    assert not any(step[0] == "delete_picklist" for step in parcels.steps)
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_picklist_timeout_refreshes_once_and_keeps_stamp_and_log(db_session, parcels, monkeypatch):
+    await _board(db_session, parcels, order(1, qty=2))
+    picklist = await actions.create_picklist(db_session, "so1", {"l1": 2})
+    await actions.stamp_print(db_session, "so1", "paul", picklist["number"])
+
+    async def timeout(db, picklist_id):
+        raise ZohoUpstreamError("timeout")
+
+    monkeypatch.setattr(zoho_service, "delete_picklist", timeout)
+    reads = parcels.calls["detail"]
+    with pytest.raises(ZohoUpstreamError, match="timeout"):
+        await actions.cancel_picklist(db_session, "so1", picklist["id"], by="paul")
+    # stored-copy check and re-read before the write, then the best-effort refresh
+    assert parcels.calls["detail"] == reads + 3
+    assert (await sync.read_board(db_session))["rows"][0]["prep"]
+    assert "picklist.cancelled" not in [e.kind for e in await events_of(db_session, "so1")]
+
+
+@pytest.mark.asyncio
 async def test_a_forced_line_ignores_the_shelf(db_session, parcels):
     parcels.stock["A"] = 0
     await _board(db_session, parcels, order(1, qty=2))
@@ -4162,3 +4193,17 @@ async def test_apply_credit_to_an_unlisted_invoice_is_refused(db_session, books,
     with pytest.raises(actions.OrderActionRefused) as refused:
         await actions.apply_credit(db_session, "so1", "inv-9")
     assert refused.value.args[0] == "unknown_invoice"
+
+
+@pytest.mark.asyncio
+async def test_a_line_discount_on_a_whole_order_discount_refuses_but_item_level_is_accepted(db_session, lines_edit):
+    doc = _edit_order()
+    doc["discount_type"] = "entity_level"
+    await _board(db_session, lines_edit, doc)
+    edit = [{"line_id": "l1", "quantity": 2}, {"line_id": "l2", "quantity": 1, "discount": "10%"}]
+    with pytest.raises(actions.OrderActionRefused, match="bad_discount"):
+        await actions.edit_lines(db_session, "so1", VERSION, edit)
+    assert "lines" not in lines_edit.bodies
+    lines_edit.orders["so1"]["discount_type"] = "item_level"
+    await actions.edit_lines(db_session, "so1", VERSION, edit)
+    assert lines_edit.bodies["lines"]["discount_type"] == "item_level"
