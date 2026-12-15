@@ -12920,6 +12920,7 @@ export default {
       cash: 'Nakit veya çek',
       later: 'Sonra öde · bakiyeli fatura',
       laterNeedsClient: 'Sonra ödemek için bir müşteri seç',
+      useCredit: 'Müşterinin avansını kullan ({{amount}})',
       cancelPay: 'İptal · sipariş ödenmemiş kalır',
       stockAsk: '{{name}} ×{{n}}: Zoho stok {{stock}} gösteriyor. Yine de elinde mi?',
       stockYes: 'Evet, müşteriyle gidiyor',

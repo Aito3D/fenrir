@@ -12992,6 +12992,7 @@ export default {
       cash: '現金または小切手',
       later: '後払い · 未払い額付きの請求書',
       laterNeedsClient: '後払いにするにはお客様を選択してください',
+      useCredit: '顧客の前受金を使う（{{amount}}）',
       cancelPay: 'キャンセル · 注文は未払いのままです',
       stockAsk: '{{name}} ×{{n}}: Zoho の在庫は{{stock}}です。手元にありますか?',
       stockYes: 'はい、そのまま持ち帰ります',

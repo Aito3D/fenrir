@@ -12978,6 +12978,7 @@ export default {
       cash: 'Contanti o assegno',
       later: 'Paga più tardi · fattura con importo dovuto',
       laterNeedsClient: 'Scegli un cliente per pagare più tardi',
+      useCredit: 'Usa l\'acconto del cliente ({{amount}})',
       cancelPay: 'Annulla · l\'ordine resta non pagato',
       stockAsk: '{{name}} ×{{n}}: Zoho indica giacenza {{stock}}. Ce l\'hai comunque a portata di mano?',
       stockYes: 'Sì, parte con il cliente',

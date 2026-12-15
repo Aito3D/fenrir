@@ -137,6 +137,10 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [opening, setOpening] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
+  // The board counts the customer's account credit as paid; until the operator uses it, the sale collects it too.
+  const credit = pay.row?.payment?.advance ?? 0;
+  const extra = pay.creditOn ? 0 : credit;
+  const left = pay.row?.payment?.left;
   // onSeen fires on every poll of a paid charge: one sale settles once.
   const settled = useRef(false);
   const settle = (amount: number) => {
@@ -186,6 +190,13 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
   const blocked = () => {
     setWhy(t('aito.payment.err.terminal_in_progress'));
   };
+  // Credit that covers the whole order settles at once; otherwise what is left to collect drops by it.
+  const drawCredit = () => {
+    if (locked) return blocked();
+    if ((left ?? 0) > 0) return pay.drawCredit();
+    settled.current = true;
+    pay.settleOnCredit();
+  };
   const open = async (kind: 'terminal' | 'manual') => {
     setOpening(true);
     try {
@@ -197,7 +208,7 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
         return;
       }
       if (!target.kind || !target.document_id || target.max_amount === null) throw new Error(t('common.errorLoading'));
-      const due = Math.min(Math.max(0, Math.round(target.left)), target.max_amount);
+      const due = Math.min(Math.max(0, Math.round(target.left + extra)), target.max_amount);
       const document: PaymentDocument = { kind: 'invoice', id: target.document_id, number: target.number ?? '', due: due > 0 ? due : null, currency };
       // A charge still in flight reopens on its waiting screen rather than offering a second one.
       const payment = kind === 'terminal' ? await api.getOrderTerminalPayment(orderId) : null;
@@ -216,7 +227,7 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
   return (
     <div className={PANEL}>
       {/* What is left to collect as the order has it: the cart's own sum can be a stale price, or miss the customer's credit. */}
-      <p>{t('orders.counterPay.howPay', { amount: formatMoney(pay.row?.payment?.left ?? pay.row?.total ?? total, currency) })}</p>
+      <p>{t('orders.counterPay.howPay', { amount: formatMoney(left !== undefined ? left + extra : (pay.row?.total ?? total), currency) })}</p>
       <div className="flex gap-2">
         <button type="button" disabled={opening} onClick={() => void open('terminal')} className={PRIMARY}>{t('orders.counterPay.card')}</button>
         <button type="button" disabled={opening} aria-disabled={locked || undefined} onClick={() => (locked ? blocked() : void open('manual'))} className={`${GHOST} ${locked ? 'opacity-45' : ''}`}>{t('orders.counterPay.cash')}</button>
@@ -229,6 +240,17 @@ function PaymentPanel({ pay, orderId, currency, total, isDefaultClient, onOpenOr
       >
         {t('orders.counterPay.later')}
       </button>
+      {extra > 0 && (
+        <button
+          type="button"
+          disabled={opening}
+          aria-disabled={locked || undefined}
+          onClick={drawCredit}
+          className={`${GHOST} text-bambu-green ${locked ? 'opacity-45' : ''}`}
+        >
+          {t('orders.counterPay.useCredit', { amount: formatMoney(credit, currency) })}
+        </button>
+      )}
       {why && <p role="alert" className="animate-rise text-xs text-amber-400">{why}</p>}
       {givable.length > 0 && (
         <fieldset className="space-y-1 border-t border-bambu-dark-tertiary pt-3">

@@ -12978,6 +12978,7 @@ export default {
       cash: 'Dinheiro ou cheque',
       later: 'Pagar depois · fatura com valor devido',
       laterNeedsClient: 'Escolha um cliente para pagar depois',
+      useCredit: 'Usar o crédito do cliente ({{amount}})',
       cancelPay: 'Cancelar · o pedido continua sem pagamento',
       stockAsk: '{{name}} ×{{n}}: o Zoho indica estoque {{stock}}. Você tem o item em mãos mesmo assim?',
       stockYes: 'Sim, ele sai com o cliente',

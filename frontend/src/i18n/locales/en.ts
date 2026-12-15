@@ -13050,6 +13050,7 @@ export default {
       cash: 'Cash or cheque',
       later: 'Pay later · invoice with amount due',
       laterNeedsClient: 'Pick a customer to pay later',
+      useCredit: 'Use the customer\'s credit ({{amount}})',
       cancelPay: 'Cancel · the order stays unpaid',
       stockAsk: '{{name}} ×{{n}}: Zoho shows {{stock}} in stock. Do you have it at hand?',
       stockYes: 'Yes, it leaves with the customer',

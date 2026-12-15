@@ -160,11 +160,13 @@ def _link_out(link: AitoPaymentLink | None) -> OrderPaymentLinkView | None:
 
 
 def _order_left(row: dict) -> int | None:
-    """What is left to pay on the order, rounded like the dialogs' prefill; None for an order without a payment."""
+    """What is left to pay on the order, rounded like the dialogs' prefill; None for an order without a payment.
+    The customer's account credit (``advance``) is not taken off: the customer may pay and keep it."""
     payment = row.get("payment")
     if not payment:
         return None
-    return max(0, math.floor(_balance({"balance": payment.get("left")}) + 0.5))
+    gross = _balance({"balance": payment.get("left")}) + _balance({"balance": payment.get("advance")})
+    return max(0, math.floor(gross + 0.5))
 
 
 async def _payment_document(db: AsyncSession, salesorder_id: str, amount: int):

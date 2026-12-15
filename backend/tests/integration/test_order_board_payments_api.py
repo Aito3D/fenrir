@@ -59,14 +59,14 @@ def _fresh_rate_limit():
 def order(db_session, monkeypatch):
     """Store a sales order with `detail` and put it on the board with `left` to pay."""
 
-    async def make(detail: dict, left: float = 15000):
+    async def make(detail: dict, left: float = 15000, advance: float = 0):
         db_session.add(
             OrderBoardDoc(kind="salesorder", zoho_id="so1", header={}, detail={"customer_id": "c1", **detail})
         )
         await db_session.commit()
 
         async def board_row(db, salesorder_id):
-            return {"id": "so1", "payment": {"left": left}} if salesorder_id == "so1" else None
+            return {"id": "so1", "payment": {"left": left, "advance": advance}} if salesorder_id == "so1" else None
 
         monkeypatch.setattr(order_board_sync, "find_board_row", board_row)
 
@@ -628,6 +628,24 @@ async def test_the_orders_left_is_chargeable(async_client, tokens, order, live_i
     await order({"invoices": [INVOICE_NEW]}, left=7000)
     r = await async_client.post(f"{BASE}/terminal-payment", json={"amount": 7000}, headers=tokens["both"])
     assert r.status_code == 201 and terminal.calls == [("inv-2", 7000)]
+
+
+@pytest.mark.asyncio
+async def test_the_customers_account_credit_can_be_paid_instead_of_drawn(
+    async_client,
+    tokens,  # noqa: F811
+    order,
+    live_invoice,
+    terminal,
+):
+    """The board takes the customer's advance off `left`; the counter may still charge it, the credit stays on account."""
+    await order({"invoices": [INVOICE_NEW]}, left=7000, advance=3000)
+    target = (await async_client.get(f"{BASE}/payment-target", headers=tokens["both"])).json()
+    assert target["left"] == 7000
+    over = await async_client.post(f"{BASE}/terminal-payment", json={"amount": 10001}, headers=tokens["both"])
+    assert over.status_code == 422 and over.json()["detail"]["code"] == "amount_above_left"
+    r = await async_client.post(f"{BASE}/terminal-payment", json={"amount": 10000}, headers=tokens["both"])
+    assert r.status_code == 201 and terminal.calls == [("inv-2", 10000)]
 
 
 # --- cancelling the order's link ----------------------------------------------------------------------------

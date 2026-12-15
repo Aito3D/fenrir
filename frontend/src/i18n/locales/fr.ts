@@ -12978,6 +12978,7 @@ export default {
       cash: 'Espèces ou chèque',
       later: 'Paiement plus tard · facture avec montant dû',
       laterNeedsClient: 'Choisis un client pour un paiement plus tard',
+      useCredit: 'Utiliser l\'acompte du client ({{amount}})',
       cancelPay: 'Annuler · la commande reste impayée',
       stockAsk: '{{name}} ×{{n}} : Zoho indique stock {{stock}}. Tu l\'as quand même sous la main ?',
       stockYes: 'Oui, il repart avec',

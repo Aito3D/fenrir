@@ -92,10 +92,22 @@ describe('useCounterPay', () => {
     expect(r.result.current).toMatchObject({ active: false, wait: null, busy: false });
   });
 
-  it('the customer credit the board counts on the order is drawn with the payment', async () => {
+  it('the customer credit is not drawn unless the operator uses it', async () => {
     arrange(mkRow({ payment: { advance: 2400, retainer: 0, invoices: [inv(12400)] } }));
     const r = setup();
     await toPayment(r);
+    await act(async () => r.result.current.settle(12400));
+    await waitFor(() => expect(r.result.current.step).toBe('handover'));
+    expect(m.createOrderInvoice).toHaveBeenCalledWith('so1', { apply_credit: true, scope: 'whole', credit_cap: 12400 });
+    expect(r.result.current.creditOn).toBe(false);
+  });
+
+  it('a credit the operator uses is drawn with the payment', async () => {
+    arrange(mkRow({ payment: { advance: 2400, retainer: 0, invoices: [inv(12400)] } }));
+    const r = setup();
+    await toPayment(r);
+    act(() => r.result.current.drawCredit());
+    expect(r.result.current.creditOn).toBe(true);
     await act(async () => r.result.current.settle(10000));
     await waitFor(() => expect(r.result.current.step).toBe('handover'));
     expect(m.createOrderInvoice).toHaveBeenCalledWith('so1', { apply_credit: true, scope: 'whole', credit_cap: 12400 });

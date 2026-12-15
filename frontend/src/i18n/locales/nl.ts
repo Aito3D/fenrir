@@ -13017,6 +13017,7 @@ export default {
       cash: 'Contant of cheque',
       later: 'Later betalen · factuur met openstaand bedrag',
       laterNeedsClient: 'Kies een klant om later te betalen',
+      useCredit: 'Tegoed van de klant gebruiken ({{amount}})',
       cancelPay: 'Annuleren · de bestelling blijft onbetaald',
       stockAsk: '{{name}} ×{{n}}: Zoho toont voorraad {{stock}}. Heb je het toch bij de hand?',
       stockYes: 'Ja, het gaat mee met de klant',

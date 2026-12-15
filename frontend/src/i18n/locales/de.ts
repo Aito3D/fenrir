@@ -12993,6 +12993,7 @@ export default {
       cash: 'Bar oder Scheck',
       later: 'Später zahlen · Rechnung mit offenem Betrag',
       laterNeedsClient: 'Wähle einen Kunden für eine spätere Zahlung',
+      useCredit: 'Guthaben des Kunden verwenden ({{amount}})',
       cancelPay: 'Abbrechen · die Bestellung bleibt unbezahlt',
       stockAsk: '{{name}} ×{{n}}: Zoho zeigt Bestand {{stock}}. Hast du den Artikel trotzdem zur Hand?',
       stockYes: 'Ja, er geht mit dem Kunden mit',

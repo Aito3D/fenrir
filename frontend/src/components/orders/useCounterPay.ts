@@ -24,11 +24,13 @@ export interface CounterPayState {
   forced: string[];
   /** Line ids the operator unticked: invoiced, but left to prepare instead of handed over. */
   held: string[];
+  /** The operator chose to draw the customer's account credit (advance) on this sale. */
+  creditOn: boolean;
   active: boolean;
 }
 
 const INITIAL: CounterPayState = {
-  step: 'order', busy: false, wait: null, error: null, row: null, paid: 0, later: false, invoice: null, question: null, handedLate: [], forced: [], held: [], active: false,
+  step: 'order', busy: false, wait: null, error: null, row: null, paid: 0, later: false, invoice: null, question: null, handedLate: [], forced: [], held: [], creditOn: false, active: false,
 };
 
 const REPOST_REFUSALS = ['too_many', 'nothing_to_pack'];
@@ -250,7 +252,8 @@ export function useCounterPay(opts?: { onCreateError?: (e: unknown) => void; onN
         opts?.onNoRow?.(res);
         return;
       }
-      m.current.credit = (row.payment?.advance ?? 0) + (row.payment?.retainer ?? 0);
+      // Only the order's own retainers: the customer's account credit waits for the operator's « use credit ».
+      m.current.credit = row.payment?.retainer ?? 0;
       patch({ step: 'payment', wait: 'payment', row });
     });
 
@@ -287,11 +290,20 @@ export function useCounterPay(opts?: { onCreateError?: (e: unknown) => void; onN
     start: startChain,
     settle: settleWith,
     payLater: () => settleWith(0),
+    /** Draw the customer's account credit on this sale: what is left to collect drops by it. */
+    drawCredit: () => {
+      if (state.step !== 'payment' || !state.active || running.current) return;
+      const p = m.current.row?.payment;
+      m.current.credit = (p?.advance ?? 0) + (p?.retainer ?? 0);
+      patch({ creditOn: true });
+    },
     /** Nothing left to collect: the customer's credit covers the order, and the invoice draws it. */
     settleOnCredit: () => {
       if (state.step !== 'payment' || !state.active || running.current) return;
       m.current.paid = 0;
-      patch({ paid: 0, later: false });
+      const p = m.current.row?.payment;
+      m.current.credit = (p?.advance ?? 0) + (p?.retainer ?? 0);
+      patch({ paid: 0, later: false, creditOn: true });
       void run(async () => {
         // The credit read at creation misses a payment that landed since (a card booked between two polls, a
         // colleague's cash): the invoice would be raised without drawing it.

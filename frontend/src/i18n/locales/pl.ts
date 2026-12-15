@@ -13198,6 +13198,7 @@ export default {
       cash: 'Gotówka lub czek',
       later: 'Zapłać później · faktura z kwotą do zapłaty',
       laterNeedsClient: 'Wybierz klienta, aby zapłacić później',
+      useCredit: 'Użyj zaliczki klienta ({{amount}})',
       cancelPay: 'Anuluj · zamówienie pozostaje nieopłacone',
       stockAsk: '{{name}} ×{{n}}: Zoho pokazuje stan {{stock}}. Masz go jednak pod ręką?',
       stockYes: 'Tak, wychodzi z klientem',

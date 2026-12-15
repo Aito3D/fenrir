@@ -13050,6 +13050,7 @@ errors: {
       cash: 'Kontant eller check',
       later: 'Betala senare · faktura med utestående belopp',
       laterNeedsClient: 'Välj en kund för att betala senare',
+      useCredit: 'Använd kundens tillgodohavande ({{amount}})',
       cancelPay: 'Avbryt · ordern förblir obetald',
       stockAsk: '{{name}} ×{{n}}: Zoho visar saldo {{stock}}. Har du den ändå till hands?',
       stockYes: 'Ja, den följer med kunden',

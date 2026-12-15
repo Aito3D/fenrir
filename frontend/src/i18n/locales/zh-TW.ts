@@ -12976,6 +12976,7 @@ export default {
       cash: '現金或支票',
       later: '稍後付款 · 附應付金額的發票',
       laterNeedsClient: '請選擇客戶以便稍後付款',
+      useCredit: '使用客戶預付款（{{amount}}）',
       cancelPay: '取消 · 訂單維持未付款',
       stockAsk: '{{name}} ×{{n}}:Zoho 顯示庫存為 {{stock}}。你手邊還有嗎?',
       stockYes: '有,隨客戶帶走',

@@ -12575,6 +12575,7 @@ export default {
       cash: '현금 또는 수표',
       later: '나중에 결제 · 미수금이 있는 청구서',
       laterNeedsClient: '나중에 결제하려면 고객을 선택하세요',
+      useCredit: '고객 선수금 사용 ({{amount}})',
       cancelPay: '취소 · 주문은 미결제 상태로 남습니다',
       stockAsk: '{{name}} ×{{n}}: Zoho 재고가 {{stock}}입니다. 그래도 가지고 계신가요?',
       stockYes: '예, 고객이 가져갑니다',
