@@ -5995,7 +5995,7 @@ export type OrderEditLine = { line_id: string; quantity: number; rate?: number; 
 export interface OrderPackageContent { id: string; number: string; version: string; picklist_id: string; lines: { line_id: string; quantity: number; max: number }[]; pending: boolean }
 /** `row` is null when the edit took the order off the board. */
 /** `quote`: whether the order's quote took the same lines (null: no quote, or not an edit). */
-export type OrderEditResult = { board: OrderBoardResponse; row: OrderBoardRow | null; quote?: 'updated' | 'skipped' | 'failed' | null };
+export type OrderEditResult = { board: OrderBoardResponse; row: OrderBoardRow | null; quote?: 'updated' | 'skipped' | 'failed' | null; link?: 'updated' | 'cancelled' | 'failed' | null };
 export interface CounterOrderLine { item_id: string; quantity: number; discount?: string }
 
 export type QuoteState = 'draft' | 'sent' | 'accepted' | 'expired' | 'declined';

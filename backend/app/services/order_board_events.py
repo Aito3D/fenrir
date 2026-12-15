@@ -49,6 +49,7 @@ KINDS: dict[str, str] = {
             "sms.sent",
             "payment_link.sent",
             "payment_link.cancelled",
+            "payment_link.updated",
             "terminal.started",
             "document.emailed",
             "credit.applied",

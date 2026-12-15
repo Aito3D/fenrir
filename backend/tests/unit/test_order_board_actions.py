@@ -2755,13 +2755,13 @@ async def test_edit_sets_a_price_and_a_discount_and_mirrors_the_lines_on_the_quo
 
 
 @pytest.mark.asyncio
-async def test_edit_is_refused_while_a_payment_link_is_open(db_session, lines_edit):
+async def test_edit_goes_through_while_a_payment_link_is_open(db_session, lines_edit):
+    """The route gives the link the new amount afterwards (link_after_edit): the action no longer refuses."""
     await _board(db_session, lines_edit, _edit_order())
     db_session.add(_open_link())
     await db_session.commit()
-    with pytest.raises(actions.OrderActionRefused, match="payment_open"):
-        await actions.edit_lines(db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}])
-    assert "lines" not in lines_edit.bodies
+    await actions.edit_lines(db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}])
+    assert "lines" in lines_edit.bodies
 
 
 @pytest.mark.asyncio

@@ -22,7 +22,10 @@ export function OrderEditBar({ row, edit, onClose, onBusy, onSaved }: { row: Ord
       onSuccess: r => {
         const saved = r.row?.total ?? total; // the re-read order's total; the estimate when the order left the board
         const quote = r.quote === 'updated' ? 'quoteUpdated' : r.quote === 'skipped' ? 'quoteSkipped' : r.quote === 'failed' ? 'quoteFailed' : null;
-        showToast(t('orders.edit.done', { number: row.number, count: changes.length }) + (saved === null ? '' : ` · ${t('orders.edit.total')} ${money(saved)}`) + (quote ? ` · ${t(`orders.edit.${quote}`)}` : ''), r.quote === 'failed' ? 'warning' : 'success');
+        // The order's open payment link follows the edit; one that could not is said so, as a warning.
+        const link = r.link === 'updated' ? 'linkUpdated' : r.link === 'cancelled' ? 'linkCancelled' : r.link === 'failed' ? 'linkFailed' : null;
+        const warn = r.quote === 'failed' || r.link === 'cancelled' || r.link === 'failed';
+        showToast(t('orders.edit.done', { number: row.number, count: changes.length }) + (saved === null ? '' : ` · ${t('orders.edit.total')} ${money(saved)}`) + (quote ? ` · ${t(`orders.edit.${quote}`)}` : '') + (link ? ` · ${t(`orders.edit.${link}`)}` : ''), warn ? 'warning' : 'success');
         onSaved?.();
         onClose();
       },

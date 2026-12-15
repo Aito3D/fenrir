@@ -21,7 +21,7 @@ from backend.app.api.routes.order_board._common import (
     _with_default_email,
     router,
 )
-from backend.app.api.routes.order_board.payment import _order_payment_lock
+from backend.app.api.routes.order_board.payment import _order_payment_lock, left_before_edit, link_after_edit
 from backend.app.core.auth import RequirePermissionIfAuthEnabled
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -227,7 +227,8 @@ async def edit_order_lines(
     db: AsyncSession = Depends(get_db, scope="function"),
     user: User | None = RequirePermissionIfAuthEnabled(Permission.ORDERS_UPDATE),
 ) -> dict:
-    async with _no_payment_starting(salesorder_id):
+    async with _no_payment_starting(salesorder_id):  # held through the link's new amount too
+        left_before = await left_before_edit(db, salesorder_id)
         row = await _run(
             order_board_actions.edit_lines(
                 db,
@@ -237,10 +238,12 @@ async def edit_order_lines(
                 by=_by(user),
             )
         )
+        # "updated", "cancelled" (it could not take the new amount) or "failed" (it still asks the old one).
+        link = await link_after_edit(db, salesorder_id, left_before, user, stale=bool(row.pop("_stale", False)))
     _logged(user, salesorder_id, "edit_lines")
     # "updated", "skipped" (the quote is not one the board can write) or "failed"; None for an order without a quote.
     quote = row.pop("_quote", None)
-    return {"board": await order_board_sync.read_board(db), "row": row or None, "quote": quote}
+    return {"board": await order_board_sync.read_board(db), "row": row or None, "quote": quote, "link": link}
 
 
 @router.post("/orders", status_code=201)

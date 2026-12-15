@@ -36,7 +36,7 @@ export function useHandOverPending(orderId: string): boolean {
 export function useOrderActions(callbacks?: {
   parcel?: Callbacks<{ package_number: string }, unknown>;
   picklist?: Callbacks<{ picklist: { id: string; number: string } }, unknown>;
-  edit?: Callbacks<{ row: OrderBoardRow | null; quote?: 'updated' | 'skipped' | 'failed' | null }, unknown>;
+  edit?: Callbacks<{ row: OrderBoardRow | null; quote?: 'updated' | 'skipped' | 'failed' | null; link?: 'updated' | 'cancelled' | 'failed' | null }, unknown>;
   parcelEdit?: Callbacks<{ row: OrderBoardRow | null }, unknown>;
   handOver?: Callbacks<OrderActionResult, HandOverVars>;
   invoice?: Callbacks<OrderActionResult, InvoiceVars>;
@@ -102,6 +102,7 @@ export function useOrderActions(callbacks?: {
       await take(r.board);
       dropPreviews(v.id);
       dropPackages(v.id);
+      void queryClient.invalidateQueries({ queryKey: ['order-payment-target', v.id] }); // its link took the new amount
       callbacks?.edit?.onSuccess?.(r, undefined);
     },
     onError: (e, v) => {

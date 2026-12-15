@@ -1,6 +1,7 @@
 """The Order Board payment routes: which document the buttons charge, the amount cap, permissions, Heimdall
 refusals and the events they write. The ledger services (Task 8) and Zoho are stubbed here."""
 
+import dataclasses
 import sys
 from datetime import datetime
 
@@ -728,6 +729,141 @@ async def test_cancel_finds_the_link_paid(async_client, tokens, db_session, heim
     assert r.status_code == 409 and r.json()["detail"]["code"] == "link_paid"
     assert [e.detail for e in await _events(db_session, "payment.received")] == [{"amount": 7000, "method": "link"}]
     assert await _events(db_session, "payment_link.cancelled") == []
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_heimdall_refuses_of_a_link_still_pending_is_not_recorded(
+    async_client,
+    tokens,  # noqa: F811
+    db_session,
+    heimdall_cancel,
+    monkeypatch,
+):
+    """The bank holds a payment Heimdall has not recorded: it refuses the cancel while its copy still says pending."""
+    db_session.add(_pending_link())
+    await db_session.commit()
+    heimdall_cancel.error = HeimdallConflict("The customer has already paid this link", "conflict")
+
+    async def get_payment(db, payment_id):
+        return _link_view("pending")
+
+    monkeypatch.setattr(heimdall_service, "get_payment", get_payment)
+    r = await async_client.post(f"{BASE}/payment-link/cancel", headers=tokens["both"])
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "conflict"
+    assert (await db_session.execute(select(AitoPaymentLink))).scalar_one().status == "pending"
+    assert await _events(db_session, "payment_link.cancelled") == []
+
+
+# --- the link after a line edit ------------------------------------------------------------------------------
+
+QUOTE_ORDER = {"estimate_id": "est-1", "estimate_number": "DEV-7"}
+
+
+@pytest.fixture
+def heimdall_patch(monkeypatch):
+    """Heimdall's link edit stubbed: applies the amount, or raises `Patch.error`."""
+
+    class Patch:
+        error: Exception | None = None
+        calls: list[int] = []
+
+    async def patch(db, payment_id, *, amount=None, expires_in_days=None):
+        Patch.calls.append(amount)
+        if Patch.error is not None:
+            raise Patch.error
+        return dataclasses.replace(_link_view("pending"), amount=amount)
+
+    monkeypatch.setattr(heimdall_service, "patch_link", patch)
+    Patch.calls = []
+    return Patch
+
+
+async def _quote_link(db_session, amount):
+    link = _pending_link(amount=amount, reference="DEV-7", document_kind="quote", document_number="DEV-7")
+    db_session.add(link)
+    await db_session.commit()
+    return link
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("link_amount", "left_before", "left_after", "expected"),
+    [
+        (15000, 15000, 21000, 21000),  # made for everything left: follows the new left, up
+        (15000, 15000, 9000, 9000),  # and down
+        (5000, 15000, 3000, 3000),  # a partial one is lowered to what is left
+    ],
+)
+async def test_the_open_link_takes_the_edited_orders_amount(
+    order, db_session, heimdall_patch, heimdall_cancel, link_amount, left_before, left_after, expected
+):
+    await order(QUOTE_ORDER, left=left_after)
+    link = await _quote_link(db_session, link_amount)
+    assert await routes.link_after_edit(db_session, "so1", left_before, None) == "updated"
+    assert heimdall_patch.calls == [expected] and heimdall_cancel.calls == []
+    await db_session.refresh(link)
+    assert (link.amount, link.status) == (expected, "pending")
+    [event] = await _events(db_session, "payment_link.updated")
+    assert event.detail == {"amount": expected, "previous_amount": link_amount, "document": "DEV-7"}
+
+
+@pytest.mark.asyncio
+async def test_a_partial_link_still_covered_is_left_alone(order, db_session, heimdall_patch, heimdall_cancel):
+    await order(QUOTE_ORDER, left=21000)
+    await _quote_link(db_session, 5000)
+    assert await routes.link_after_edit(db_session, "so1", 15000, None) is None
+    assert heimdall_patch.calls == [] and heimdall_cancel.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["refused", "nothing_left", "stale"])
+async def test_a_link_that_cannot_take_the_new_amount_is_cancelled(
+    order, db_session, heimdall_patch, heimdall_cancel, case
+):
+    await order(QUOTE_ORDER, left=0 if case == "nothing_left" else 21000)
+    link = await _quote_link(db_session, 15000)
+    if case == "refused":
+        heimdall_patch.error = HeimdallUnreachable("timeout")
+    assert await routes.link_after_edit(db_session, "so1", 15000, None, stale=case == "stale") == "cancelled"
+    assert heimdall_cancel.calls == ["h-9"]
+    await db_session.refresh(link)
+    assert link.status == "cancelled"
+    [event] = await _events(db_session, "payment_link.cancelled")
+    assert event.detail["reason"] == "edited"
+
+
+@pytest.mark.asyncio
+async def test_a_link_that_can_be_neither_updated_nor_cancelled_is_reported(
+    order, db_session, heimdall_patch, heimdall_cancel
+):
+    await order(QUOTE_ORDER, left=21000)
+    link = await _quote_link(db_session, 15000)
+    heimdall_patch.error = heimdall_cancel.error = HeimdallUnreachable("timeout")
+    assert await routes.link_after_edit(db_session, "so1", 15000, None) == "failed"
+    await db_session.refresh(link)
+    assert (link.amount, link.status) == (15000, "pending")
+    assert await _events(db_session, "payment_link.cancelled") == []
+
+
+@pytest.mark.asyncio
+async def test_a_link_found_paid_by_the_edit_is_credited_not_cancelled(
+    order, db_session, heimdall_patch, heimdall_cancel, monkeypatch
+):
+    await order(QUOTE_ORDER, left=21000)
+    await _quote_link(db_session, 15000)
+    heimdall_patch.error = HeimdallConflict("settled", "conflict")
+
+    async def get_payment(db, payment_id):
+        return _link_view("paid")
+
+    async def no_refresh(db, salesorder_id):
+        return None
+
+    monkeypatch.setattr(heimdall_service, "get_payment", get_payment)
+    monkeypatch.setattr(order_board_sync, "refresh_order", no_refresh)
+    assert await routes.link_after_edit(db_session, "so1", 15000, None) is None
+    assert heimdall_cancel.calls == []
+    assert len(await _events(db_session, "payment.received")) == 1
 
 
 @pytest.mark.asyncio

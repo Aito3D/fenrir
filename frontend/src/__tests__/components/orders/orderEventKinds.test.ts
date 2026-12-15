@@ -44,7 +44,7 @@ describe('orderEventDetail', () => {
     expect(detail('prep.printed', {})).toBeNull();
   });
 
-  it.each(['terminal.started', 'payment_link.sent', 'payment_link.cancelled'])('%s joins amount and document', (kind) => {
+  it.each(['terminal.started', 'payment_link.sent', 'payment_link.cancelled', 'payment_link.updated'])('%s joins amount and document', (kind) => {
     expect(detail(kind, { amount: 12, document: 'INV-1' })).toBe(`${money(12)} · INV-1`);
     expect(detail(kind, { amount: 12 })).toBe(money(12));
     expect(detail(kind, { document: 'INV-1' })).toBe('INV-1');

@@ -127,9 +127,10 @@ async def _log(
             await db.rollback()
 
 
-async def _payment_in_flight(db: AsyncSession, salesorder_id: str) -> bool:
-    """An open payment link or an unfinished terminal charge, read as the order page reads them."""
-    link = await current_link(db, ("order", salesorder_id), kind=None)
+async def _payment_in_flight(db: AsyncSession, salesorder_id: str, *, links: bool = True) -> bool:
+    """An open payment link or an unfinished terminal charge, read as the order page reads them. `links=False`
+    for a line edit, whose route gives the open link the new amount afterwards."""
+    link = await current_link(db, ("order", salesorder_id), kind=None) if links else None
     if link is not None and link.heimdall_id is not None and link.status == "pending":  # minted: a customer may pay it
         return True
     charge = await current_terminal_payment(db, ("order", salesorder_id))

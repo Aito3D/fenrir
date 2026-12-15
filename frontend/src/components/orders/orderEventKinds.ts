@@ -25,6 +25,7 @@ const LABEL_KEY: Record<string, string> = {
   'sms.sent': 'orders.history.smsSent',
   'payment_link.sent': 'orders.history.paymentLinkSent',
   'payment_link.cancelled': 'orders.history.paymentLinkCancelled',
+  'payment_link.updated': 'orders.history.paymentLinkUpdated',
   'terminal.started': 'orders.history.terminalStarted',
   'prep.printed': 'orders.history.prepPrinted',
   'tracking.viewed': 'orders.history.trackingViewed',
@@ -65,6 +66,7 @@ export const SHORT_LABEL_KEY: Record<string, string> = {
   'sms.sent': 'orders.history.short.sms',
   'payment_link.sent': 'orders.history.short.paymentLink',
   'payment_link.cancelled': 'orders.history.short.paymentLinkCancelled',
+  'payment_link.updated': 'orders.history.short.paymentLinkUpdated',
   'terminal.started': 'orders.history.short.terminal',
   'prep.printed': 'orders.history.short.prepPrinted',
   'tracking.viewed': 'orders.history.short.trackingViewed',
@@ -158,6 +160,7 @@ export function orderEventDetail(event: Pick<OrderEvent, 'kind' | 'detail'>, cur
     case 'terminal.started':
     case 'payment_link.sent':
     case 'payment_link.cancelled':
+    case 'payment_link.updated':
       return join([money(d.amount), str(d.document)]);
   }
   return null;

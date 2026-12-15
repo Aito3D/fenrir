@@ -1,6 +1,7 @@
 """Payment routes of the Order Board."""
 
 import asyncio
+import contextlib
 import math
 from contextlib import asynccontextmanager
 from datetime import date
@@ -38,6 +39,7 @@ from backend.app.services.aito_payment_links import (
     create_order_invoice_link,
     current_link,
     link_view,
+    retarget_order_link,
 )
 from backend.app.services.aito_terminal_payments import (
     BLOCKING_STATUSES,
@@ -253,6 +255,61 @@ async def create_order_payment_link(
 
 def _open_link(link: AitoPaymentLink | None) -> bool:
     return link is not None and link.heimdall_id is not None and link.status in OPEN_STATUSES
+
+
+async def left_before_edit(db: AsyncSession, salesorder_id: str) -> int | None:
+    """What the order has left to pay before a line edit, for `link_after_edit`; None when it cannot be read."""
+    try:
+        return _order_left((await _order_for_payment(db, salesorder_id))[0])
+    except HTTPException:
+        return None
+
+
+async def link_after_edit(
+    db: AsyncSession, salesorder_id: str, left_before: int | None, user: User | None, *, stale: bool = False
+) -> str | None:
+    """After a line edit, the order's open link follows the new total, so the customer is never asked the old one.
+    A link made for everything left to pay takes the new left; a partial one keeps its amount, lowered to the new
+    left when above it. "updated"; "cancelled" when it could not be given the amount (Heimdall refused, nothing
+    left to pay, the order now pays on another document, or the order could not be re-read: `stale`) and was
+    cancelled instead; "failed" when it could be neither: it still asks the old amount. None when nothing changed
+    (no open link, same amount, or the link turned out paid). Never raises: Books has already saved the edit."""
+    link = await current_link(db, ("order", salesorder_id), kind=None)
+    if link is None or not _open_link(link) or link.status != "pending":
+        return None
+    amount = 0
+    if not stale:
+        try:
+            row, detail = await _order_for_payment(db, salesorder_id)
+        except HTTPException:
+            row, detail = {}, {}  # the edit took it off the board: nothing left to ask
+        left = _order_left(row) or 0
+        target = _target(detail, left)
+        if target is not None and str(target[1].get("number") or target[1].get("id") or "") == link.document_number:
+            cap = min(left, math.floor(_balance(target[1]) + 0.5))
+            amount = cap if link.amount == left_before else min(link.amount, cap)
+        if amount == link.amount:
+            return None
+    now = utc_now_naive()
+    outcome = "stale"
+    try:
+        if amount > 0:
+            try:
+                outcome = await retarget_order_link(db, link, amount=amount, actor_name=_by(user), now=now)
+            except (HeimdallUpstreamError, HeimdallNotConfigured) as e:  # then it must not stay out: cancel it
+                logger.warning("order %s: payment link refused its new amount (%s)", salesorder_id, type(e).__name__)
+        if outcome == "updated":
+            return "updated"
+        if outcome == "closed":
+            return None  # paid or dead meanwhile: nothing out there asks the old amount
+        await db.refresh(link)
+        paid = await cancel_order_link(db, link, actor_class="user", actor_name=_by(user), reason="edited", now=now)
+        return None if paid else "cancelled"
+    except Exception as e:  # Heimdall down, refusing, or not configured: the operator is told the link is wrong
+        logger.warning("order %s: payment link not updated after the edit (%s)", salesorder_id, type(e).__name__)
+        with contextlib.suppress(Exception):
+            await db.rollback()
+        return "failed"
 
 
 def _refuse_authorised(link: AitoPaymentLink | None) -> None:

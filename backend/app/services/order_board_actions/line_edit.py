@@ -104,8 +104,8 @@ async def edit_lines(
         number = doc.header.get("salesorder_number") or ""
         if _open_picklists(doc.detail or {}):
             raise OrderActionRefused("picklist_open")
-        # A link keeps the amount it was made for: a new total would leave the customer paying the old one.
-        if await _payment_in_flight(db, salesorder_id):
+        # An open link does not refuse: the route gives it the new amount once Books has saved (link_after_edit).
+        if await _payment_in_flight(db, salesorder_id, links=False):
             raise OrderActionRefused("payment_open")
         detail = await _reread(db, salesorder_id)  # the comparison and the floors must come from Books as it is now
         if detail.get("last_modified_time", "") != version:
@@ -267,7 +267,8 @@ async def edit_lines(
         row = await _row(db, salesorder_id)
     except OrderNotOnBoard:
         row = {}  # the edit took it off the board; the write is done
-    return {**row, "_quote": quote} if quote else row
+    # "_stale": the order could not be re-read after the save, so its new total is unknown here.
+    return {**row, **({"_quote": quote} if quote else {}), **({} if refreshed else {"_stale": True})}
 
 
 async def _mirror_on_quote(

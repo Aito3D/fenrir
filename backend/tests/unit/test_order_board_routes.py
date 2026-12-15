@@ -582,6 +582,33 @@ async def test_cancel_and_line_edit_are_refused_while_a_payment_is_being_set_up(
         assert r.status_code == 400 and r.json()["detail"] == "payment_open"
 
 
+@pytest.mark.asyncio
+async def test_a_line_edit_answers_what_became_of_the_payment_link(async_client, tokens, monkeypatch):
+    from backend.app.api.routes.order_board import fulfilment
+    from backend.app.services import order_board_actions as actions
+
+    seen = {}
+
+    async def edited(db, so, version, lines, by=None):
+        return {"id": so, "_quote": "updated", "_stale": True}
+
+    async def followed(db, so, left_before, user, *, stale=False):
+        seen.update(left_before=left_before, stale=stale)
+        return "cancelled"
+
+    async def left(db, so):
+        return 15000
+
+    monkeypatch.setattr(actions, "edit_lines", edited)
+    monkeypatch.setattr(fulfilment, "link_after_edit", followed)
+    monkeypatch.setattr(fulfilment, "left_before_edit", left)
+    body = {"version": "v1", "lines": [{"line_id": "l1", "quantity": 1}]}
+    r = await async_client.put(f"{BASE}/orders/so1/lines", json=body, headers=tokens["both"])
+    assert r.status_code == 200
+    assert (r.json()["row"], r.json()["quote"], r.json()["link"]) == ({"id": "so1"}, "updated", "cancelled")
+    assert seen == {"left_before": 15000, "stale": True}
+
+
 @pytest.fixture
 def invoice_mail(monkeypatch):
     """A fake Books for the invoice email: what it offers, what it was asked to send, and the re-read."""

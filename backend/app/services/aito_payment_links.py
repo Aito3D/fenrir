@@ -553,8 +553,10 @@ async def _cancel(
                 # return with pending writes for someone else to trip over.
                 await db.commit()
             return True  # money wins over the cancel we were attempting
-        if row.status == "processing":
-            # The card was accepted: recording a cancel here would let the caller collect the same money again.
+        if row.status in OPEN_STATUSES:
+            # The card was accepted, or Heimdall refused while its own copy still says pending (the bank holds a
+            # payment Heimdall has not recorded yet): recording a cancel here would let the caller collect the same
+            # money again, and would say "cancelled" of a link that is still live.
             await db.commit()
             raise
     if record_event:
@@ -1496,6 +1498,48 @@ async def cancel_order_link(
         logger.exception("order %s: recording payment_link.cancelled failed", salesorder_id)
         await db.rollback()
     return False
+
+
+async def retarget_order_link(
+    db: AsyncSession, row: AitoPaymentLink, *, amount: int, actor_name: str | None, now: datetime
+) -> str:
+    """Give an Order Board link the amount its edited order now asks. "updated" (the order's
+    `payment_link.updated` is recorded); "closed" when the link turned out no longer pending (the truth is adopted,
+    a payment credited); "stale" when Heimdall answered 2xx without applying the amount. Other Heimdall errors
+    propagate. Callers branch on the answer, never on `row` afterwards (`_became_paid` may expire it)."""
+    from backend.app.services import order_board_events
+
+    salesorder_id, heimdall_id, previous = row.salesorder_id, row.heimdall_id, row.amount
+    assert salesorder_id is not None and heimdall_id is not None  # an order's minted link
+    try:
+        view = await heimdall_service.patch_link(db, heimdall_id, amount=amount)
+    except HeimdallConflict:
+        was = row.status
+        _adopt(row, await heimdall_service.get_payment(db, heimdall_id), now)
+        if row.status == "paid" and was != "paid":
+            await _became_paid(db, row, now=now)
+            return "closed"
+        closed = row.status != "pending"
+        await db.commit()
+        if closed:
+            return "closed"
+        raise  # still pending, and refused: the link keeps the old amount
+    _adopt(row, view, now)
+    converged = row.status == "pending" and row.amount == amount
+    detail = {"amount": row.amount, "previous_amount": previous, "document": row.document_number}
+    await db.commit()
+    if not converged:
+        return "stale"
+    try:
+        await order_board_events.record(
+            db, salesorder_id, "payment_link.updated", actor_class="user", actor_name=actor_name, detail=detail
+        )
+        await db.commit()
+        await broadcast_pending(db)
+    except Exception:
+        logger.exception("order %s: recording payment_link.updated failed", salesorder_id)
+        await db.rollback()
+    return "updated"
 
 
 async def cancel_invoice_link(
