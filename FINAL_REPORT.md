@@ -1,76 +1,57 @@
-# Refactor-loop campaign Q1 — the print queue — final report
+# Refactor-loop campaign O9 — the order page — final report
 
-Date: 2026-11-25 → 2026-11-26 · Branch `auto-refactor-loop-q1` · UPSTREAM `5ff727a4d` (main) · BASE tag `q1/refactor-base` (`1a43aeee4`)
+Stopped by the user on 2026-12-15 after iteration 3, with the round-1 plan fully worked (8/8). Not a converged
+exit: no second survey round was run.
 
-## Outcome
-- Campaign Q1 (first on this scope). 8 iterations, 2 survey rounds, 8 squashed commits, tags `q1/loop-1` … `q1/loop-8`.
-- Ended on **MAX_ITER** (8 of 8), with 3 approved tasks still open. Round 3 was not surveyed.
-- 23 of 28 planned tasks DONE and verified; 2 closed as duplicates; 3 OPEN; 6 parked in TRIAGE.md.
-- Every iteration passed the blind verifier (iteration 2 on its second attempt: the first failed the basedpyright gate on three `rowcount` reads; fixed with `cast(CursorResult, …)`).
+- Campaign: O9 (order page, narrow scope as O7/O8). UPSTREAM 2eb4904f8, BASE `o9/refactor-base` ad53ee239.
+- Iterations run: 3 of 8. Survey rounds: 1 of 3. Commits: 3 (one per iteration). Tags: o9/refactor-base, o9/loop-1..3.
+- Why the loop ended: user stop (neither converged, MAX_ROUNDS nor MAX_ITER).
 
-## Scope
-`backend/app/api/routes/print_queue.py`, `services/queue_*.py`, `models/print_queue.py`, `schemas/print_queue.py`;
-`frontend/src/pages/QueuePage.tsx`, `components/Queue*.tsx`, `PrinterQueueWidget.tsx`, `components/queue/**`, `utils/queue*.ts`; their tests.
-`services/print_scheduler.py` was out of scope by the user's choice.
+## User-approved behavior changes (BASELINE-CHANGELOG.md)
+- T-220 cancel a preparation: when Books deletes it but answers late, the cancel counts as done and the
+  "sheet printed" stamp is cleared; the stamp delete can no longer turn a done Books delete into an error.
+- T-221 + T-230 delete a parcel whose picklist also feeds another parcel: a marker is written before the package
+  delete; whenever the delete removed the parcel in Books but a later step did not finish, holding Delete again
+  finishes it (fresh or stale version), deleting the picklist when nothing else is packed. Wider rule approved
+  2026-12-15 after two failed verifies.
+- T-222 order edit copied to its quote: a Zoho 429 opens the board's rate-limit back-off window.
+- T-223 an order with the same item on two lines: the quote copy is skipped instead of written with one line's
+  figures (also: "skipped" instead of "failed" for a busy quote, nothing_changed on an unchanged re-save).
 
-## User-approved behavior changes (BASELINE-CHANGELOG.md has the exact entries)
-| Task | Change |
-|---|---|
-| T-010 | Drag reorder only in ascending position sort with Shortest-Job-First off |
-| T-030 | Phone up/down arrows follow the same rule (hidden in descending sort) |
-| T-011 | Reordering a filtered view keeps hidden jobs' positions (visible jobs reuse the positions they hold) |
-| T-031 | Tied positions are nudged apart instead of falling back to 1..n |
-| T-012 | Cancel, batch cancel and single delete are guarded writes; a job that started printing in the gap → 409 |
-| T-032 | Stop is a guarded write; a job that finished in the gap → 409 and stays completed (the stop command is still sent to the printer first, as before) |
-| T-033 | Single edit re-checks status before saving; a job that started printing in the gap → 409 |
-| T-013 | `quantity` on POST /queue/ capped at 999 (0 or negative still treated as 1) |
-| T-004 | `position` removed from the PATCH schema; a sent `position` is ignored (200), not rejected |
-| T-005 | An ownerless batch needs `queue:update_all` |
-| T-027 | Duplicate skips a job linked to an Aito task for a user without `aito:read` (duplicate route only) |
-| T-014 | Bulk cancel continues past failures; a mixed result shows one new toast with both counts (16 locales) |
-
-## Survey rounds
-- Round 1: cleanliness 0 new + 2 triaged; security 3 new (all behavior changes); tests 0 new + 4 triaged; robustness 5 new (all behavior changes). 7 approved, 1 closed as duplicate (T-003 = T-013), 4 test items promoted.
-- Round 2: cleanliness 0 new + 4 triaged; tests 2 new + 6 triaged; security 3 new; robustness 5 new. Found two half-applied round-1 rules (T-030, T-031) and no regression. 8 approved, 1 closed as duplicate (T-024 = T-030), 6 test items promoted.
-- Round 3: not run (iteration budget spent).
-
-## Findings by auditor (plan.py stats)
-| Auditor | Filed in PLAN | DONE | OPEN | Closed as duplicate | Triaged at ingest |
+## Round 1 findings by auditor
+| auditor | filed | DONE | BLOCKED | WONTFIX | triaged |
 |---|---|---|---|---|---|
-| audit-security | 6 | 3 | 2 | 1 | 0 |
-| audit-robustness | 10 | 9 | 1 | 0 | 0 |
-| audit-tests | 12 (2 filed + 10 promoted) | 11 | 0 | 1 | 10 |
-| audit-cleanliness | 0 | 0 | 0 | 0 | 6 |
-16 findings were triaged over the campaign (cleanliness 6, tests 10); 10 were promoted and done, 6 remain in TRIAGE.md
-(`plan.py --file TRIAGE.md render --iteration 8`; promote with `plan.py promote <id> --iteration N`, the flag is required).
+| audit-security | 0 | 0 | 0 | 0 | 0 |
+| audit-robustness | 4 | 4 | 0 | 0 | 0 |
+| audit-cleanliness | 0 | 0 | 0 | 0 | 5 (T-215..T-219) |
+| audit-tests | 3 | 3 | 0 | 0 | 3 (T-227..T-229) |
+| survey (orchestrator review, user decision) | 1 (T-230) | 1 | 0 | 0 | 0 |
 
-## Metrics
-- Coverage (queue scope, statements, full suites): backend 93.28% → 95.08%; frontend 80.58% → 84.94%.
-- Tests: backend 30,165 → 30,220 passing; frontend 12,765 → 12,797 passing. 17 test files added or extended, +1,532 lines.
-- Production diff: 19 files, +124 / −29 lines (16 of the files are the locale files, one line each).
-- Golden probes: 38/38 matching at every verdict. Re-recorded under approved changes: queue-openapi, queue-schemas (T-013, T-004), queue-http, app-openapi-index (T-004), queue-i18n (T-014).
-- SURFACE.md: two sanctioned changes (PrintQueueItemUpdate loses `position`; new key `queue.toast.bulkCancelledSome`).
-- known_broken before → after: unchanged. `test_project_files_permissions.py::test_permission_matrix_covers_every_swept_route` still fails (out of scope; the primary checkout had an uncommitted edit to that file). `test_printer_hours_migrations.py::test_migration_backfills_calibrated_at_from_offset` is time-of-day dependent.
+Triaged, never worked (full evidence in TRIAGE.md; promote with `plan.py promote <id> --iteration N`):
+T-215 edit_lines re-inlines checked_quantity; T-216 edit_lines is ~190 lines; T-217 quote kept-fields tuple
+duplicated; T-218 prep-stamp delete written three times (now two after T-220); T-219 DISCOUNT_OK regex duplicate;
+T-227 _mirror_on_quote skipped/dropped-line/negative-rate branches untested; T-228 cancel-a-preparation hold
+button has no frontend test; T-229 _retainers malformed-credit fallback untested.
+
+## Gates
+- Coverage (scoped statements): backend 98.92% -> 99.13%; frontend 97.31% -> 97.31% (no frontend change).
+- known_broken: none before, none after. Load flakes seen (all pass alone, none in the diff):
+  test_scheduler_watchdog, test_filament_setting_overrides_3878, test_stl_thumbnail_off_loop, frontend
+  PrintModal / FileManagerVariant* / OrderHandoverBar + OrderPackFlow "sends one request" tests.
+- Snapshot probes: 38/38 matching at every verify. SURFACE.md: unchanged.
+- Backend suite at the last verify: 34325 passed, 1 load flake. +471 test lines, 0 removed.
+- Verifier verdicts: iteration 1 PASS; iteration 2 FAIL, FAIL, PASS; iteration 3 PASS.
 
 ## Left for humans
-OPEN, already approved by the user on 2026-11-26 (not worked: budget):
-- T-028 hide `aito_task_id` in GET /bulk/printer-queues for users without `aito:read` (fix sits in `bulk.py`; user allowed that edit).
-- T-029 cap the id lists of reorder, bulk update and create-batch at 500.
-- T-034 Clear history skips a row that is no longer history.
-Closed as duplicates: T-003 (of T-013), T-024 (of T-030).
-TRIAGE.md (no behavior change, not promoted): T-001 dead `useKg` branch, T-002 stale TODO, T-015 dead `position` prop on SortableQueueItem, T-016 shared helper for the two cancel guarded writes, T-017 redundant inner except in queue_announcements, T-018 shared test fixture.
-
-Not filed, needs a decision:
-- T-027 covers only the duplicate route. Batch dispatch and PATCH `add_copies` still copy an Aito link without checking `aito:read`; neither has a per-copy "skipped" convention.
-- `frontend/src/api/client.ts` still declares `position?` on PrintQueueItemUpdate (out of scope; harmless).
-- The Aito MCP server's code is not in this repo: if its queue-reorder tool moves jobs through PATCH `position`, it stops moving them once this merges.
-- T-031 edge: a tie nudged up by one can land on a position a hidden job holds.
-- Tests pin outcomes, not each guard, where two guards overlap (edit route dispatch 409; duplicate printer-scope check).
-- Unpinned: out-of-scope-printer 404 on edit, budget-failure rollback on duplicate, stop with no printer assigned.
-- Frontend eager preload is at 289.3 KB of a 290.0 KB build budget (not caused by this campaign).
-- The 15 non-English translations of the new toast were written by the worker and not proofread.
-
-## Not verified
-- The race fixes (cancel, delete, stop, edit) against a live scheduler on PostgreSQL: read by eye and covered by SQLite integration tests only.
-- Dependency CVE scanners (pip-audit, npm audit, semgrep) in round 2.
-- React rendering, auth-on behavior and billing are outside the golden probes; covered by unit tests and the verifier's reading of each diff.
+- No task OPEN, BLOCKED or WONTFIX. 8 triaged items above.
+- Residual risks named by the last verifier (not regressions):
+  (a) a shared-picklist parcel delete that Books REFUSES leaves its marker; if that parcel later leaves Books
+      another way, a stale empty delete request resumes the picklist step instead of being refused;
+  (b) cancel-a-preparation timeout branch: if the refreshed order is no longer stored, OrderNotOnBoard replaces
+      the Zoho error;
+  (c) two order lines with no item id count as a repeated item for T-223.
+- The parcel-delete retry paths are not covered by the goldens (unit tests only), and none of the five approved
+  changes has been exercised against the real Zoho Books.
+- The shared stamp-delete warning still reads "bookkeeping after a parcel failed" on the cancel path.
+- Not surveyed this campaign: order_board_sync/_pass.py, _recompute.py, _retainers.py, the counter-pay and
+  deposit frontend changes (auditors skimmed them and said so).
