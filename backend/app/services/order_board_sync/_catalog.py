@@ -5,17 +5,24 @@ rows. Stock (on hand, and available = on hand minus what confirmed orders commit
 every time (the ``item`` rows): those win. Prices on the copy are only shown; creating an order re-reads Books.
 """
 
+import asyncio
 import logging
+from collections.abc import Callable, Collection
 from datetime import datetime, timezone
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core import database
+from backend.app.core.tasks import spawn_background_task
 from backend.app.models.order_board_doc import OrderBoardDoc
 from backend.app.services.order_board_sync._common import (
     CALL_CEILING,
+    DAILY_BUDGET_FLOOR,
+    PENDING_PAUSE_SECONDS,
     _find_state,
     _now,
+    _pass_lock,
     _state,
     open_rate_limit_window,
     zoho_busy,
@@ -45,16 +52,25 @@ _FIELDS = (
     "available_for_sale",
     "product_type",
     "cf_nature_du_produit",
+    "brand",
+    "track_inventory",
+    "track_serial_number",
 )
 
 # (catalog_loaded_at, prepared rows): rebuilt only after a sweep, not on every search.
 _cache: tuple[str, list[tuple[dict, str, list[str]]]] | None = None
 
 
-def _stale(loaded_at: str | None) -> bool:
+def _stale(loaded_at: str | None, max_age: float = CATALOG_TTL_SECONDS) -> bool:
     if not loaded_at:
         return True
-    return (datetime.now(timezone.utc) - datetime.fromisoformat(loaded_at)).total_seconds() >= CATALOG_TTL_SECONDS
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(loaded_at)).total_seconds() >= max_age
+
+
+async def _lacks_brand(db: AsyncSession, kind: str) -> bool:
+    """These rows were stored before the copy kept brands: the 3D-product filter cannot work on them."""
+    header = (await db.execute(select(OrderBoardDoc.header).where(OrderBoardDoc.kind == kind).limit(1))).scalar()
+    return header is not None and "brand" not in header
 
 
 async def _note_sweep_failed(db: AsyncSession) -> None:
@@ -84,8 +100,8 @@ async def _stage_page(db: AsyncSession, rows: list[dict]) -> None:
     db.add_all(OrderBoardDoc(kind=_STAGE, zoho_id=i, header=h) for i, h in goods.items() if i not in have)
 
 
-async def refresh_catalog_if_stale(db: AsyncSession) -> None:
-    """Sweep Books' items when the copy is stale and the call budget allows, re-checking the budget before each page.
+async def refresh_catalog_if_stale(db: AsyncSession, max_age: float = CATALOG_TTL_SECONDS) -> None:
+    """Sweep Books' items when the copy is older than ``max_age`` seconds and the call budget allows, re-checking the budget before each page.
     The pages are staged as they arrive (``catalog_sweep`` in the board state holds the next page and the start time)
     and replace the live copy in one go when the last one is in. A tripped budget stops the sweep and the next pass
     resumes it, no back-off; a failure keeps the staged pages too but waits ``_CATALOG_RETRY_SECONDS``. Progress older
@@ -93,13 +109,14 @@ async def refresh_catalog_if_stale(db: AsyncSession) -> None:
     pass: the search falls back to asking Books."""
     state = await _state(db)
     detail = state.detail or {}
-    if not _stale(detail.get("catalog_loaded_at")) or zoho_busy(CALL_CEILING):
+    fresh = not _stale(detail.get("catalog_loaded_at"), max_age) and not await _lacks_brand(db, "catalog")
+    if fresh or zoho_busy(CALL_CEILING):
         return
     failed_at = detail.get("catalog_failed_at")
     if failed_at and _age_seconds(failed_at) < _CATALOG_RETRY_SECONDS:
         return
     sweep = detail.get("catalog_sweep")
-    if not sweep or _age_seconds(sweep["started_at"]) >= CATALOG_TTL_SECONDS:
+    if not sweep or _age_seconds(sweep["started_at"]) >= CATALOG_TTL_SECONDS or await _lacks_brand(db, _STAGE):
         await _discard_stage(db)
         await db.commit()  # before the listing: SQLite's write lock must not be held across a Books call
         sweep = {"started_at": _now(), "next_page": 1}
@@ -141,6 +158,77 @@ async def refresh_catalog_if_stale(db: AsyncSession) -> None:
     await db.commit()
 
 
+_REFRESH_TRIES = 5  # a sweep cut by the call budget resumes a minute later, this many times in all
+_refresh_task: asyncio.Task | None = None
+
+
+def request_catalog_refresh(max_age: float) -> None:
+    """Refresh the copy in the background when it is older than ``max_age`` seconds, whether the Orders sync is on or
+    not. Returns at once; one refresh runs at a time."""
+    global _refresh_task
+    if _refresh_task is None or _refresh_task.done():
+        _refresh_task = spawn_background_task(_refresh_in_background(max_age), name="catalog-refresh")
+
+
+async def _refresh_in_background(max_age: float) -> None:
+    for attempt in range(_REFRESH_TRIES):
+        if attempt:
+            await asyncio.sleep(PENDING_PAUSE_SECONDS)
+        # The lock: only a running pass may create or write the state row.
+        async with _pass_lock, database.async_session() as db:
+            if not await zoho_service.is_configured(db):
+                return
+            remaining = zoho_service.daily_remaining
+            if remaining is not None and remaining < DAILY_BUDGET_FLOOR:
+                return
+            await refresh_catalog_if_stale(db, max_age)
+            detail = (await _state(db)).detail or {}
+            done = not _stale(detail.get("catalog_loaded_at"), max_age) and not await _lacks_brand(db, "catalog")
+            if done or detail.get("catalog_failed_at"):
+                return
+
+
+async def catalog_loaded_at(db: AsyncSession) -> str | None:
+    state = await _find_state(db)
+    return ((state.detail if state else None) or {}).get("catalog_loaded_at")
+
+
+def _with_live_stock(item: dict, live: dict) -> dict:
+    return {**item, **{k: live[k] for k in ("stock_on_hand", "available_for_sale") if k in live}}
+
+
+async def catalog_items(db: AsyncSession, ids: Collection[str]) -> dict[str, dict]:
+    """The copy's rows for these item ids, with the stock the last pass read when it is newer."""
+    rows = await db.execute(
+        select(OrderBoardDoc.kind, OrderBoardDoc.zoho_id, OrderBoardDoc.header).where(
+            OrderBoardDoc.kind.in_(("catalog", "item")), OrderBoardDoc.zoho_id.in_(ids)
+        )
+    )
+    by_kind: dict[str, dict[str, dict]] = {"catalog": {}, "item": {}}
+    for kind, zoho_id, header in rows:
+        by_kind[kind][zoho_id] = header
+    return {i: _with_live_stock(h, by_kind["item"].get(i, {})) for i, h in by_kind["catalog"].items()}
+
+
+async def shift_stock(db: AsyncSession, deltas: dict[str, float]) -> None:
+    """Apply a stock movement just written to Books to every local copy, the sweep in progress included."""
+    global _cache
+    rows = await db.execute(
+        select(OrderBoardDoc).where(
+            OrderBoardDoc.kind.in_(("catalog", _STAGE, "item")), OrderBoardDoc.zoho_id.in_(deltas)
+        )
+    )
+    for doc in rows.scalars():
+        moved = {
+            k: doc.header[k] + deltas[doc.zoho_id]
+            for k in ("stock_on_hand", "available_for_sale")
+            if doc.header.get(k) is not None
+        }
+        doc.header = {**doc.header, **moved}
+    await db.commit()
+    _cache = None
+
+
 def _near(token: str, word: str) -> bool:
     """``token`` is one edit (typo, missing or extra letter) from the start of ``word``. Only for 4+ letters."""
     # The first or second letter must agree: cheap, and it skips the distance for nearly every word.
@@ -173,12 +261,13 @@ async def _prepared(db: AsyncSession, loaded_at: str) -> list[tuple[dict, str, l
     return _cache[1]
 
 
-async def search_catalog(db: AsyncSession, query: str, limit: int) -> list[dict] | None:
+async def search_catalog(
+    db: AsyncSession, query: str, limit: int, keep: Callable[[dict], bool] | None = None
+) -> list[dict] | None:
     """Catalogue items holding every word of ``query`` (any order, accents and case aside, one typo allowed per word
     of 4+ letters), best first: an exact SKU or barcode, then fewest typos, then available to sell, then words that start a
-    word of the name, then the shorter name. None when there is no local copy yet."""
-    state = await _find_state(db)
-    loaded_at = ((state.detail if state else None) or {}).get("catalog_loaded_at")
+    word of the name, then the shorter name. ``keep`` narrows the items searched. None when there is no local copy yet."""
+    loaded_at = await catalog_loaded_at(db)
     if not loaded_at:
         return None
     tokens = fold_text(query).split()
@@ -187,7 +276,7 @@ async def search_catalog(db: AsyncSession, query: str, limit: int) -> list[dict]
         d.zoho_id: d.header
         for d in (await db.execute(select(OrderBoardDoc).where(OrderBoardDoc.kind == "item"))).scalars()
     }
-    prepared = await _prepared(db, loaded_at)
+    prepared = [row for row in await _prepared(db, loaded_at) if keep is None or keep(row[0])]
     scored = []
     # Typos are only looked for when the exact words fill fewer than ``limit`` slots.
     for fuzzy in (False, True):
@@ -203,8 +292,7 @@ async def search_catalog(db: AsyncSession, query: str, limit: int) -> list[dict]
             else:
                 if fuzzy and not typos:
                     continue  # already scored by the exact pass
-                live = live_stock.get(h["item_id"], {})
-                item = {**h, **{k: live[k] for k in ("stock_on_hand", "available_for_sale") if k in live}}
+                item = _with_live_stock(h, live_stock.get(h["item_id"], {}))
                 exact = code in {fold_text(h.get(k)) for k in CODES if h.get(k)}
                 in_stock = (item.get("available_for_sale", item.get("stock_on_hand")) or 0) > 0
                 scored.append(((not exact, typos, not in_stock, -starts, len(h.get("name") or "")), item))

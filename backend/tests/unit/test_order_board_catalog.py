@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
+from backend.app.core import database
 from backend.app.models.order_board_doc import OrderBoardDoc
 from backend.app.services import order_board_actions as actions, order_board_sync as sync
 from backend.app.services.order_board_sync import _catalog
@@ -306,3 +307,84 @@ async def test_a_failed_sweep_is_not_retried_before_the_back_off_but_is_after(db
     assert calls == [1, 1]
     assert await _ids_in_catalog(db_session) == ["fresh"]
     assert "catalog_failed_at" not in (await sync._find_state(db_session)).detail
+
+
+def _minutes_ago(n):
+    return (datetime.now(timezone.utc) - timedelta(minutes=n)).isoformat()
+
+
+@pytest.mark.asyncio
+async def test_keep_filters_before_the_limit(db_session):
+    await _seed(db_session, [*(_goods(f"a{n}", "PETG", stock=5) for n in range(9)), _goods("last", "PETG tres long")])
+    kept = await sync.search_catalog(db_session, "petg", 1, keep=lambda i: i["item_id"] == "last")
+    assert [i["item_id"] for i in kept] == ["last"]
+    assert len(await sync.search_catalog(db_session, "petg", 20)) == 10  # no filter: everything, as before
+
+
+@pytest.mark.asyncio
+async def test_refresh_honours_a_shorter_max_age(db_session, monkeypatch):
+    await _seed(db_session, [_goods("keep", "Item", brand=None)], loaded_at=_minutes_ago(15))
+    asked = _pages(monkeypatch, total=1)
+    await _catalog.refresh_catalog_if_stale(db_session)
+    assert asked == []
+    await _catalog.refresh_catalog_if_stale(db_session, 600)
+    assert asked == [1]
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_copy_made_before_brands_were_kept_is_stale(db_session, monkeypatch):
+    await _seed(db_session, [_goods("keep", "Item")])
+    asked = _pages(monkeypatch, total=1)
+    await _catalog.refresh_catalog_if_stale(db_session)
+    assert asked == [1]
+    await _catalog.refresh_catalog_if_stale(db_session)
+    assert asked == [1]  # the new copy has the key, even when Books gave no brand
+
+
+@pytest.mark.asyncio
+async def test_staged_pages_without_brands_are_not_resumed(db_session, monkeypatch):
+    await _seed(db_session, [_goods("keep", "Item")], loaded_at=_minutes_ago(60))
+    state = await sync._find_state(db_session)
+    state.detail = {**state.detail, "catalog_sweep": {"started_at": _minutes_ago(1), "next_page": 2}}
+    db_session.add(OrderBoardDoc(kind=_catalog._STAGE, zoho_id="p1", header=_goods("p1", "Page one")))
+    await db_session.commit()
+    asked = _pages(monkeypatch, total=2)
+    await _catalog.refresh_catalog_if_stale(db_session)
+    assert asked == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_shift_stock_updates_copy_stage_and_live_rows(db_session):
+    await _seed(db_session, [_goods("A", "PETG", stock=10, available_for_sale=9)])
+    for kind in ("item", _catalog._STAGE):
+        db_session.add(OrderBoardDoc(kind=kind, zoho_id="A", header=_goods("A", "PETG", stock=10)))
+    await db_session.commit()
+    assert (await sync.search_catalog(db_session, "petg", 8))[0]["stock_on_hand"] == 10
+    await sync.shift_stock(db_session, {"A": -2})
+    rows = (await db_session.execute(select(OrderBoardDoc).where(OrderBoardDoc.zoho_id == "A"))).scalars().all()
+    assert {r.kind: r.header["stock_on_hand"] for r in rows} == {"catalog": 8, "item": 8, _catalog._STAGE: 8}
+    assert next(r for r in rows if r.kind == "catalog").header["available_for_sale"] == 7
+    assert (await sync.search_catalog(db_session, "petg", 8))[0]["stock_on_hand"] == 8
+    assert (await sync.catalog_items(db_session, ["A", "nope"]))["A"]["stock_on_hand"] == 8
+
+
+@pytest.mark.asyncio
+async def test_a_requested_refresh_runs_once_even_with_the_orders_sync_off(test_engine, db_session, monkeypatch):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from backend.app.models.settings import Settings
+
+    async def configured(db):
+        return True
+
+    monkeypatch.setattr(database, "async_session", async_sessionmaker(test_engine, expire_on_commit=False))
+    monkeypatch.setattr(zoho_service, "is_configured", configured)
+    monkeypatch.setattr(zoho_service, "daily_remaining", None)
+    db_session.add(Settings(key="order_board_sync_enabled", value="false"))
+    await _seed(db_session, [_goods("keep", "Item", brand=None)], loaded_at=_minutes_ago(15))
+    asked = _pages(monkeypatch, total=1)
+    sync.request_catalog_refresh(600)
+    sync.request_catalog_refresh(600)
+    await _catalog._refresh_task
+    assert asked == [1]
+    assert await sync.catalog_loaded_at(db_session) > _minutes_ago(1)

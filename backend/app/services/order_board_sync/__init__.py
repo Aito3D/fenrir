@@ -22,7 +22,13 @@ One module per area; the names callers use are re-exported here. Module state
 
 from backend.app.core.websocket import ws_manager
 from backend.app.services.order_board_sync._board import find_board_row, read_board
-from backend.app.services.order_board_sync._catalog import search_catalog
+from backend.app.services.order_board_sync._catalog import (
+    catalog_items,
+    catalog_loaded_at,
+    request_catalog_refresh,
+    search_catalog,
+    shift_stock,
+)
 from backend.app.services.order_board_sync._common import (
     CALL_CEILING,
     DAILY_BUDGET_FLOOR,
@@ -82,6 +88,8 @@ __all__ = [
     "_unconfirmed",
     "_written_at",
     "announce_board_change",
+    "catalog_items",
+    "catalog_loaded_at",
     "find_board_row",
     "find_quote",
     "find_stored",
@@ -95,9 +103,11 @@ __all__ = [
     "read_finished_order",
     "read_quotes",
     "refresh_order",
+    "request_catalog_refresh",
     "run_loop",
     "run_pass",
     "save_settings",
+    "shift_stock",
     "start_order_board_sync",
     "store_quote",
     "ws_manager",
