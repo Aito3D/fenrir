@@ -16,7 +16,7 @@ import { useScan } from './useScan';
  *  pauses a second, best first (the server ranks, in-stock first), the ones already on the order left out. ↑/↓ pick a
  *  result and Enter adds it. A scanner types its code and Enter faster than the search answers: that Enter asks at
  *  once, then adds the item whose SKU, UPC or EAN is the code (or the only hit), never a guess among several. */
-export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label, className = 'max-w-md', inline = false, onOpenChange }: {
+export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label, className = 'max-w-md', inline = false, onOpenChange, source, stockOnly = false }: {
   orderItemIds: Set<string>;
   currency: string;
   disabled: boolean;
@@ -27,6 +27,10 @@ export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label
   inline?: boolean;
   /** Two characters or more are typed: the results (or the wait for them) own the space below. */
   onOpenChange?: (open: boolean) => void;
+  /** Where the items come from, with its query key. Default: the whole goods catalogue. */
+  source?: { key: string; search: (q: string) => Promise<{ items: OrderItemHit[] }> };
+  /** Show what is on the shelf instead of what can be sold, and no price. */
+  stockOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const placeholder = label ?? t('orders.edit.search');
@@ -39,8 +43,8 @@ export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label
   const typed = text.trim();
   const asking = q.length >= 2 && typed.length >= 2;
   const { data, error, isFetching } = useQuery({
-    queryKey: ['order-items', q],
-    queryFn: () => api.searchOrderItems(q),
+    queryKey: [source?.key ?? 'order-items', q],
+    queryFn: () => (source ? source.search(q) : api.searchOrderItems(q)),
     enabled: asking,
     // A sync pass can spend the Books call budget for a few seconds (503): keep asking rather than go silent.
     retry: (n, e) => n < (e instanceof ApiError && e.status === 503 ? 5 : 1),
@@ -127,7 +131,7 @@ export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label
       {hits.length > 0 ? (
         <ul className={`${pop} overflow-hidden rounded-md border border-bambu-dark-tertiary bg-bambu-dark-secondary`}>
           {hits.map((h, i) => {
-            const sellable = available(h);
+            const shown = stockOnly ? h.stock_on_hand : available(h);
             return (
               <li key={h.id}>
                 <button
@@ -147,12 +151,12 @@ export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label
                       {matchedCode(h, q) && <span data-testid="matched-code" className="text-bambu-green">{matchedCode(h, q)}</span>}
                     </span>
                   </span>
-                  {sellable !== null && (
-                    <span className={`text-xs tabular-nums ${sellable > 0 ? TONE.success.text : TONE.warning.text}`}>
-                      {t('orders.edit.availableN', { n: formatQty(sellable) })}
+                  {shown !== null && (
+                    <span className={`text-xs tabular-nums ${shown > 0 ? TONE.success.text : TONE.warning.text}`}>
+                      {t(stockOnly ? 'stockAdjustment.inStock' : 'orders.edit.availableN', { n: formatQty(shown) })}
                     </span>
                   )}
-                  <span className="text-xs tabular-nums text-bambu-gray">{formatMoney(h.rate, currency)}</span>
+                  {!stockOnly && <span className="text-xs tabular-nums text-bambu-gray">{formatMoney(h.rate, currency)}</span>}
                 </button>
               </li>
             );

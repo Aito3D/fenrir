@@ -1,4 +1,5 @@
 import type { OrderItemHit } from '../../api/client';
+import { TONE } from '../orders/orderStatus';
 
 /** The operator's list: pure rules and its copy in the browser. */
 
@@ -21,6 +22,8 @@ export const countOf = (line: StockLine): number => (line.mode === 'count' ? lin
 export const stockMoved = (line: StockLine): boolean => line.mode === 'count' && stockOf(line) !== line.typedAt;
 
 export const formatDelta = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+
+export const deltaTone = (n: number) => (n < 0 ? TONE.danger.text : n > 0 ? TONE.success.text : 'text-bambu-gray');
 
 export function addItem(lines: StockLine[], item: OrderItemHit): StockLine[] {
   if (lines.some(l => l.item.id === item.id)) return lines;

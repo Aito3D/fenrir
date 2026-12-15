@@ -67,6 +67,8 @@ const loadOrderBoardPage = () => import('./pages/OrderBoardPage').then(m => ({ d
 const OrderBoardPage = lazyWithReload(loadOrderBoardPage);
 const loadRevenuePage = () => import('./pages/RevenuePage').then(m => ({ default: m.RevenuePage }));
 const RevenuePage = lazyWithReload(loadRevenuePage);
+const loadStockAdjustmentPage = () => import('./pages/StockAdjustmentPage').then(m => ({ default: m.StockAdjustmentPage }));
+const StockAdjustmentPage = lazyWithReload(loadStockAdjustmentPage);
 // Design bench for the Done celebration, dev-only in the literal sense: the
 // ternary is what keeps it out of production, not the route guard below.
 // `import.meta.env.DEV` is replaced by `false` at build time, so the whole
@@ -104,6 +106,7 @@ const ROUTE_PRELOADS: RoutePreloadTable = [
   [/^\/aito(\/|$)/, loadAitoPage],
   [/^\/orders\/?$/, loadOrderBoardPage],
   [/^\/revenue\/?$/, loadRevenuePage],
+  [/^\/stock-adjustment\/?$/, loadStockAdjustmentPage],
   [/^\/files\/?$/, loadFileManagerPage],
   [/^\/t\/o\/[^/]+$/, loadOrderTrackPage],
   [/^\/(t|track)\/[^/]+$/, loadAitoTrackPage],
@@ -369,6 +372,7 @@ const router = createBrowserRouter(
         <Route path="aito" element={<PermissionRoute permission="aito:read"><AitoPage /></PermissionRoute>} />
         <Route path="orders" element={<PermissionRoute permission="orders:read"><OrderBoardPage /></PermissionRoute>} />
         <Route path="revenue" element={<PermissionRoute permission="revenue:read"><RevenuePage /></PermissionRoute>} />
+        <Route path="stock-adjustment" element={<PermissionRoute permission="stock_adjust:read"><StockAdjustmentPage /></PermissionRoute>} />
         <Route path="inventory" element={<InventoryPage />} />
         <Route path="files" element={<FileManagerPage />} />
         <Route path="files/trash" element={<LibraryTrashPage />} />
