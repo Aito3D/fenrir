@@ -84,7 +84,7 @@ def _failures() -> Iterator[None]:
 
 @router.get("")
 async def get_stock_adjustment(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.STOCK_ADJUST_READ),
 ):
     """The reasons and the age of the stock copy. A copy over 10 minutes old is refreshed behind the answer."""
@@ -98,7 +98,7 @@ async def get_stock_adjustment(
 @router.get("/items")
 async def search_stock_items(
     q: Annotated[str, Query(min_length=2, max_length=100)],
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.STOCK_ADJUST_READ),
 ):
     """3D products matching ``q`` in the local copy; never asks Books."""
@@ -112,7 +112,7 @@ async def search_stock_items(
 @router.get("/items/live")
 async def get_live_stock_items(
     ids: Annotated[str, Query(max_length=6500)],
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.STOCK_ADJUST_READ),
 ):
     """The stock of these products as Books has it now; one it no longer offers is left out."""
@@ -128,7 +128,7 @@ async def get_live_stock_items(
 @router.get("/today")
 async def get_todays_stock_adjustment(
     reason_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.STOCK_ADJUST_READ),
 ):
     """The document the next list with this reason would be added to, when there is one."""
@@ -144,7 +144,7 @@ async def get_todays_stock_adjustment(
 @router.post("/send")
 async def send_stock_adjustment(
     body: SendBody,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     user: User | None = RequirePermissionIfAuthEnabled(Permission.STOCK_ADJUST_WRITE),
 ):
     reason = _reason(body.reason_id)
