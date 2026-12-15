@@ -13541,7 +13541,7 @@ export default {
     title: 'Voorraadcorrectie',
     search: 'Naam, SKU of barcode',
     empty: 'Zoek of scan een product om de lijst te beginnen.',
-    copyAge: 'Zoho-voorraad gelezen {{when}}',
+    copyAge: 'Zoho-voorraad gelezen: {{when}}',
     noCopy: 'Producten worden uit Zoho gelezen…',
     product: 'Artikel',
     stock: 'Voorraad',

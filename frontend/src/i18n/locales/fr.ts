@@ -13502,7 +13502,7 @@ export default {
     title: 'Ajustement de stock',
     search: 'Nom, SKU ou code-barres',
     empty: 'Cherchez ou scannez un produit pour commencer la liste.',
-    copyAge: 'Stock Zoho lu {{when}}',
+    copyAge: 'Stock Zoho lu : {{when}}',
     noCopy: 'Lecture des produits dans Zoho…',
     product: 'Produit',
     stock: 'Stock',

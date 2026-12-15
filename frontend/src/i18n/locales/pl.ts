@@ -13722,7 +13722,7 @@ export default {
     title: 'Korekta stanu',
     search: 'Nazwa, SKU lub kod kreskowy',
     empty: 'Wyszukaj lub zeskanuj produkt, aby rozpocząć listę.',
-    copyAge: 'Stan z Zoho odczytano {{when}}',
+    copyAge: 'Stan z Zoho odczytano: {{when}}',
     noCopy: 'Odczytywanie produktów z Zoho…',
     product: 'Produkt',
     stock: 'Stan',

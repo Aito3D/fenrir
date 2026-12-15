@@ -13574,7 +13574,7 @@ export default {
     title: 'Stock adjustment',
     search: 'Name, SKU or barcode',
     empty: 'Search or scan a product to start the list.',
-    copyAge: 'Zoho stock read {{when}}',
+    copyAge: 'Zoho stock read: {{when}}',
     noCopy: 'Reading the product list from Zoho…',
     product: 'Product',
     stock: 'Stock',

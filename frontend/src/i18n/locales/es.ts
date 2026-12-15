@@ -13525,7 +13525,7 @@ export default {
     title: 'Ajuste de existencias',
     search: 'Nombre, SKU o código de barras',
     empty: 'Busca o escanea un producto para empezar la lista.',
-    copyAge: 'Existencias de Zoho leídas {{when}}',
+    copyAge: 'Existencias de Zoho leídas: {{when}}',
     noCopy: 'Leyendo los productos de Zoho…',
     product: 'Producto',
     stock: 'Existencias',

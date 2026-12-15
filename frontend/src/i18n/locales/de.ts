@@ -13517,7 +13517,7 @@ export default {
     title: 'Bestandskorrektur',
     search: 'Name, SKU oder Barcode',
     empty: 'Produkt suchen oder scannen, um die Liste zu beginnen.',
-    copyAge: 'Zoho-Bestand gelesen {{when}}',
+    copyAge: 'Zoho-Bestand gelesen: {{when}}',
     noCopy: 'Produkte werden aus Zoho gelesen…',
     product: 'Produkt',
     stock: 'Bestand',

@@ -13500,7 +13500,7 @@ export default {
     title: '库存调整',
     search: '名称、SKU 或条形码',
     empty: '搜索或扫描产品以开始列表。',
-    copyAge: 'Zoho 库存读取于 {{when}}',
+    copyAge: 'Zoho 库存读取于：{{when}}',
     noCopy: '正在从 Zoho 读取产品…',
     product: '产品',
     stock: '库存',

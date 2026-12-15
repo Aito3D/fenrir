@@ -13500,7 +13500,7 @@ export default {
     title: '庫存調整',
     search: '名稱、SKU 或條碼',
     empty: '搜尋或掃描產品以開始清單。',
-    copyAge: 'Zoho 庫存讀取於 {{when}}',
+    copyAge: 'Zoho 庫存讀取於：{{when}}',
     noCopy: '正在從 Zoho 讀取產品…',
     product: '產品',
     stock: '庫存',

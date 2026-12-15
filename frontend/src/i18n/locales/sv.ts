@@ -13574,7 +13574,7 @@ errors: {
     title: 'Lagerjustering',
     search: 'Namn, SKU eller streckkod',
     empty: 'Sök eller skanna en produkt för att börja listan.',
-    copyAge: 'Zoho-lagret lästes {{when}}',
+    copyAge: 'Zoho-lagret lästes: {{when}}',
     noCopy: 'Läser produkter från Zoho…',
     product: 'Artikel',
     stock: 'Lager',

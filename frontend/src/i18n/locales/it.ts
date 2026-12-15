@@ -13502,7 +13502,7 @@ export default {
     title: 'Rettifica di magazzino',
     search: 'Nome, SKU o codice a barre',
     empty: 'Cerca o scansiona un prodotto per iniziare la lista.',
-    copyAge: 'Giacenze Zoho lette {{when}}',
+    copyAge: 'Giacenze Zoho lette: {{when}}',
     noCopy: 'Lettura dei prodotti da Zoho…',
     product: 'Prodotto',
     stock: 'Giacenza',
