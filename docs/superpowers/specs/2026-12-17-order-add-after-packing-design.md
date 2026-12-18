@@ -94,3 +94,15 @@ The user's rule: **the invoice must always match what the order holds.**
   drafts, a draft invoice covering the whole order is treated as "fully invoiced" too.
 - Tests: edit on an all-packed order; raise a packed line; invoice amended with SO-linked lines (stubbed Zoho);
   failed amend leaves the order saved and reports "failed"; retry amends; handover refused while stale; handover after amend creates no invoice.
+
+## As built — live Books probe (2026-12-18)
+
+Run on Books with a throwaway contact; every record deleted afterwards.
+
+- `PUT /invoices/{id}` with the existing lines (their `line_item_id`) plus a new line carrying `salesorder_item_id`
+  is accepted, and Books sets that SO line's `quantity_invoiced` at once. No double billing at handover.
+- A **sent** (or paid) invoice is refused without a reason: "Saisissez les raisons de mise à jour d'une facture
+  envoyée". Sending a top-level `"reason"` in the body makes it go through. Drafts need no reason.
+- A **paid** invoice amended becomes `partially_paid`, balance = the added amount.
+- A **draft** invoice counts in the SO's `quantity_invoiced` (so "fully invoiced" needs no special case).
+- Side effect of the probe: invoice numbers FA-26-4919, 4920, 4921 were consumed and deleted (gap in the sequence).
