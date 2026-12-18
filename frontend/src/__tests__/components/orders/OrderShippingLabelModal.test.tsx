@@ -135,4 +135,15 @@ describe('OrderShippingLabelModal', () => {
     await user.click(printBtn());
     expect(await screen.findByText('Could not prepare the shipping label')).toBeInTheDocument();
   });
+
+  it('closes by itself once the print attempt is over', async () => {
+    build.mockImplementation(() => { throw new Error('boom'); });
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    open(row(), onClose);
+    await pick(user);
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(printBtn());
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
 });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Tag } from 'lucide-react';
 import type { OrderPanelRow } from '../../api/client';
@@ -34,8 +34,15 @@ export function OrderShippingLabelModal({ row, onClose }: { row: OrderPanelRow; 
   const reference = invoices.length ? invoices[invoices.length - 1].number : row.number;
   const { print, busy } = usePrintBlob({ failureMessage: t('aito.shippingLabelPrintFailed'), downloadFilename: `etiquette-${reference}.html` });
 
+  // Closed once the label is handed to the printer: closing on the click would unmount the print before it starts.
+  const printed = useRef(false);
+  useEffect(() => {
+    if (printed.current && !busy) requestClose();
+  }, [busy, requestClose]);
+
   const printLabel = () => {
     if (!ready) return;
+    printed.current = true;
     void print(async () => {
       // Same lazy chunk as the Aito button: react-dom/server and the QR code belong to this click.
       const { buildShippingLabelHtml } = await import('../../utils/shippingLabel');
