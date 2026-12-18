@@ -3,6 +3,7 @@ the labour its hours carry. `build_period` is pure; `read_period` gathers its in
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -220,7 +221,7 @@ class Shared:
     fixed_config: dict[str, dict]
     fixed_cache: dict
     depreciation: dict
-    runs: tuple
+    runs: tuple[list[production.Run], dict[int, production.MachineRate], float, production.FilamentPrices]
     printer_names: dict[int, str]
     time: dict
 
@@ -327,7 +328,7 @@ def time_settings(sh: Shared) -> dict:
 _ONE_DECIMAL = frozenset({"hours", "paidHours", "per100", "units"})
 
 
-def rounded(value, key: str = ""):
+def rounded(value: Any, key: str = "") -> Any:
     """Money to the franc (Math.round, as the page), hours, units and the per-100 figure to one decimal."""
     if isinstance(value, dict):
         return {k: rounded(v, k) for k, v in value.items()}
