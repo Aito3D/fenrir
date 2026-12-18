@@ -9,6 +9,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.routes.settings import set_setting
 from backend.app.core.auth import RequirePermissionIfAuthEnabled
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -32,6 +33,7 @@ from backend.app.schemas.calculator import (
 )
 from backend.app.services import zoho_filaments
 from backend.app.services.calculator_insights import calculator_insights_service
+from backend.app.services.energy_price import stored_price
 
 logger = logging.getLogger(__name__)
 
@@ -380,13 +382,20 @@ async def _get_or_create_defaults(db: AsyncSession) -> CalculatorDefaults:
     return defaults
 
 
+async def _defaults_response(db: AsyncSession, defaults: CalculatorDefaults) -> CalculatorDefaultsResponse:
+    """The electricity price is the Settings one (`energy_cost_per_kwh`): the row's own column is no longer read."""
+    out = CalculatorDefaultsResponse.model_validate(defaults)
+    out.electricity_tariff = await stored_price(db)
+    return out
+
+
 @router.get("/defaults", response_model=CalculatorDefaultsResponse)
 async def get_calculator_defaults(
     db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePermissionIfAuthEnabled(Permission.CALCULATOR_READ),
 ):
     """Get the global calculator defaults (created on first access)."""
-    return await _get_or_create_defaults(db)
+    return await _defaults_response(db, await _get_or_create_defaults(db))
 
 
 @router.patch("/defaults", response_model=CalculatorDefaultsResponse)
@@ -399,6 +408,9 @@ async def update_calculator_defaults(
     defaults = await _get_or_create_defaults(db)
 
     changes = update_data.model_dump(exclude_unset=True, exclude_none=True)
+    tariff = changes.pop("electricity_tariff", None)
+    if tariff is not None and tariff != await stored_price(db):
+        await set_setting(db, "energy_cost_per_kwh", str(tariff))
 
     # Sending a value identical to what is already stored must not touch the
     # row: the old ORM `setattr` path relied on SQLAlchemy's own dirty-state
@@ -459,7 +471,7 @@ async def update_calculator_defaults(
     await db.commit()
     await db.refresh(defaults)
     logger.info("Updated calculator defaults")
-    return defaults
+    return await _defaults_response(db, defaults)
 
 
 # --- Insights ---

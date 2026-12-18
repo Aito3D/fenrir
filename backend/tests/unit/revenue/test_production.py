@@ -54,6 +54,8 @@ def test_run_cost_uses_measured_figures_and_estimates_the_rest():
     # 2 h: energy 0.2 kW × 50 × 2 = 20, wear 200, filament 10 g × 3 = 30.
     assert run_cost(run(7200, grams=10), RATE, 50, 3) == {"filament": 30, "energy": 20, "wear": 200}
     assert run_cost(run(7200, cost=5, energy=1, wear=2), RATE, 50, 3) == {"filament": 5, "energy": 1, "wear": 2}
+    # A measured 0 is a dead counter: estimated like a print that measured nothing.
+    assert run_cost(run(7200, cost=5, energy=0, wear=2), RATE, 50, 3)["energy"] == 20
     # An unknown printer still counts its filament.
     assert run_cost(run(7200, cost=5), None, 50, 3) == {"filament": 5, "energy": 0, "wear": 0}
     # Known grams are priced at the purchase price, whatever the print recorded.
@@ -64,11 +66,11 @@ def test_run_cost_uses_measured_figures_and_estimates_the_rest():
 
 def test_costs_by_day_buckets_on_the_org_day_from_the_start_date():
     runs = [
-        run(cost=10, energy=0, wear=0, at=datetime(2026, 9, 2, 5)),  # 19:00 on 09-01 in Tahiti
+        run(cost=10, energy=1, wear=0, at=datetime(2026, 9, 2, 5)),  # 19:00 on 09-01 in Tahiti
         run(cost=7, energy=0, wear=0, at=datetime(2026, 6, 30, 20)),
     ]
     out = costs_by_day(runs, {1: RATE}, 50, FilamentPrices([]), since="2026-07-01")
-    assert out.by_day == {"2026-09-01": {"filament": 10, "energy": 0, "wear": 0}}
+    assert out.by_day == {"2026-09-01": {"filament": 10, "energy": 1, "wear": 0}}
     assert out.first_day == "2026-09-01"
 
 
@@ -187,7 +189,7 @@ async def test_read_production_costs_prices_each_stored_run_on_its_org_day(engin
                 repair_rate_pct=0,
             )  # wear 1/h, energy 1 kW × 10 = 10/h
         )
-        await conn.execute(CalculatorDefaults.__table__.insert().values(electricity_tariff=10))
+        await conn.execute(Settings.__table__.insert().values(key="energy_cost_per_kwh", value="10"))
         providers = [{"name": "A", "hourlyRate": 10, "hoursPerDay": 2, "daysPerWeek": 7, "since": "2026-09-01"}]
         await conn.execute(Settings.__table__.insert().values(key="revenue_labor", value=json.dumps(providers)))
         rows = [

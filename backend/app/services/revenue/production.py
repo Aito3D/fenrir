@@ -11,10 +11,11 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from backend.app.models.calculator import CalculatorDefaults, CalculatorFilament, CalculatorPrinter
+from backend.app.models.calculator import CalculatorFilament, CalculatorPrinter
 from backend.app.models.print_log import RUN_OPEN, PrintLogEntry
 from backend.app.models.printer import Printer
 from backend.app.models.settings import Settings
+from backend.app.services.energy_price import DEFAULT_PRICE
 from backend.app.services.revenue.config import ORG_TIME_ZONE
 from backend.app.services.revenue.dates import _org_day_of, add_days, all_days, days_in_month
 from backend.app.services.revenue.fixed_accounts import Charge, charges_by_month
@@ -144,7 +145,8 @@ def run_cost(run: Run, rate: MachineRate | None, tariff: float, filament_per_g: 
     if run.grams and filament_per_g is not None:
         filament = run.grams * filament_per_g
     energy = run.energy_cost
-    if energy is None and rate is not None:
+    # A measured 0 is a dead plug counter (the shop's Matter plugs before 2026-12-14), not a print that used nothing.
+    if not energy and rate is not None:
         energy = rate.watts / 1000 * tariff * hours
     wear = run.wear_cost
     if wear is None and rate is not None:
@@ -362,7 +364,12 @@ async def read_runs(conn: AsyncConnection) -> tuple[list[Run], dict[int, Machine
         for pid, name, model in (await conn.execute(select(Printer.id, Printer.name, Printer.model))).all()
         if (rate := match_rate(model, name, rates)) is not None
     }
-    tariff = (await conn.execute(select(CalculatorDefaults.electricity_tariff).limit(1))).scalar() or 0.0
+    # The one electricity price of the app, as the calculator reads it (energy_price.stored_price).
+    raw = (await conn.execute(select(Settings.value).where(Settings.key == "energy_cost_per_kwh"))).scalar()
+    try:
+        tariff = float(raw) if raw else DEFAULT_PRICE
+    except ValueError:
+        tariff = DEFAULT_PRICE
     prices = FilamentPrices(
         (m, c)
         for m, c in (await conn.execute(select(CalculatorFilament.material, CalculatorFilament.cost_per_kg))).all()

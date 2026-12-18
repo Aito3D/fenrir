@@ -474,6 +474,8 @@ async def revenue_data_stamp(conn: AsyncConnection) -> str:
     ):
         n, at = (await conn.execute(select(func.count(), func.max(col)).select_from(model))).one()
         parts.append(f"{n}@{at or ''}")
+    # The electricity price costs the prints that measured no energy.
+    parts.append(f"kwh@{await get_setting(conn, 'energy_cost_per_kwh') or ''}")
     # The labour list feeds the daily margin.
     at = (await conn.execute(select(Settings.updated_at).where(Settings.key == "revenue_labor"))).scalar()
     parts.append(f"revenue_labor@{at or ''}")

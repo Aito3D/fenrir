@@ -606,7 +606,7 @@ class TestCalculatorDefaults:
         resp = await async_client.get("/api/v1/calculator/defaults")
         assert resp.status_code == 200
         defaults = resp.json()
-        assert defaults["electricity_tariff"] == 120.0
+        assert defaults["electricity_tariff"] == 0.15  # the Settings price, not the row's column
         assert defaults["labor_rate_per_hour"] == 3000.0
         assert defaults["consumables_packaging_flat"] == 30.0
         assert defaults["failure_rate_pct"] == 30.0
@@ -833,7 +833,7 @@ class TestCalculatorDefaults:
         assert resp.status_code == 200
         assert resp.json()["tax_pct"] == 11.0
         # Other fields untouched
-        assert resp.json()["electricity_tariff"] == 120.0
+        assert resp.json()["labor_rate_per_hour"] == 3000.0
 
         resp = await async_client.get("/api/v1/calculator/defaults")
         assert resp.json()["tax_pct"] == 11.0
@@ -849,7 +849,7 @@ class TestCalculatorDefaults:
             async_client, "/api/v1/calculator/defaults", {"electricity_tariff": float("inf")}
         )
         assert resp.status_code == 422
-        assert (await async_client.get("/api/v1/calculator/defaults")).json()["electricity_tariff"] == 120.0
+        assert (await async_client.get("/api/v1/calculator/defaults")).json()["electricity_tariff"] == 0.15
 
     @pytest.mark.asyncio
     async def test_patch_rejects_electricity_tariff_above_ceiling(self, async_client):
@@ -868,6 +868,14 @@ class TestCalculatorDefaults:
         resp = await async_client.patch("/api/v1/calculator/defaults", json={"electricity_tariff": 99_999_999.0})
         assert resp.status_code == 200
         assert resp.json()["electricity_tariff"] == 99_999_999.0
+
+    @pytest.mark.asyncio
+    async def test_electricity_tariff_is_the_settings_price(self, async_client):
+        """One price for the app: the calculator reads and writes Settings' energy_cost_per_kwh."""
+        await async_client.patch("/api/v1/calculator/defaults", json={"electricity_tariff": 60})
+        assert (await async_client.get("/api/v1/settings")).json()["energy_cost_per_kwh"] == 60
+        await async_client.patch("/api/v1/settings", json={"energy_cost_per_kwh": 45})
+        assert (await async_client.get("/api/v1/calculator/defaults")).json()["electricity_tariff"] == 45
 
     @pytest.mark.asyncio
     async def test_patch_rejects_infinite_labor_rate(self, async_client):
