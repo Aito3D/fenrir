@@ -8,7 +8,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
-from typing import Any, Literal, TypeVar, cast
+from typing import Annotated, Any, Literal, TypeVar, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -30,6 +30,7 @@ from backend.app.services.revenue import (
     products,
     result,
     series,
+    services_view,
     stock,
     store,
     sync,
@@ -669,8 +670,23 @@ class FixedAccountsBody(BaseModel):
     accounts: dict[str, FixedAccountShare] = Field(max_length=500)
 
 
+_ServiceKey = Annotated[str, Field(min_length=1, max_length=64)]
+
+
 class DepreciationBody(BaseModel):
     selected: list[str] = Field(max_length=500)
+    # asset id -> the services its depreciation is shared between, equally; left out, the stored choice stays.
+    services: dict[str, Annotated[list[_ServiceKey], Field(min_length=1, max_length=4)]] | None = None
+
+
+class ServiceTimeItem(BaseModel):
+    timed: bool
+    hourlyBase: float | None = Field(default=None, gt=0, le=1e7)  # noqa: N815 - the page's camelCase
+
+
+class ServiceTimeBody(BaseModel):
+    minutesPerPrint: float = Field(ge=0, le=600)  # noqa: N815
+    items: dict[str, ServiceTimeItem] = Field(max_length=200)
 
 
 class AnnotationBody(BaseModel):
@@ -898,6 +914,7 @@ async def refresh_depreciation(user: User | None = RequirePermissionIfAuthEnable
             {
                 "assets": assets,
                 "selected": [i for i in before["selected"] if i in ids],
+                "services": {i: v for i, v in before["services"].items() if i in ids},
                 "readAt": datetime.now(timezone.utc).isoformat(),
             },
         )
@@ -909,10 +926,95 @@ async def put_depreciation(
 ):
     async with store.snapshot() as conn:
         dep = await production.read_depreciation(conn)
-    if not set(body.selected) <= {a["id"] for a in dep["assets"]}:
+    ids = {a["id"] for a in dep["assets"]}
+    if not set(body.selected) <= ids:
         raise _unprocessable("selected must be asset ids of the stored list")
+    if body.services is not None and not set(body.services) <= ids:
+        raise _unprocessable("services must be keyed by asset ids of the stored list")
+    services = dep["services"] if body.services is None else body.services
     async with _writer()() as db:
-        return await production.save_depreciation(db, {**dep, "selected": list(dict.fromkeys(body.selected))})
+        return await production.save_depreciation(
+            db, {**dep, "selected": list(dict.fromkeys(body.selected)), "services": services}
+        )
+
+
+_MONTH_RE = re.compile(r"\d{4}-(0[1-9]|1[0-2])\Z")
+SERVICES_TREND_MONTHS = 6
+
+
+@router.get("/services")
+async def get_services(
+    request: Request,
+    month: str | None = None,
+    user: User | None = RequirePermissionIfAuthEnabled(Permission.REVENUE_READ, Permission.REVENUE_VIEW_MARGIN),
+):
+    """One month of the services: every revenue beside every charge, and each service after its labour."""
+    now = datetime.now(timezone.utc)
+    today = org_today(now)
+    month = month or today[:7]
+    first_month = production.COSTS_START[:7]
+    if not _MONTH_RE.match(month) or not first_month <= month <= today[:7]:
+        raise _unprocessable(f"month must be yyyy-MM from {first_month} to the running month")
+    flags = memo.caller_flags(user)
+    running = month == today[:7]
+
+    def whole(m: str) -> tuple[str, str]:
+        return f"{m}-01", f"{m}-{days_in_month(int(m[:4]), int(m[5:7])):02d}"
+
+    async def stamp(conn) -> str:
+        keys = (
+            production.FIXED_ACCOUNTS_KEY,
+            production.FIXED_ACCOUNTS_CACHE_KEY,
+            production.LABOR_KEY,
+            production.DEPRECIATION_KEY,
+            production.SERVICE_TIME_KEY,
+        )
+        return "|".join([str(await store.get_setting(conn, k)) for k in keys])
+
+    async def build(conn, _now, _status):
+        from_, end = whole(month)
+        to = today if running else end
+        shares = production.day_shares(now) if running else (1.0, 1.0)
+        months = [m for m in cash.last_months(from_, SERVICES_TREND_MONTHS) if m >= first_month]
+        before = cash.last_months(from_, 2)[0]
+        shared = await services_view.read_shared(conn, f"{min(months[0], before)}-01", to, flags.customers)
+
+        def period(start: str, stop: str, last: tuple[float, float], current: bool = False) -> dict:
+            return services_view.build_period(services_view.period_inputs(shared, start, stop, last, current))
+
+        cur = period(from_, to, shares, running)
+        prev = None
+        if before >= first_month:
+            # The running month is compared with the same number of days of the month before, to the same minute.
+            start, stop = whole(before)
+            prev = period(
+                start, min(add_days(start, days_between(from_, to) - 1), stop), shares if running else (1.0, 1.0)
+            )
+        trend = []
+        for m in months:
+            done = cur if m == month else period(*whole(m), (1.0, 1.0))
+            trend.append({"month": m, "revenue": done["revenue"], "charges": done["charges"]})
+        return services_view.rounded(
+            {
+                "month": month,
+                "from": from_,
+                "to": to,
+                "running": running,
+                **services_view.with_comparison(cur, prev),
+                "trend": trend,
+                "time": services_view.time_settings(shared),
+            }
+        )
+
+    return await _respond(request, user, build, flags=flags, now=now, extra_stamp=stamp, by_minute=True)
+
+
+@router.put("/service-time")
+async def put_service_time(body: ServiceTimeBody, user: User | None = RequirePermissionIfAuthEnabled(*_MANAGE_CHARGES)):
+    if not all(ITEM_ID_RE.match(item_id) for item_id in body.items):
+        raise _unprocessable("items must be keyed by item ids")
+    async with _writer()() as db:
+        return await production.save_service_time(db, body.model_dump())
 
 
 # The running month is re-read at most this often when the page opens.

@@ -4,8 +4,16 @@ the labour its hours carry. `build_period` is pure; `read_period` gathers its in
 import re
 from dataclasses import dataclass
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from backend.app.models.printer import Printer
+from backend.app.models.revenue import RevenueItem
+from backend.app.services.revenue import fixed_accounts, production, store
+from backend.app.services.revenue.customers import customer_display_name
+from backend.app.services.revenue.dates import days_in_month
 from backend.app.services.revenue.scope import RevenueDecision, ScopeItem, is_service_item, service_nature
-from backend.app.services.revenue.series import RevenueLine, in_scope_lines, unit_cost_for
+from backend.app.services.revenue.series import RevenueLine, in_scope_lines, js_round, unit_cost_for
 
 PRINTING = "Impression3D"
 TOP_CUSTOMERS = 5
@@ -176,8 +184,17 @@ def build_period(inp: PeriodInputs) -> dict:
     }
 
 
-def with_comparison(cur: dict, prev: dict) -> dict:
-    """`cur` with the same figures of the period it is compared with."""
+def with_comparison(cur: dict, prev: dict | None) -> dict:
+    """`cur` with the same figures of the period it is compared with; None when that period has no costs yet."""
+    if prev is None:
+        return {
+            **cur,
+            "prevRevenue": None,
+            "prevCharges": None,
+            "prevResult": None,
+            "services": [{**s, "prevRevenue": None} for s in cur["services"]],
+            "families": [{**f, "prevAmount": None} for f in cur["families"]],
+        }
     prev_services = {s["key"]: s["revenue"] for s in prev["services"]}
     prev_families = {f["key"]: f["amount"] for f in prev["families"]}
     return {
@@ -188,3 +205,135 @@ def with_comparison(cur: dict, prev: dict) -> dict:
         "services": [{**s, "prevRevenue": prev_services.get(s["key"], 0.0)} for s in cur["services"]],
         "families": [{**f, "prevAmount": prev_families.get(f["key"], 0.0)} for f in cur["families"]],
     }
+
+
+@dataclass(frozen=True)
+class Shared:
+    """What every period of one answer reads once."""
+
+    lines: list[RevenueLine]
+    items: dict[str, ScopeItem]
+    decisions: list[RevenueDecision]
+    rates: dict[str, float]
+    customer_names: dict[str, str] | None
+    labor: list[dict]
+    fixed_config: dict[str, dict]
+    fixed_cache: dict
+    depreciation: dict
+    runs: tuple
+    printer_names: dict[int, str]
+    time: dict
+
+
+async def read_shared(conn: AsyncConnection, from_: str, to: str, with_customers: bool) -> Shared:
+    lines = await store.read_lines(conn, from_, to)
+    names = None
+    if with_customers:
+        facts = await store.read_customer_facts(conn)
+        names = {c: customer_display_name(c, facts.get(c)) for c in {line.customer_id for line in lines}}
+    rates = (await conn.execute(select(RevenueItem.item_id, RevenueItem.rate))).all()
+    printers = (await conn.execute(select(Printer.id, Printer.name))).all()
+    return Shared(
+        lines=lines,
+        items=await store.read_scope_items(conn),
+        decisions=await store.read_decisions(conn),
+        rates={item_id: rate for item_id, rate in rates if rate},
+        customer_names=names,
+        labor=await production.read_labor(conn),
+        fixed_config=await production.read_fixed_accounts(conn),
+        fixed_cache=await production.read_fixed_cache(conn),
+        depreciation=await production.read_depreciation(conn),
+        runs=await production.read_runs(conn),
+        printer_names=dict(printers),
+        time=await production.read_service_time(conn),
+    )
+
+
+def period_inputs(sh: Shared, from_: str, to: str, shares: tuple[float, float], current: bool) -> PeriodInputs:
+    """One period of a single month, `from_` its first day. `shares` weigh its last day: (of the day gone, of the
+    working window gone), (1, 1) for a whole day. `current` lets the running month project its usual charges."""
+    day_share, work_share = shares
+    month = from_[:7]
+    labor = []
+    for p in sh.labor:
+        cost = sum(production.labor_by_day([p], to, from_, work_share).values())
+        if cost:
+            labor.append(
+                {"name": p["name"], "hourlyRate": p["hourlyRate"], "hours": cost / p["hourlyRate"], "cost": cost}
+            )
+    # A month's fixed charge is spread evenly over its days, as `fixed_by_day` does.
+    gone = (int(to[8:10]) - 1 + day_share) / days_in_month(int(month[:4]), int(month[5:7]))
+    accounts = {a["id"]: a for a in sh.fixed_cache["accounts"]}
+    fixed = []
+    for account_id, cfg in sh.fixed_config.items():
+        charge = fixed_accounts.account_charge(cfg, sh.fixed_cache["months"], account_id, month, current)
+        if charge.services:
+            account = accounts.get(account_id, {})
+            fixed.append(
+                {
+                    "id": account_id,
+                    "code": account.get("code", ""),
+                    "name": account.get("name", account_id),
+                    "percent": cfg.get("percent", 0),
+                    "real": charge.real_services * gone,
+                    "estimated": charge.est_services * gone,
+                }
+            )
+    assets = []
+    for a in production.selected_assets(sh.depreciation):
+        cost = sum(production.depreciation_by_day([a], to, from_, day_share).values())
+        if cost:
+            services = production.asset_services(a, sh.depreciation["services"])
+            assets.append({"id": a["id"], "name": a["name"], "cost": cost, "services": services})
+    runs = production.run_details(*sh.runs, from_, to)
+    for part in ("energy", "wear"):
+        by_name: dict[str, float] = {}
+        for printer_id, cost in runs[part].items():
+            name = sh.printer_names.get(printer_id, "")
+            by_name[name] = by_name.get(name, 0.0) + cost
+        runs[part] = by_name
+    return PeriodInputs(
+        lines=[line for line in sh.lines if from_ <= line.day <= to],
+        items=sh.items,
+        decisions=sh.decisions,
+        rates=sh.rates,
+        customer_names=sh.customer_names,
+        labor=labor,
+        fixed=fixed,
+        assets=assets,
+        runs=runs,
+        time=sh.time,
+    )
+
+
+def time_settings(sh: Shared) -> dict:
+    """The settings as the editor shows them: every item of the services account, defaults applied."""
+    rows = []
+    for item in sorted(sh.items.values(), key=lambda i: i.name.casefold()):
+        if not is_service_item(item):
+            continue
+        cfg = sh.time["items"].get(item.item_id) or {}
+        rows.append(
+            {
+                "itemId": item.item_id,
+                "name": item.name,
+                "timed": cfg.get("timed", default_timed(item)),
+                "hourlyBase": cfg.get("hourlyBase") or sh.rates.get(item.item_id),
+            }
+        )
+    return {"minutesPerPrint": sh.time["minutesPerPrint"], "items": rows}
+
+
+_ONE_DECIMAL = frozenset({"hours", "paidHours", "per100", "units"})
+
+
+def rounded(value, key: str = ""):
+    """Money to the franc (Math.round, as the page), hours, units and the per-100 figure to one decimal."""
+    if isinstance(value, dict):
+        return {k: rounded(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [rounded(v, key) for v in value]
+    if isinstance(value, float):
+        r = round(value, 1) if key in _ONE_DECIMAL else js_round(value)
+        return int(r) if r == int(r) else r
+    return value

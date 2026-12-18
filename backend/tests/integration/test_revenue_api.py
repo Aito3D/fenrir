@@ -1214,3 +1214,130 @@ async def test_result_and_series_follow_the_fixed_accounts(async_client, revenue
     await async_client.post(f"{FIXED}/refresh", headers=tokens["labor"])
     body = (await async_client.get(url, headers=tokens["labor"])).json()
     assert body["fixedMonthly"] == 0  # the three months before are empty too now
+
+
+SERVICES = f"{URL}/services"
+MODELLING = 'Modelisation3D - Prestation "AITO 3D"'
+
+
+async def _seed_services(engine):
+    from backend.app.services.revenue import production
+    from backend.app.services.revenue.config import REVENUE_SERVICE_ACCOUNT_ID
+
+    async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+        item = {"item_id": "M", "name": MODELLING, "brand": "Aito3D", "account_id": REVENUE_SERVICE_ACCOUNT_ID}
+        await store.replace_items(db, [{**item, "rate": 4500}], NOW)
+        line = RevenueLine(
+            day="2026-11-03", item_id="M", customer_id="c1", name=MODELLING, sku="", quantity=1, amount=9000
+        )
+        await store.write_day(db, "2026-11-03", [line], True, NOW, 2)
+        provider = {"name": "A", "hourlyRate": 2000.0, "hoursPerDay": 8.0, "daysPerWeek": 5, "since": "2026-07-01"}
+        await production.save_labor(db, [provider])
+
+
+@pytest.mark.asyncio
+async def test_services_month_document(async_client, revenue_db, tokens):
+    await _seed_services(revenue_db)
+    r = await async_client.get(f"{SERVICES}?month=2026-11", headers=tokens["all"])
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["month"], body["from"], body["to"], body["running"]) == ("2026-11", "2026-11-01", "2026-11-30", False)
+    assert body["revenue"] == 9000 and body["prevRevenue"] == 0
+    labor = next(f for f in body["families"] if f["key"] == "labor")
+    assert labor["amount"] == 336000 and labor["prevAmount"] == 352000
+    modelling = next(s for s in body["services"] if s["key"] == "Modelisation3D")
+    assert modelling["hours"] == 2 and modelling["labor"] == 4000 and modelling["topCustomers"][0]["revenue"] == 9000
+    assert body["unsold"] == {"hours": 166, "cost": 332000}
+    assert [t["month"] for t in body["trend"]] == ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11"]
+    assert body["trend"][-1] == {"month": "2026-11", "revenue": 9000, "charges": 336000}
+    assert body["time"] == {
+        "minutesPerPrint": 15,
+        "items": [{"itemId": "M", "name": MODELLING, "timed": True, "hourlyBase": 4500}],
+    }
+
+
+@pytest.mark.asyncio
+async def test_services_first_month_has_nothing_to_compare_with(async_client, revenue_db, tokens):
+    await _seed_services(revenue_db)
+    body = (await async_client.get(f"{SERVICES}?month=2026-07", headers=tokens["all"])).json()
+    assert body["prevRevenue"] is None and body["prevCharges"] is None
+    assert [t["month"] for t in body["trend"]] == ["2026-07"]
+
+
+@pytest.mark.asyncio
+async def test_services_running_month_is_to_date(async_client, revenue_db, tokens):
+    await _seed_services(revenue_db)
+    body = (await async_client.get(SERVICES, headers=tokens["all"])).json()
+    assert body["running"] is True and body["to"] <= body["month"] + "-31"
+    full_month = 2000 * 8 * 23
+    assert 0 <= next((f["amount"] for f in body["families"] if f["key"] == "labor"), 0) <= full_month
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("month", ["2026-06", "2099-01", "nope", "2026-13"])
+async def test_services_refuses_months_outside(async_client, revenue_db, tokens, month):
+    assert (await async_client.get(f"{SERVICES}?month={month}", headers=tokens["all"])).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_services_needs_margin_right(async_client, revenue_db, tokens):
+    assert (await async_client.get(SERVICES, headers=tokens["read"])).status_code == 403
+    assert (await async_client.get(SERVICES, headers=tokens["read_customers"])).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_services_hides_customer_names(async_client, revenue_db, tokens):
+    await _seed_services(revenue_db)
+    body = (await async_client.get(f"{SERVICES}?month=2026-11", headers=tokens["read_margin"])).json()
+    modelling = next(s for s in body["services"] if s["key"] == "Modelisation3D")
+    assert body["topCustomers"] is None and modelling["topCustomers"] is None and modelling["customers"] == 1
+
+
+@pytest.mark.asyncio
+async def test_service_time_round_trip(async_client, revenue_db, tokens):
+    await _seed_services(revenue_db)
+    url = f"{URL}/service-time"
+    body = {"minutesPerPrint": 20, "items": {"M": {"timed": True, "hourlyBase": 3000}}}
+    assert (await async_client.put(url, json=body, headers=tokens["read_margin"])).status_code == 403
+    r = await async_client.put(url, json=body, headers=tokens["labor"])
+    assert r.status_code == 200 and r.json() == body
+    view = (await async_client.get(f"{SERVICES}?month=2026-11", headers=tokens["labor"])).json()
+    assert view["time"]["minutesPerPrint"] == 20 and view["time"]["items"][0]["hourlyBase"] == 3000
+    assert next(s for s in view["services"] if s["key"] == "Modelisation3D")["hours"] == 3
+    for bad in ({**body, "minutesPerPrint": -1}, {**body, "items": {"a b": {"timed": True, "hourlyBase": None}}}):
+        assert (await async_client.put(url, json=bad, headers=tokens["labor"])).status_code == 422
+    assert (
+        await async_client.put(
+            url, json={**body, "items": {"M": {"timed": True, "hourlyBase": 0}}}, headers=tokens["labor"]
+        )
+    ).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_depreciation_services_saved_and_validated(async_client, revenue_db, tokens, monkeypatch):
+    url = f"{URL}/depreciation"
+    _zoho_assets(monkeypatch, [ZOHO_ASSET])
+    await async_client.post(f"{url}/refresh", headers=tokens["labor"])
+    r = await async_client.put(url, json={"selected": ["a1"], "services": {"a1": ["Scan3D"]}}, headers=tokens["labor"])
+    assert r.status_code == 200 and r.json()["services"] == {"a1": ["Scan3D"]}
+    # A body without the services keeps them, and so does a refresh while the asset is still listed.
+    r = await async_client.put(url, json={"selected": []}, headers=tokens["labor"])
+    assert r.json()["services"] == {"a1": ["Scan3D"]}
+    assert (await async_client.post(f"{url}/refresh", headers=tokens["labor"])).json()["services"] == {"a1": ["Scan3D"]}
+    for bad in ({"nope": ["Scan3D"]}, {"a1": []}, {"a1": [""]}):
+        r = await async_client.put(url, json={"selected": [], "services": bad}, headers=tokens["labor"])
+        assert r.status_code == 422
+    _zoho_assets(monkeypatch, [])
+    assert (await async_client.post(f"{url}/refresh", headers=tokens["labor"])).json()["services"] == {}
+
+
+@pytest.mark.asyncio
+async def test_services_depreciation_goes_to_the_assets_service(async_client, revenue_db, tokens, monkeypatch):
+    await _seed_services(revenue_db)
+    _zoho_assets(monkeypatch, [ZOHO_ASSET])
+    await async_client.post(f"{URL}/depreciation/refresh", headers=tokens["labor"])
+    put = {"selected": ["a1"], "services": {"a1": ["Scan3D"]}}
+    await async_client.put(f"{URL}/depreciation", json=put, headers=tokens["labor"])
+    body = (await async_client.get(f"{SERVICES}?month=2026-11", headers=tokens["labor"])).json()
+    scan = next(s for s in body["services"] if s["key"] == "Scan3D")
+    assert scan["revenue"] == 0 and scan["direct"]["depreciation"] == 10000 and scan["left"] == -10000

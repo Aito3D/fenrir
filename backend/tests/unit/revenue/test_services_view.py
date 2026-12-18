@@ -115,3 +115,9 @@ def test_with_comparison_adds_previous_figures():
     out = with_comparison(cur, prev)
     assert out["prevRevenue"] == 4500 and _svc(out, "Modelisation3D")["prevRevenue"] == 4500
     assert next(f for f in out["families"] if f["key"] == "labor")["prevAmount"] == 200000
+
+
+def test_with_comparison_without_a_previous_period():
+    out = with_comparison(build_period(_inp(lines=[_line("M", 1, 9000)])), None)
+    assert out["prevRevenue"] is None and out["services"][0]["prevRevenue"] is None
+    assert out["families"][0]["prevAmount"] is None
