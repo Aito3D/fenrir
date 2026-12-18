@@ -92,6 +92,45 @@ describe('StockAdjustmentPage', () => {
     expect(review()).toBeDisabled();
   });
 
+  const held = (id: string, stock: number, available?: number): OrderItemHit => ({ ...item(id, stock), available });
+
+  it('shows what no confirmed order holds, and warns without blocking past it', async () => {
+    saveList('7', [line('A', 5, { value: -4 })]);
+    s.live.mockResolvedValue({ items: [held('A', 5, 3)] });
+    render(<StockAdjustmentPage />);
+    expect(await screen.findByText(/· 3 available$/)).toBeInTheDocument();
+    expect(screen.getByText('Takes from a confirmed order')).toBeInTheDocument();
+    expect(review()).toBeEnabled();
+  });
+
+  it('shows the stock alone when nothing is held or Books did not say', async () => {
+    saveList('7', [line('A', 5, { value: -4 }), line('B', 5, { value: -4 })]);
+    s.live.mockResolvedValue({ items: [held('A', 5, 5), held('B', 5)] });
+    render(<StockAdjustmentPage />);
+    await waitFor(() => expect(s.live).toHaveBeenCalled());
+    await waitFor(() => expect(review()).toBeEnabled());
+    expect(screen.queryByText(/available/)).toBeNull();
+    expect(screen.queryByText('Takes from a confirmed order')).toBeNull();
+  });
+
+  it('keeps only the blocking message past the stock', async () => {
+    saveList('7', [line('A', 5, { value: -6 })]);
+    s.live.mockResolvedValue({ items: [held('A', 5, 3)] });
+    render(<StockAdjustmentPage />);
+    expect(await screen.findByText('More than the stock')).toBeInTheDocument();
+    expect(screen.queryByText('Takes from a confirmed order')).toBeNull();
+    expect(review()).toBeDisabled();
+  });
+
+  it('the search shows the available quantity before the stock, and the stock alone without it', async () => {
+    s.search.mockResolvedValue({ items: [held('A', 5, 3), held('B', 5, 0), held('C', 5)] });
+    render(<StockAdjustmentPage />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'esun' } });
+    expect(await screen.findByText('3 available · 5 in stock', {}, { timeout: 3000 })).toHaveClass('text-green-700');
+    expect(screen.getByText('0 available · 5 in stock')).toHaveClass('text-yellow-700');
+    expect(screen.getByText('5 in stock')).toBeInTheDocument();
+  });
+
   it('says where the list goes, and nothing while it does not know', async () => {
     let answer!: (v: { adjustment: { id: string; items: number } | null }) => void;
     s.today.mockReturnValueOnce(new Promise(r => { answer = r; }));

@@ -18,6 +18,15 @@ const round = (n: number) => Math.round(n * 1e6) / 1e6;
 export const deltaOf = (line: StockLine): number => (line.mode === 'delta' ? line.value : round(line.value - stockOf(line)));
 export const countOf = (line: StockLine): number => (line.mode === 'count' ? line.value : round(stockOf(line) + line.value));
 
+/** What no confirmed order holds; null when Books did not say. Display only: every sum stays on the stock on hand. */
+export const availableOf = (line: StockLine): number | null => line.item.available ?? null;
+
+/** A movement within the stock that takes units a confirmed order holds. */
+export function takesReserved(line: StockLine): boolean {
+  const free = availableOf(line);
+  return line.mode === 'delta' && line.value < 0 && free !== null && countOf(line) >= 0 && -line.value > free;
+}
+
 /** A count made before the stock moved: the operator may want to count again. */
 export const stockMoved = (line: StockLine): boolean => line.mode === 'count' && stockOf(line) !== line.typedAt;
 

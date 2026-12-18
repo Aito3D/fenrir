@@ -10,7 +10,7 @@ import { TONE } from '../components/orders/orderStatus';
 import { StockLineRow } from '../components/stock-adjustment/StockLineRow';
 import { StockRecap } from '../components/stock-adjustment/StockRecap';
 import {
-  addItem, countOf, deltaOf, loadList, loadUnsure, MAX_LINES, removeItem, saveList, saveUnsure, setCount, setDelta, stepDelta, storageKey,
+  addItem, countOf, deltaOf, loadList, loadUnsure, MAX_LINES, removeItem, saveList, saveUnsure, setCount, setDelta, stepDelta, storageKey, takesReserved,
   withLiveStock,
 } from '../components/stock-adjustment/stockList';
 import { useAuth } from '../contexts/AuthContext';
@@ -185,7 +185,7 @@ export function StockAdjustmentPage() {
             {lines.map(line => {
               const { id } = line.item;
               return (
-                <StockLineRow key={id} line={line} problem={problemOf(line)}
+                <StockLineRow key={id} line={line} problem={problemOf(line)} warning={takesReserved(line) ? t('stockAdjustment.takesReserved') : null}
                   onDelta={raw => setLines(now => setDelta(now, id, raw))}
                   onStep={by => setLines(now => stepDelta(now, id, by))}
                   onCount={raw => setLines(now => setCount(now, id, raw))}

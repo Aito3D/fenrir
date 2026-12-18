@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderItemHit } from '../../../api/client';
 import {
-  addItem, countOf, deltaOf, loadList, removeItem, saveList, setCount, setDelta, stepDelta, stockMoved, withLiveStock,
+  addItem, availableOf, countOf, deltaOf, loadList, removeItem, saveList, setCount, setDelta, stepDelta, stockMoved, takesReserved, withLiveStock,
   type StockLine,
 } from '../../../components/stock-adjustment/stockList';
 
@@ -80,5 +80,28 @@ describe('the saved list', () => {
   it('reads a bare number as an addition on an empty shelf', () => {
     const lines = addItem([], item(0));
     expect(setDelta(setDelta(lines, 'A', '5'), 'A', '50')[0].value).toBe(50);
+  });
+});
+
+describe('availableOf / takesReserved', () => {
+  const held = (available: number | undefined, value: number, mode: StockLine['mode'] = 'delta'): StockLine =>
+    ({ item: { ...item(5), available }, mode, value, typedAt: 5 });
+
+  it('is null when Books did not say, and then never warns', () => {
+    expect(availableOf(held(undefined, -5))).toBeNull();
+    expect(takesReserved(held(undefined, -5))).toBe(false);
+  });
+
+  it('warns past the available quantity, not within it', () => {
+    expect(availableOf(held(3, -1))).toBe(3);
+    expect(takesReserved(held(3, -3))).toBe(false);
+    expect(takesReserved(held(3, -4))).toBe(true);
+    expect(takesReserved(held(0, -1))).toBe(true);
+  });
+
+  it('leaves over-the-stock, additions and counts alone', () => {
+    expect(takesReserved(held(3, -6))).toBe(false);
+    expect(takesReserved(held(0, 2))).toBe(false);
+    expect(takesReserved(held(3, 1, 'count'))).toBe(false);
   });
 });

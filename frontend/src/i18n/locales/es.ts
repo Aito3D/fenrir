@@ -13554,6 +13554,7 @@ export default {
     nothing: 'Las existencias ya coinciden: nada que enviar.',
     gone: 'Ya no está disponible en Zoho',
     tooMuch: 'Más que las existencias',
+    takesReserved: 'Toma de un pedido confirmado',
     full: 'Una lista admite {{n}} productos como máximo: envía primero esta.',
     err: {
       busy: 'Se está enviando otra lista. Inténtalo de nuevo en un momento.',

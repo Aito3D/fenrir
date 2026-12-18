@@ -131,6 +131,8 @@ export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label
       {hits.length > 0 ? (
         <ul className={`${pop} overflow-hidden rounded-md border border-bambu-dark-tertiary bg-bambu-dark-secondary`}>
           {hits.map((h, i) => {
+            // The stock page shows what is free first when Books says it, the stock on hand always.
+            const free = stockOnly ? h.available ?? null : null;
             const shown = stockOnly ? h.stock_on_hand : available(h);
             return (
               <li key={h.id}>
@@ -152,7 +154,8 @@ export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label
                     </span>
                   </span>
                   {shown !== null && (
-                    <span className={`text-xs tabular-nums ${shown > 0 ? TONE.success.text : TONE.warning.text}`}>
+                    <span className={`text-xs tabular-nums ${(free ?? shown) > 0 ? TONE.success.text : TONE.warning.text}`}>
+                      {free !== null && `${t('orders.edit.availableN', { n: formatQty(free) })} · `}
                       {t(stockOnly ? 'stockAdjustment.inStock' : 'orders.edit.availableN', { n: formatQty(shown) })}
                     </span>
                   )}

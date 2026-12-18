@@ -13531,6 +13531,7 @@ export default {
     nothing: 'Le stock correspond déjà : rien à envoyer.',
     gone: 'N\'est plus disponible dans Zoho',
     tooMuch: 'Plus que le stock',
+    takesReserved: 'Prend dans une commande confirmée',
     full: 'Une liste contient {{n}} produits au maximum : envoyez d\'abord celle-ci.',
     err: {
       busy: 'Une autre liste est en cours d\'envoi. Réessayez dans un instant.',

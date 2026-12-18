@@ -13546,6 +13546,7 @@ export default {
     nothing: 'Der Bestand stimmt bereits: nichts zu senden.',
     gone: 'In Zoho nicht mehr verfügbar',
     tooMuch: 'Mehr als der Bestand',
+    takesReserved: 'Nimmt aus einer bestätigten Bestellung',
     full: 'Eine Liste fasst höchstens {{n}} Produkte: senden Sie zuerst diese.',
     err: {
       busy: 'Eine andere Liste wird gerade gesendet. Versuchen Sie es gleich noch einmal.',

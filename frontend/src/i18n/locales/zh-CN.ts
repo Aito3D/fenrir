@@ -13529,6 +13529,7 @@ export default {
     nothing: '库存已一致，无需发送。',
     gone: '在 Zoho 中已不可用',
     tooMuch: '超过库存',
+    takesReserved: '占用已确认订单的库存',
     full: '一个列表最多 {{n}} 个产品，请先发送此列表。',
     err: {
       busy: '正在发送另一个列表，请稍后重试。',

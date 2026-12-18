@@ -13570,6 +13570,7 @@ export default {
     nothing: 'De voorraad klopt al: niets te versturen.',
     gone: 'Niet meer beschikbaar in Zoho',
     tooMuch: 'Meer dan de voorraad',
+    takesReserved: 'Neemt uit een bevestigde bestelling',
     full: 'Een lijst bevat maximaal {{n}} artikelen: verstuur eerst deze.',
     err: {
       busy: 'Er wordt een andere lijst verstuurd. Probeer het zo opnieuw.',
