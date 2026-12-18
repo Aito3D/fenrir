@@ -27,6 +27,7 @@ from backend.app.services.order_board_actions.invoice import (
     _service_line_ids,
     invoice_payload,
 )
+from backend.app.services.order_board_actions.invoice_amend import invoice_stale
 from backend.app.services.revenue.dates import org_today
 from backend.app.services.zoho import ZohoNotFound, ZohoRateLimited, ZohoUpstreamError, zoho_service
 
@@ -53,6 +54,10 @@ async def hand_over(
     """
     with writing(salesorder_id):
         doc = await confirm_stored_copy(db, salesorder_id)
+        # The invoice lacks units the order holds: this parcel would bill them on a second invoice, and the retry
+        # of the amend would then bill them twice.
+        if await invoice_stale(db, salesorder_id):
+            raise OrderActionRefused("invoice_stale")
         order = doc.detail or {}
         number = doc.header.get("salesorder_number") or ""
         row = await sync.find_board_row(db, salesorder_id)  # read now: the shipment may take it off the board
@@ -118,6 +123,7 @@ async def handover_preview(db: AsyncSession, salesorder_id: str, package_id: str
         "available": False,
         "to_invoice": False,
         "invoice_total": None,
+        "invoice_stale": await invoice_stale(db, salesorder_id),
         "manual": False,
         "manual_reason": None,
         "credit": 0.0,

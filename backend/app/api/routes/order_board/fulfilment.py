@@ -369,6 +369,22 @@ async def invoice_order(
     return {"board": await order_board_sync.read_board(db), "outcome": outcome}
 
 
+@router.post("/orders/{salesorder_id}/invoice/amend")
+async def retry_invoice_amend(
+    salesorder_id: str,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    user: User | None = RequirePermissionIfAuthEnabled(Permission.ORDERS_UPDATE),
+) -> dict:
+    """Put the units a failed amend left out on the order's latest invoice ("updated" or "failed")."""
+    invoice = await _run(order_board_actions.retry_invoice_amend(db, salesorder_id, by=_by(user)))
+    _logged(user, salesorder_id, "invoice_amend")
+    return {
+        "board": await order_board_sync.read_board(db),
+        "row": await order_board_sync.find_board_row(db, salesorder_id),
+        "invoice": invoice,
+    }
+
+
 @router.post("/orders/{salesorder_id}/cancel")
 async def cancel_order(
     salesorder_id: str,

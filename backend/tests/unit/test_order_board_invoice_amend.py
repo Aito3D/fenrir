@@ -167,3 +167,83 @@ async def test_amend_skipped_when_refresh_fails(db_session, books_invoice, monke
     assert books_invoice.invoice_bodies == [] and row["_invoice"] == "failed"
     failed = [e for e in await events_of(db_session, "so1") if e.kind == "invoice.amend_failed"]
     assert failed[0].detail["reason"] == "stale"
+
+
+# --- retry and handover -------------------------------------------------------------------------------------------
+
+from backend.app.services.order_board_actions import OrderActionRefused  # noqa: E402
+from backend.app.services.order_board_actions.invoice_amend import invoice_stale  # noqa: E402
+from backend.tests.unit.test_order_board_actions import _names, _ready, books  # noqa: E402, F401
+
+
+async def _failed_edit(db, books_invoice):
+    books_invoice.invoice_error = ZohoUpstreamError("boom")
+    await _board(db, books_invoice, _invoiced_order())
+    await actions.edit_lines(db, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}])
+    books_invoice.invoice_error = None
+
+
+@pytest.mark.asyncio
+async def test_invoice_stale_follows_latest_event(db_session, books_invoice):
+    assert not await invoice_stale(db_session, "so1")
+    await _failed_edit(db_session, books_invoice)
+    assert await invoice_stale(db_session, "so1")
+
+
+@pytest.mark.asyncio
+async def test_retry_amends_and_clears_stale(db_session, books_invoice):
+    await _failed_edit(db_session, books_invoice)
+    result = await actions.retry_invoice_amend(db_session, "so1")
+    assert result == "updated"
+    [(_, body)] = books_invoice.invoice_bodies
+    assert next(line for line in body["line_items"] if line["salesorder_item_id"] == "l1")["quantity"] == 3
+    assert not await invoice_stale(db_session, "so1")
+
+
+@pytest.mark.asyncio
+async def test_retry_with_nothing_uninvoiced_clears_stale_without_books_call(db_session, books_invoice):
+    await _failed_edit(db_session, books_invoice)
+    books_invoice.orders["so1"]["line_items"][0]["quantity_invoiced"] = 3  # billed meanwhile, in Books
+    assert await actions.retry_invoice_amend(db_session, "so1") == "updated"
+    assert books_invoice.invoice_bodies == []
+    assert not await invoice_stale(db_session, "so1")
+
+
+@pytest.mark.asyncio
+async def test_retry_refused_when_not_stale(db_session, books_invoice):
+    await _board(db_session, books_invoice, _invoiced_order())
+    with pytest.raises(OrderActionRefused) as e:
+        await actions.retry_invoice_amend(db_session, "so1")
+    assert str(e.value) == "nothing_to_amend"
+
+
+async def _stale(db):
+    from backend.app.services.order_board_events import record
+
+    await record(db, "so1", "invoice.amend_failed", actor_class="user", actor_name=None, detail={"reason": "x"})
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_handover_refused_while_invoice_stale(db_session, books):
+    await _ready(db_session, books)
+    await _stale(db_session)
+    with pytest.raises(OrderActionRefused) as e:
+        await actions.hand_over(db_session, "so1", "pk1", mode="pickup", apply_credit=False)
+    assert str(e.value) == "invoice_stale"
+    assert "create_shipment" not in _names(books)
+
+
+@pytest.mark.asyncio
+async def test_handover_preview_reports_invoice_stale(db_session, books):
+    await _ready(db_session, books)
+    assert (await actions.handover_preview(db_session, "so1", "pk1"))["invoice_stale"] is False
+    await _stale(db_session)
+    assert (await actions.handover_preview(db_session, "so1", "pk1"))["invoice_stale"] is True
+
+
+@pytest.mark.asyncio
+async def test_handover_after_amend_creates_no_invoice(db_session, books):
+    await _ready(db_session, books, invoiced=3)  # the amend billed every unit, the parcel's included
+    await actions.hand_over(db_session, "so1", "pk1", mode="pickup", apply_credit=False)
+    assert "create_invoice" not in _names(books)

@@ -29,6 +29,7 @@ from backend.app.services.order_board_actions.invoice import (
     invoice_preview,
     invoice_shipped,
 )
+from backend.app.services.order_board_actions.invoice_amend import retry_invoice_amend
 from backend.app.services.order_board_actions.line_edit import edit_lines, search_items
 from backend.app.services.order_board_actions.parcel import create_parcel, picklist_content
 from backend.app.services.order_board_actions.parcel_edit import edit_parcel, package_content
@@ -64,6 +65,7 @@ __all__ = [
     "invoice_payload",
     "invoice_shipped",
     "invoice_preview",
+    "retry_invoice_amend",
     "email_invoice",
     "hand_over",
     "handover_preview",

@@ -1222,3 +1222,22 @@ async def test_cancel_picklist_refusal_maps_to_400(async_client, tokens, monkeyp
     monkeypatch.setattr(actions, "cancel_picklist", boom)
     r = await async_client.delete(f"{BASE}/orders/so1/picklists/pl1", headers=tokens["both"])
     assert r.status_code == 400 and r.json()["detail"] == "picklist_packed"
+
+
+@pytest.mark.asyncio
+async def test_invoice_amend_retry_needs_orders_update(async_client, tokens):
+    for who in ("none", "read"):
+        r = await async_client.post(f"{BASE}/orders/so1/invoice/amend", headers=tokens[who])
+        assert r.status_code == 403, who
+
+
+@pytest.mark.asyncio
+async def test_invoice_amend_retry_answers_the_result(async_client, tokens, monkeypatch):
+    from backend.app.services import order_board_actions as actions
+
+    async def retried(db, so, by=None):
+        return "updated"
+
+    monkeypatch.setattr(actions, "retry_invoice_amend", retried)
+    r = await async_client.post(f"{BASE}/orders/so1/invoice/amend", headers=tokens["both"])
+    assert r.status_code == 200 and r.json()["invoice"] == "updated" and "board" in r.json()

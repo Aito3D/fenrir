@@ -2077,6 +2077,7 @@ async def test_preview_totals_the_kept_units_for_a_tax_inclusive_order(db_sessio
         "manual_reason": None,
         "credit": 600.0,
         "covered_by": [],
+        "invoice_stale": False,
     }
     assert _names(books) == ["get_package", "invoice_prefill"]
 
@@ -2129,6 +2130,7 @@ async def test_preview_survives_a_books_failure(db_session, books):
         "manual_reason": None,
         "credit": 0.0,
         "covered_by": [],
+        "invoice_stale": False,
     }
 
 

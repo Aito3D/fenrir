@@ -10,7 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.order_board_event import OrderBoardEvent
 from backend.app.services import order_board_sync as sync
-from backend.app.services.order_board_actions._common import _log, _num, _stored_order, _write
+from backend.app.services.order_board_actions._common import (
+    OrderActionRefused,
+    _best_effort_refresh,
+    _log,
+    _num,
+    _reread,
+    _stored_order,
+    _write,
+    confirm_stored_copy,
+    writing,
+)
 from backend.app.services.order_board_payment import _r
 from backend.app.services.zoho import ZohoRateLimited, zoho_service
 
@@ -133,3 +143,20 @@ async def invoice_stale(db: AsyncSession, salesorder_id: str) -> bool:
         )
     ).scalar_one_or_none()
     return kind == AMEND_FAILED
+
+
+async def retry_invoice_amend(
+    db: AsyncSession, salesorder_id: str, *, by: str | None = None
+) -> Literal["updated", "failed"]:
+    """Retry the failed amend: the order re-read from Books, then its uninvoiced units put on its latest invoice.
+    Refused ``nothing_to_amend`` unless the last amend failed."""
+    if not await invoice_stale(db, salesorder_id):
+        raise OrderActionRefused("nothing_to_amend")
+    with writing(salesorder_id):
+        doc = await confirm_stored_copy(db, salesorder_id)
+        number = doc.header.get("salesorder_number") or ""
+        await _reread(db, salesorder_id)
+        result = await amend_invoice(db, salesorder_id, number, by=by)
+        if result == "updated":
+            await _best_effort_refresh(db, salesorder_id, number)
+        return result
