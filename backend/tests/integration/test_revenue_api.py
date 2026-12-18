@@ -892,7 +892,7 @@ async def test_depreciation_rights_refresh_and_selection(async_client, revenue_d
     url = f"{URL}/depreciation"
     _zoho_assets(monkeypatch, [ZOHO_ASSET])
     assert (await async_client.get(url, headers=tokens["read"])).status_code == 403
-    empty = {"assets": [], "selected": [], "readAt": None}
+    empty = {"services": {}, "assets": [], "selected": [], "readAt": None}
     assert (await async_client.get(url, headers=tokens["read_margin"])).json() == empty
     for who in ("read_margin", "targets"):
         assert (await async_client.post(f"{url}/refresh", headers=tokens[who])).status_code == 403

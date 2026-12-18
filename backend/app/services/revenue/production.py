@@ -36,6 +36,10 @@ FIXED_ACCOUNTS_KEY = "revenue_fixed_accounts"
 # "readAt", "currentReadAt"}: Zoho's expense accounts and their monthly totals as last read. A row of its own, so a
 # refresh and a save of the shares never overwrite each other.
 FIXED_ACCOUNTS_CACHE_KEY = "revenue_fixed_accounts_cache"
+# Settings row: {"minutesPerPrint", "items": {item id: {"timed", "hourlyBase"}}}: how the Services view turns sales
+# and prints into hours of labour.
+SERVICE_TIME_KEY = "revenue_service_time"
+DEFAULT_MINUTES_PER_PRINT = 15
 
 
 @dataclass(frozen=True)
@@ -168,6 +172,31 @@ def costs_by_day(
     return ProductionCosts(by_day=by_day, first_day=min(by_day, default=None), hours_by_day=hours)
 
 
+def run_details(
+    runs: Iterable[Run],
+    rates_by_printer: dict[int, MachineRate],
+    tariff: float,
+    prices: FilamentPrices,
+    from_: str,
+    to: str,
+) -> dict:
+    """The runs started from `from_` to `to` (org days): how many, filament by material, energy and wear by printer."""
+    out: dict = {"count": 0, "filament": {}, "energy": {}, "wear": {}}
+    for run in runs:
+        if not from_ <= org_day(run.started_at) <= to:
+            continue
+        out["count"] += 1
+        rate = rates_by_printer.get(run.printer_id) if run.printer_id is not None else None
+        cost = run_cost(run, rate, tariff, prices.per_g(run.material))
+        for part, key in (
+            ("filament", run.material or ""),
+            ("energy", run.printer_id or 0),
+            ("wear", run.printer_id or 0),
+        ):
+            out[part][key] = out[part].get(key, 0.0) + cost[part]
+    return out
+
+
 WORK_START_H, WORK_END_H = 8, 17
 
 
@@ -241,6 +270,18 @@ def depreciation_by_day(
     return by_day
 
 
+def asset_services(asset: dict, stored: dict[str, list[str]]) -> list[str]:
+    """The services an asset's depreciation is shared between, equally: the operator's choice, else printers to
+    printing, the scanner to scanning (Zoho types it a computer) and any other asset half printing, half modelling."""
+    if stored.get(asset["id"]):
+        return stored[asset["id"]]
+    if asset.get("type") == "Machine 3D":
+        return ["Impression3D"]
+    if "scan" in (asset.get("name") or "").casefold():
+        return ["Scan3D"]
+    return ["Impression3D", "Modelisation3D"]
+
+
 def selected_assets(dep: dict) -> list[dict]:
     """The assets the operator switched on, as long as Zoho still calls them active."""
     chosen = set(dep["selected"])
@@ -273,11 +314,20 @@ async def save_labor(db, providers: list[dict]) -> list[dict]:
 
 async def read_depreciation(conn: AsyncConnection) -> dict:
     raw = (await conn.execute(select(Settings.value).where(Settings.key == DEPRECIATION_KEY))).scalar_one_or_none()
-    return json.loads(raw) if raw else {"assets": [], "selected": [], "readAt": None}
+    return {"services": {}, **(json.loads(raw) if raw else {"assets": [], "selected": [], "readAt": None})}
 
 
 async def save_depreciation(db, value: dict) -> dict:
     return await _save_json(db, DEPRECIATION_KEY, value)
+
+
+async def read_service_time(conn: AsyncConnection) -> dict:
+    stored = cast(dict, await _read_json(conn, SERVICE_TIME_KEY)) or {}
+    return {"minutesPerPrint": DEFAULT_MINUTES_PER_PRINT, "items": {}, **stored}
+
+
+async def save_service_time(db, value: dict) -> dict:
+    return await _save_json(db, SERVICE_TIME_KEY, value)
 
 
 async def read_fixed_accounts(conn: AsyncConnection) -> dict[str, dict]:
@@ -302,9 +352,8 @@ async def read_fixed_charges(conn: AsyncConnection, today: str) -> dict[str, Cha
     return charges_by_month(await read_fixed_accounts(conn), await read_fixed_cache(conn), today)
 
 
-async def read_production_costs(conn: AsyncConnection, today: str, now: datetime | None = None) -> ProductionCosts:
-    """`now` adds today's share of labour and fixed costs; without it today carries neither."""
-    day_share, work_share = day_shares(now) if now else (0.0, 0.0)
+async def read_runs(conn: AsyncConnection) -> tuple[list[Run], dict[int, MachineRate], float, FilamentPrices]:
+    """Every closed run of the print log, with what prices them: machine rates by printer, tariff, filament prices."""
     sheets = (await conn.execute(select(CalculatorPrinter))).all()
     # A Core row carries the model's columns as attributes; the checker only sees Row.
     rates = {p.name.casefold(): machine_rate(cast(PrinterSheet, p)) for p in sheets}
@@ -345,6 +394,13 @@ async def read_production_costs(conn: AsyncConnection, today: str, now: datetime
         else:
             seconds = 0.0
         runs.append(Run(started, printer_id, seconds, grams, cost, energy, wear, material))
+    return runs, rates_by_printer, tariff, prices
+
+
+async def read_production_costs(conn: AsyncConnection, today: str, now: datetime | None = None) -> ProductionCosts:
+    """`now` adds today's share of labour and fixed costs; without it today carries neither."""
+    day_share, work_share = day_shares(now) if now else (0.0, 0.0)
+    runs, rates_by_printer, tariff, prices = await read_runs(conn)
     costs = costs_by_day(runs, rates_by_printer, tariff, prices)
     by_day = costs.by_day
     for day, cost in labor_by_day(await read_labor(conn), today, today_share=work_share).items():

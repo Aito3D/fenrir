@@ -16,6 +16,7 @@ from backend.app.services.revenue.production import (
     FilamentPrices,
     MachineRate,
     Run,
+    asset_services,
     costs_by_day,
     depreciation_by_day,
     labor_by_day,
@@ -24,6 +25,7 @@ from backend.app.services.revenue.production import (
     read_depreciation,
     read_production_costs,
     run_cost,
+    run_details,
     selected_assets,
 )
 
@@ -263,7 +265,7 @@ async def test_selected_depreciation_replaces_wear_and_an_empty_selection_brings
         )
         await conn.run_sync(lambda sync: _save(sync, [entry]))
     async with engine.connect() as conn:
-        assert await read_depreciation(conn) == stored
+        assert await read_depreciation(conn) == {"services": {}, **stored}
         day = (await read_production_costs(conn, today="2026-09-03")).by_day["2026-09-02"]
     assert "wear" not in day
     assert round(day["depreciation"], 2) == 333.33
@@ -281,4 +283,29 @@ async def test_selected_depreciation_replaces_wear_and_an_empty_selection_brings
 
 async def test_read_depreciation_without_a_stored_row_is_empty(engine):
     async with engine.connect() as conn:
-        assert await read_depreciation(conn) == {"assets": [], "selected": [], "readAt": None}
+        assert await read_depreciation(conn) == {"services": {}, "assets": [], "selected": [], "readAt": None}
+
+
+def test_run_details_groups_the_window():
+    runs = [
+        Run(datetime(2026, 11, 3, 20), 1, 3600, 100.0, None, 5.0, 2.0, "PLA"),
+        Run(datetime(2026, 11, 4, 20), 2, 3600, None, 30.0, 1.0, None, None),
+        Run(datetime(2026, 12, 1, 20), 1, 3600, 100.0, None, 5.0, 2.0, "PLA"),
+    ]
+    d = run_details(runs, {}, 0.0, FilamentPrices([("PLA", 2000.0)]), "2026-11-01", "2026-11-30")
+    assert d == {
+        "count": 2,
+        "filament": {"PLA": 200.0, "": 30.0},
+        "energy": {1: 5.0, 2: 1.0},
+        "wear": {1: 2.0, 2: 0.0},
+    }
+
+
+def test_asset_services_defaults_and_stored():
+    assert asset_services({"id": "a", "type": "Machine 3D", "name": "H2S01"}, {}) == ["Impression3D"]
+    assert asset_services({"id": "b", "type": "Ordinateur", "name": "Scan 3D SERMOON"}, {}) == ["Scan3D"]
+    assert asset_services({"id": "c", "type": "Ordinateur", "name": "Station Graphique 1"}, {}) == [
+        "Impression3D",
+        "Modelisation3D",
+    ]
+    assert asset_services({"id": "c", "type": "Ordinateur", "name": "x"}, {"c": ["Scan3D"]}) == ["Scan3D"]
