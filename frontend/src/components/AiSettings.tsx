@@ -9,6 +9,7 @@ import { Button } from './Button';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { settingsInputCls as INPUT } from './formStyles';
+import { NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 
 const DEFAULT_MODEL = 'mistralai/mistral-small';
 
@@ -110,7 +111,7 @@ export function AiSettings() {
           <div>
             <label className="block text-sm text-bambu-gray mb-1">{t('settings.openrouterApiKey')}</label>
             <input
-              type="password"
+              type="password" {...NO_AUTOFILL_SECRET}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               placeholder={t('settings.openrouterApiKeyHint')}

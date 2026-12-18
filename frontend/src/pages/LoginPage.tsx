@@ -4,7 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { X, Mail, Shield, Smartphone, Key, Loader2 } from 'lucide-react';
+import { X, Mail, Shield, Smartphone, Key, Loader2, Eye, EyeOff } from 'lucide-react';
 import { api, type LoginResponse, type OIDCProviderPublic, type TokenPersistence } from '../api/client';
 import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
@@ -112,6 +112,50 @@ function OIDCProviderButton({
   );
 }
 
+const PASSWORD_INPUT_CLASS =
+  'block w-full pl-4 pr-12 py-3 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg text-white placeholder-bambu-gray focus:outline-none focus:ring-2 focus:ring-bambu-green/50 focus:border-bambu-green transition-colors';
+
+/**
+ * A password input with a show/hide button (#4003). On a phone a mistyped
+ * password could only be retyped blind, and each failed attempt counts toward
+ * the login lockout. The button never submits the form; the caller owns the
+ * shown state so it can hide the password again after a failed login.
+ */
+function PasswordField({
+  shown,
+  onToggle,
+  loginAutoComplete,
+  ...input
+}: {
+  shown: boolean;
+  onToggle: () => void;
+  // A login field for password managers (#3991): only these two values.
+  loginAutoComplete: 'current-password' | 'new-password';
+} & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'className' | 'autoComplete'>) {
+  const { t } = useTranslation();
+  const label = shown ? t('login.hidePassword') : t('login.showPassword');
+  return (
+    <div className="relative">
+      <input
+        {...input}
+        type={shown ? 'text' : 'password'}
+        autoComplete={loginAutoComplete}
+        className={PASSWORD_INPUT_CLASS}
+      />
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-label={label}
+        aria-pressed={shown}
+        title={label}
+        className="absolute right-3 top-1/2 -translate-y-1/2 text-bambu-gray hover:text-white focus:outline-none focus-visible:text-white"
+      >
+        {shown ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+      </button>
+    </div>
+  );
+}
+
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -177,6 +221,7 @@ export function LoginPage() {
   // Credentials step state
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
 
@@ -199,6 +244,8 @@ export function LoginPage() {
   const [resetToken, setResetToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  // One state for both: the two new passwords are compared side by side.
+  const [showNewPasswords, setShowNewPasswords] = useState(false);
 
   // Check if advanced auth is enabled
   const { data: advancedAuthStatus } = useQuery({
@@ -412,6 +459,8 @@ export function LoginPage() {
     },
     onError: (error: Error) => {
       loginInFlightRef.current = false;
+      // A shown password does not stay on screen after a failed attempt.
+      setShowPassword(false);
       showToast(error.message || t('login.loginFailed'), 'error');
     },
   });
@@ -437,6 +486,7 @@ export function LoginPage() {
       setResetToken('');
       setNewPassword('');
       setConfirmPassword('');
+      setShowNewPasswords(false);
     },
     onError: (error: Error) => {
       showToast(error.message || t('login.resetPassword.resetFailed'), 'error');
@@ -569,16 +619,16 @@ export function LoginPage() {
               <label htmlFor="new-password" className="block text-sm font-medium text-white mb-2">
                 {t('login.resetPassword.newPassword')}
               </label>
-              <input
+              <PasswordField
                 id="new-password"
-                type="password"
+                shown={showNewPasswords}
+                onToggle={() => setShowNewPasswords((v) => !v)}
                 required
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                className="block w-full px-4 py-3 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg text-white placeholder-bambu-gray focus:outline-none focus:ring-2 focus:ring-bambu-green/50 focus:border-bambu-green transition-colors"
                 placeholder={t('login.resetPassword.newPasswordPlaceholder')}
                 autoFocus
-                autoComplete="new-password"
+                loginAutoComplete="new-password"
                 minLength={8}
               />
             </div>
@@ -587,15 +637,15 @@ export function LoginPage() {
               <label htmlFor="confirm-password" className="block text-sm font-medium text-white mb-2">
                 {t('login.resetPassword.confirmPassword')}
               </label>
-              <input
+              <PasswordField
                 id="confirm-password"
-                type="password"
+                shown={showNewPasswords}
+                onToggle={() => setShowNewPasswords((v) => !v)}
                 required
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                className="block w-full px-4 py-3 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg text-white placeholder-bambu-gray focus:outline-none focus:ring-2 focus:ring-bambu-green/50 focus:border-bambu-green transition-colors"
                 placeholder={t('login.resetPassword.confirmPasswordPlaceholder')}
-                autoComplete="new-password"
+                loginAutoComplete="new-password"
               />
             </div>
 
@@ -846,15 +896,15 @@ export function LoginPage() {
               <label htmlFor="password" className="block text-sm font-medium text-white mb-2">
                 {t('login.password') || 'Password'}
               </label>
-              <input
+              <PasswordField
                 id="password"
-                type="password"
+                shown={showPassword}
+                onToggle={() => setShowPassword((v) => !v)}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="block w-full px-4 py-3 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg text-white placeholder-bambu-gray focus:outline-none focus:ring-2 focus:ring-bambu-green/50 focus:border-bambu-green transition-colors"
                 placeholder={t('login.passwordPlaceholder')}
-                autoComplete="current-password"
+                loginAutoComplete="current-password"
               />
             </div>
           </div>
