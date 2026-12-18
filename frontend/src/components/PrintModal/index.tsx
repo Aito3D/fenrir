@@ -24,7 +24,7 @@ import { productLineOf, useFilamentNameByIdx } from './useFilamentLabels';
 import { isGcodeCompatible, isPrinterCurrentlyDispatchable } from '../../utils/printer';
 import { getCurrencySymbol } from '../../utils/currency';
 import { getBedTypeInfo } from '../../utils/bedType';
-import { toDateTimeLocalValue, parseUTCDate } from '../../utils/date';
+import { formatDateTime, toDateTimeLocalValue, parseUTCDate } from '../../utils/date';
 import { isPlaceholderDate, effectivePreferLowest, filamentTypesCompatible } from '../../utils/amsHelpers';
 import { resolveSlicerAmsMapping } from './archiveAmsMapping';
 import { FilamentMapping } from './FilamentMapping';
@@ -2768,6 +2768,14 @@ export function PrintModal({
             <p className="text-sm text-bambu-gray">
               <span className="block text-bambu-gray mb-1">{t('printModal.printJob')}</span>
               <span className="text-white font-medium truncate block">{archiveName}</span>
+              {mode === 'edit-queue-item' && queueItem?.created_at && (
+                <span className="block text-xs mt-1">
+                  {queueItem.created_by_username
+                    ? `${t('common.addedBy', { username: queueItem.created_by_username })} · `
+                    : `${t('printers.addedOn')} `}
+                  {formatDateTime(queueItem.created_at, settings?.time_format || 'system')}
+                </span>
+              )}
             </p>
 
             {/* Build-plate badge for the selected (or sole) plate — surfaced
