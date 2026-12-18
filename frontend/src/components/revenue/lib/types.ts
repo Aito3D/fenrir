@@ -436,6 +436,8 @@ export interface DepreciationAsset {
 export interface DepreciationState {
   assets: DepreciationAsset[];
   selected: string[];
+  /** asset id -> the services its depreciation is shared between, equally; absent, the defaults apply. */
+  services?: Record<string, string[]>;
   /** When the list was last read from Zoho; null before the first read. */
   readAt: string | null;
 }

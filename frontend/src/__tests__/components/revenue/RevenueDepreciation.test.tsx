@@ -91,3 +91,43 @@ describe('RevenueDepreciation', () => {
     expect(screen.queryByText('600 FCP')).toBeNull();
   });
 });
+
+describe('RevenueDepreciation · the services an asset is used for', () => {
+  const box = (asset: string, service: string) => screen.getByRole('checkbox', { name: `Used for · ${asset} · ${service}` });
+
+  it('defaults printers to printing, the scanner to scanning and other assets to printing and modelling', async () => {
+    const assets = [asset('a1'), asset('a3', { type: 'Ordinateur', name: 'Scan 3D' }), asset('a4', { type: 'Ordinateur', name: 'Station' })];
+    setup({ stored: { ...state(assets, ['a1', 'a3', 'a4']), services: {} } });
+    await screen.findByRole('switch', { name: 'Asset a1' });
+    expect(box('Asset a1', 'Impression3D')).toBeChecked();
+    expect(box('Asset a1', 'Scan3D')).not.toBeChecked();
+    expect(box('Scan 3D', 'Scan3D')).toBeChecked();
+    expect(box('Scan 3D', 'Impression3D')).not.toBeChecked();
+    expect(box('Station', 'Impression3D')).toBeChecked();
+    expect(box('Station', 'Modelisation3D')).toBeChecked();
+  });
+
+  it('shows the stored choice and sends the edited one with the selection', async () => {
+    const { fetchMock } = setup({ stored: { ...state(ASSETS, ['a1']), services: { a1: ['Scan3D'] } } });
+    await screen.findByRole('switch', { name: 'Asset a1' });
+    expect(box('Asset a1', 'Scan3D')).toBeChecked();
+    expect(box('Asset a1', 'Impression3D')).not.toBeChecked();
+    fireEvent.click(box('Asset a1', 'Usinage'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls(fetchMock, 'PUT')).toHaveLength(1));
+    expect(JSON.parse(String(calls(fetchMock, 'PUT')[0][1]?.body))).toEqual({ selected: ['a1'], services: { a1: ['Scan3D', 'Usinage'] } });
+  });
+
+  it('never leaves an asset without a service', async () => {
+    setup({ stored: { ...state(ASSETS, ['a1']), services: { a1: ['Scan3D'] } } });
+    await screen.findByRole('switch', { name: 'Asset a1' });
+    fireEvent.click(box('Asset a1', 'Scan3D'));
+    expect(box('Asset a1', 'Scan3D')).toBeChecked();
+  });
+
+  it('offers the choice only for the assets switched on', async () => {
+    setup({ stored: { ...state(ASSETS, ['a1']), services: {} } });
+    await screen.findByRole('switch', { name: 'Asset a1' });
+    expect(screen.queryByRole('checkbox', { name: 'Used for · Asset a2 · Impression3D' })).toBeNull();
+  });
+});

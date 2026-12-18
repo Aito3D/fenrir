@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Empty, Panel, Tile } from '../aito/stats/primitives';
@@ -80,19 +80,22 @@ function Line({ label, detail, amount, revenue, tag }: { label: string; detail?:
 }
 
 /** One month of the services: every revenue beside every charge, on one scale, and each service after its labour. */
-export function RevenueServices({ month, onMonth, today, version, canManage, onEditTime }: {
+export function RevenueServices({ month, onMonth, today, version, reloadKey = 0, canManage, onEditTime }: {
   /** yyyy-MM, or null for the running month. */
   month: string | null;
   onMonth: (month: string | null) => void;
   today: string;
   version: unknown;
+  /** Bumped when a setting only this view reads was saved: the page's own data does not move then. */
+  reloadKey?: number;
   canManage: boolean;
   onEditTime?: (time: ServicesView['time']) => void;
 }) {
   const { t } = useTranslation();
   const running = today.slice(0, 7);
   const shown = month ?? running;
-  const { data, error } = useRevenueResource<ServicesView>(`/api/v1/revenue/services?month=${shown}`, version);
+  const stamp = useMemo(() => [version, reloadKey], [version, reloadKey]);
+  const { data, error } = useRevenueResource<ServicesView>(`/api/v1/revenue/services?month=${shown}`, stamp);
   const step = (delta: number) => {
     const next = shiftMonth(shown, delta);
     onMonth(next === running ? null : next);

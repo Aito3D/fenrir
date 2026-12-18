@@ -14,6 +14,7 @@ import { RevenueChart } from '../components/revenue/RevenueChart';
 import { RevenueTable } from '../components/revenue/RevenueTable';
 import { RevenueJournal } from '../components/revenue/RevenueJournal';
 import { RevenueServices } from '../components/revenue/RevenueServices';
+import { RevenueServiceTime } from '../components/revenue/RevenueServiceTime';
 import { RevenueMovers } from '../components/revenue/RevenueMovers';
 import { RevenueCustomers } from '../components/revenue/RevenueCustomers';
 import { RevenueAnalysis } from '../components/revenue/RevenueAnalysis';
@@ -63,7 +64,7 @@ import {
   type RangeChoice,
   type RevenueView,
 } from '../components/revenue/lib/dashboard';
-import type { ChecksResponse, CustomerSegment, ProductsResponse, RevenueGranularity, RevenueKind, RevenueProduct, RevenueResponse, TaxMode } from '../components/revenue/lib/types';
+import type { ChecksResponse, CustomerSegment, ProductsResponse, RevenueGranularity, RevenueKind, RevenueProduct, RevenueResponse, ServicesView, TaxMode } from '../components/revenue/lib/types';
 
 export interface RevenueControls {
   granularity: RevenueGranularity;
@@ -143,6 +144,9 @@ export function RevenuePage() {
   };
 
   const [controls, setControlsState] = useState(initialControls);
+  // The Services view's time settings, while their panel is open.
+  const [serviceTime, setServiceTime] = useState<ServicesView['time'] | null>(null);
+  const [servicesReload, setServicesReload] = useState(0);
   // A chart drill-down: a window for this visit only (never stored, never on the URL), with the levels « Retour » pops.
   const [zoom, setZoom] = useState<Zoom | null>(null);
   const [drillStack, setDrillStack] = useState<Zoom[]>([]);
@@ -545,6 +549,10 @@ export function RevenuePage() {
         <RevenueTargets canManage={can.targets} onChanged={refresh} today={today} actualByMonth={actualByMonth}
           onClose={() => setTargetsOpen(false)} returnFocus={() => focusOpener(targetsOpener.current)} />
       )}
+      {serviceTime && view === 'services' && can.margin && (
+        <RevenueServiceTime key={JSON.stringify(serviceTime)} time={serviceTime} onClose={() => setServiceTime(null)}
+          onSaved={() => { setServiceTime(null); setServicesReload((n) => n + 1); }} />
+      )}
       {chargesOpen && can.margin && (
         <RevenueCharges canManage={can.targets} version={data} onChanged={refresh}
           onClose={() => setChargesOpen(false)} returnFocus={() => focusOpener(chargesOpener.current)} />
@@ -606,7 +614,7 @@ export function RevenuePage() {
           )}
           {view === 'journal' && data && lastBucket && <RevenueJournal bucket={lastBucket} buckets={data.buckets} granularity={data.granularity} today={today} filterParams={filterParams} version={data} taxMode={active.taxMode} canMargin={can.margin} />}
           {view === 'services' && can.margin && (
-            <RevenueServices month={controls.servicesMonth} onMonth={(servicesMonth) => setControls({ servicesMonth })} today={today} version={data} canManage={can.targets} />
+            <RevenueServices month={controls.servicesMonth} onMonth={(servicesMonth) => setControls({ servicesMonth })} today={today} version={data} reloadKey={servicesReload} canManage={can.targets} onEditTime={setServiceTime} />
           )}
           {view === 'saison' && data && (
             <>

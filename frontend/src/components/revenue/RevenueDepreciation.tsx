@@ -35,6 +35,14 @@ function lifeSpent(a: DepreciationAsset, today: string): number {
   const [from, to, now] = [a.start, end, today].map((d) => new Date(`${d}T00:00:00`).getTime());
   return Math.min(1, Math.max(0, (now - from) / (to - from)));
 }
+/** The services an asset can be charged to, in the order they are saved. */
+const ASSET_SERVICES = ['Impression3D', 'Modelisation3D', 'Scan3D', 'Usinage'] as const;
+/** The backend's `asset_services`: the operator's choice, else printers to printing, the scanner to scanning, the rest half printing half modelling. */
+function assetServices(a: DepreciationAsset, stored: Record<string, string[]>): string[] {
+  if (stored[a.id]?.length) return stored[a.id];
+  if (a.type === 'Machine 3D') return ['Impression3D'];
+  return a.name.toLowerCase().includes('scan') ? ['Scan3D'] : ['Impression3D', 'Modelisation3D'];
+}
 const frDay = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`;
 
 /** Zoho's fixed assets, by asset type: the ones switched on are charged to 3D printing by the minute, like rent. */
@@ -48,6 +56,7 @@ export function RevenueDepreciation({ canManage, onChanged, footer }: {
   const { showToast } = useToast();
   const [dep, setDep] = useState<DepreciationState | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [services, setServices] = useState<Record<string, string[]>>({});
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
@@ -60,6 +69,7 @@ export function RevenueDepreciation({ canManage, onChanged, footer }: {
     const state = body as DepreciationState;
     setDep(state);
     setSelected(new Set(state.selected));
+    setServices(state.services ?? {});
     setDirty(false);
     setError(null);
     return state;
@@ -97,7 +107,11 @@ export function RevenueDepreciation({ canManage, onChanged, footer }: {
       await call(URL, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ selected: dep.assets.filter((a) => selected.has(a.id)).map((a) => a.id) }),
+        body: JSON.stringify({
+          selected: dep.assets.filter((a) => selected.has(a.id)).map((a) => a.id),
+          // Left out while nobody chose anything: the stored choice, or the defaults, stay.
+          ...(Object.keys(services).length > 0 ? { services } : {}),
+        }),
       });
       showToast(t('revenue.depreciation.saved'), 'success');
       onChanged();
@@ -117,6 +131,15 @@ export function RevenueDepreciation({ canManage, onChanged, footer }: {
       }
       return next;
     });
+    setDirty(true);
+  };
+
+  const toggleService = (a: DepreciationAsset, service: string) => {
+    const now = assetServices(a, services);
+    const next = ASSET_SERVICES.filter((s) => (s === service ? !now.includes(s) : now.includes(s)));
+    // An asset always serves something: the last box stays ticked.
+    if (next.length === 0) return;
+    setServices((s) => ({ ...s, [a.id]: next }));
     setDirty(true);
   };
 
@@ -172,7 +195,8 @@ export function RevenueDepreciation({ canManage, onChanged, footer }: {
                   const p = phase(a, today);
                   const end = lifeEnd(a);
                   return (
-                    <div key={a.id} className={`flex items-center gap-3 border-b border-bambu-dark-tertiary/60 px-3 py-2 ${selected.has(a.id) ? 'text-white' : 'text-bambu-gray'}`}>
+                    <div key={a.id} className="border-b border-bambu-dark-tertiary/60">
+                    <div className={`flex items-center gap-3 px-3 py-2 ${selected.has(a.id) ? 'text-white' : 'text-bambu-gray'}`}>
                       <Toggle aria-label={a.name} disabled={locked || a.status !== 'active'} checked={selected.has(a.id)} onChange={(on) => set([a.id], on)} />
                       <span className="min-w-0 flex-1 truncate" title={`${a.number} · ${a.cost == null ? DASH : formatFcp(a.cost)}`}>{a.name}</span>
                       {(p === 'running' || p === 'ended') && (
@@ -186,6 +210,19 @@ export function RevenueDepreciation({ canManage, onChanged, footer }: {
                           : t(`revenue.depreciation.${p}`)}
                       </span>
                       <span className="w-28 text-right tabular-nums">{p === 'running' ? formatFcp(monthly(a, today)) : DASH}</span>
+                    </div>
+                    {selected.has(a.id) && (
+                      <div role="group" aria-label={`${t('revenue.services.usedFor')} · ${a.name}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 pb-2 pl-14 text-xs text-bambu-gray-light">
+                        <span className="text-bambu-gray">{t('revenue.services.usedFor')}</span>
+                        {ASSET_SERVICES.map((s) => (
+                          <label key={s} className="inline-flex items-center gap-1.5">
+                            <input type="checkbox" disabled={locked} aria-label={`${t('revenue.services.usedFor')} · ${a.name} · ${s}`}
+                              checked={assetServices(a, services).includes(s)} onChange={() => toggleService(a, s)} className={focusRingCls} />
+                            {s}
+                          </label>
+                        ))}
+                      </div>
+                    )}
                     </div>
                   );
                 })}

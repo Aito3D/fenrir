@@ -111,3 +111,24 @@ describe('RevenueServices', () => {
     expect(await screen.findByRole('button', { name: 'Next month' })).toBeDisabled();
   });
 });
+
+describe('RevenueServices · reload', () => {
+  it('reads the month again when the time settings were saved', async () => {
+    const fetchMock = vi.fn(async () => json(payload()));
+    vi.stubGlobal('fetch', fetchMock);
+    const props = { month: '2026-11', onMonth: vi.fn(), today: '2026-12-17', version: 0, canManage: true };
+    const { rerender } = render(<RevenueServices {...props} reloadKey={0} />);
+    await screen.findByText('Where the money comes from');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    rerender(<RevenueServices {...props} reloadKey={1} />);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('offers the time settings to those who may change them', async () => {
+    const onEditTime = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => json(payload())));
+    render(<RevenueServices month="2026-11" onMonth={vi.fn()} today="2026-12-17" version={0} canManage onEditTime={onEditTime} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Time' }));
+    expect(onEditTime).toHaveBeenCalledWith(payload().time);
+  });
+});
