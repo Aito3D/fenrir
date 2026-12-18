@@ -79,17 +79,26 @@ Below 768 px the columns stack; nothing else changes.
 - **An item's own Zoho cost** (`quantity × unit_cost`, the `items` part of the page's costs) is a direct cost of its
   own service and a sixth family, « Coût d'achat », shown only when it is not zero. As in `series.py`, a line with
   its own cost takes no share of the print costs. *My call: it keeps the result equal to `/result`'s services part.*
-- **Direct costs** go to the service « Impression3D » only: filament, energy, and depreciation (or wear). Every
-  selected asset counts as printing's. *My call*: the 4 computers are small and mostly serve slicing.
+- **Direct costs**: filament, energy and wear go to « Impression3D ». **Depreciation follows each asset** (user
+  decision 2026-12-17): printers to Impression3D, computers half Impression3D and half Modelisation3D, the 3D
+  scanner to Scan3D. Zoho types the scanner « Ordinateur » (« Scan 3D SERMOON »), so the destination is per asset,
+  not per type: each asset has one or more services, shared equally. Defaults: type « Machine 3D » → Impression3D;
+  a name containing « scan » → Scan3D; any other asset → Impression3D + Modelisation3D. Edited in ⋯ → Charges →
+  Amortissement (a « Sert à » multi-select per row), saved in the `revenue_depreciation` row beside the selection
+  as `{"services": {"<asset id>": ["<service>", ...]}}`. A service with no sale in the month still shows its
+  depreciation, as a row with no revenue.
 - **Fixed costs** are the services part of each account (`amount × percent × (1 − goodsShare)`), never allocated to
   a service.
 - **Labour by time** (the user's choice):
   - Paid hours and cost of the month come from the labour list, as `labor_by_day` counts them. The hour costs the
     month's cost ÷ the month's paid hours (one blended rate; nobody records who did what). *My call.*
-  - A service's hours = for each of its items, units sold in the month × that item's « heures par unité ». The
-    setting is per item (Zoho item id), since « Usinage - Vente » sells parts and « Usinage - Prestation » sells
-    time. *My call, the user did not answer*: default 1 for the three « Prestation » items of Modelisation3D,
-    Scan3D and Usinage (their units look like hours: 4 500 F and 3 500 F a unit), 0 for everything else. Editable.
+  - A service's hours = the sum over its timed items of `max(units sold, amount ÷ the item's hourly base)`. User,
+    2026-12-17: a unit is an hour, more or less; the base is 4 500 F an hour, and sometimes 2 hours are invoiced as
+    one unit at 9 000 F. *My call for the formula*: the larger of the two, so a 9 000 F unit counts 2 h and a
+    discounted hour still counts 1 h. The setting is per item (Zoho item id): timed or not, and its hourly base,
+    which defaults to the item's Zoho rate (4 500 modelling, 3 500 scan); without a base, units alone count.
+    Timed by default: the three « Prestation » items of Modelisation3D, Scan3D and Usinage. « Usinage - Vente »
+    sells parts and is not timed.
   - Impression3D's hours = closed print-log runs started in the month × « minutes par impression » (default 15,
     editable). Its sold units add nothing.
   - « Temps non vendu » = paid hours − allocated hours, at the same hourly cost.
@@ -103,7 +112,7 @@ Below 768 px the columns stack; nothing else changes.
 
 ## Settings
 
-One `settings` row, `revenue_service_time`: `{"minutesPerPrint": 15, "hoursPerUnit": {"<item id>": 1}}`. Edited
+One `settings` row, `revenue_service_time`: `{"minutesPerPrint": 15, "items": {"<item id>": {"timed": true, "hourlyBase": 4500}}}`. Edited
 from a « Temps » button on the ranking table: one number for the print time, one per service item sold in the last 12
 months. Saving takes `view_margin` + `manage_targets`, like the other charges.
 
@@ -130,7 +139,7 @@ months. Saving takes `view_margin` + `manage_targets`, like the other charges.
 
 ## Tests
 
-- Unit, on the builder: allocation by units and by prints, an item's own cost, a credit note, the blended rate, unsold time, the scale-down when
+- Unit, on the builder: allocation by units and by prints, an item's own cost, a credit note, the 9 000 F unit and the discounted hour, depreciation per asset (defaults and an equal split), the blended rate, unsold time, the scale-down when
   over-allocated, a service without nature, a month without revenue, wear vs depreciation.
 - Route: permissions (`view_margin`, customer names without `view_customers`), month bounds, PUT validation.
 - Frontend: the view renders its four blocks from a fixture, rows expand, the view is hidden without the margin right.
@@ -141,7 +150,7 @@ Response field names, component split, exact colours, the stepper's look, the wo
 
 ## Known limits (to print in `docs/revenue.md`)
 
-- The time rule is an estimate: one blended hourly cost, a flat time per print, units taken as hours.
+- The time rule is an estimate: one blended hourly cost, a flat time per print, hours read from units and amounts.
 - Starlink supports are printed products sold on the services account: their print time and filament sit under
   Impression3D, so their own row looks better than it is.
 - Shares, selection and time settings have no history.
