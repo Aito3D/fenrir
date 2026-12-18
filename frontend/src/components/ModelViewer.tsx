@@ -2,14 +2,43 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Loader2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button } from './Button';
 import { getAuthToken } from '../api/client';
+import {
+  anglesFromViewerQuaternion,
+  ZERO_ROTATION,
+  type ObjectPosition,
+  type ObjectPositionMap,
+  type ObjectRotationMap,
+  type RotationAngles,
+  ZERO_POSITION,
+} from '../utils/objectRotation';
+
+export interface EditableModelObject {
+  instanceIndex: number;
+  name: string | null;
+  plateId: number | null;
+}
 
 import type { Parsed3MFData, StepMeshData } from '../lib/meshLoaders';
-import { buildModelGroup, buildStepGroup, disposeGroup, parse3MF, parseStepInWorker } from '../lib/meshLoaders';
+import {
+  applyManualTransforms,
+  buildEditableModelGroup,
+  buildModelGroup,
+  buildStepGroup,
+  ComponentLimitError,
+  disposeGroup,
+  MAX_COMPONENT_PLACEMENTS,
+  parse3MF,
+  parseStepInWorker,
+  prepareEditableInstances,
+  printableModelBounds,
+  rotationInstanceBounds,
+} from '../lib/meshLoaders';
 
 const MAX_ZOOM_OUT = 8;
 
@@ -78,6 +107,20 @@ interface ModelViewerProps {
   filamentColors?: string[];
   selectedPlateId?: number | null;
   className?: string;
+  /** Keep source objects independently editable even when their gizmo is locked. */
+  geometryEditing?: boolean;
+  /** Opt into the per-instance rotation gizmo (Slice dialog only). */
+  rotationEditing?: boolean;
+  objectRotations?: ObjectRotationMap;
+  /** Independent X/Y movement, locked separately from rotation. */
+  positionEditing?: boolean;
+  objectPositions?: ObjectPositionMap;
+  interactionMode?: 'rotate' | 'move';
+  selectedInstanceIndex?: number | null;
+  onSelectInstance?: (index: number) => void;
+  onObjectRotationChange?: (index: number, rotation: RotationAngles) => void;
+  onObjectPositionChange?: (index: number, position: ObjectPosition) => void;
+  onEditableObjectsChange?: (objects: EditableModelObject[]) => void;
   /** Called once with a 256px PNG of the first render — used by the file
    * manager to persist a thumbnail for formats the server cannot render
    * itself (STEP, #2976). */
@@ -92,8 +135,20 @@ export function ModelViewer({
   filamentColors,
   selectedPlateId = null,
   className = '',
+  geometryEditing = false,
+  positionEditing = false,
+  objectPositions = {},
+  interactionMode = 'rotate',
+  rotationEditing = false,
+  objectRotations = {},
+  selectedInstanceIndex = null,
+  onSelectInstance,
+  onObjectRotationChange,
+  onObjectPositionChange,
+  onEditableObjectsChange,
   onSnapshot,
 }: ModelViewerProps) {
+  const editableGeometry = geometryEditing || rotationEditing || positionEditing;
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -107,6 +162,15 @@ export function ModelViewer({
   const shadowCatcherRef = useRef<THREE.Mesh | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const modelGroupRef = useRef<THREE.Group | null>(null);
+  const editableInstancesRef = useRef(new Map<number, THREE.Group>());
+  const transformControlsRef = useRef<TransformControls | null>(null);
+  const transformAttachedInstanceRef = useRef<THREE.Group | null>(null);
+  const selectedInstanceIndexRef = useRef(selectedInstanceIndex);
+  const transformDraggingRef = useRef(false);
+  const onSelectInstanceRef = useRef(onSelectInstance);
+  const onRotationChangeRef = useRef(onObjectRotationChange);
+  const onPositionChangeRef = useRef(onObjectPositionChange);
+  const onEditableObjectsChangeRef = useRef(onEditableObjectsChange);
   const plateRef = useRef<THREE.Mesh | null>(null);
   const gridRef = useRef<THREE.GridHelper | null>(null);
   // The last framed bounds, so Reset returns to the framed view rather than
@@ -124,6 +188,9 @@ export function ModelViewer({
   const builtVolumeRef = useRef<BuildVolume | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The browser could not create a WebGL context (#3998): the preview says so
+  // instead of the renderer's throw taking the whole page down.
+  const [webglFailed, setWebglFailed] = useState(false);
   const [parsedData, setParsedData] = useState<Parsed3MFData | null>(null);
   const [stlGeometry, setStlGeometry] = useState<THREE.BufferGeometry | null>(null);
   const [stepMeshes, setStepMeshes] = useState<StepMeshData[] | null>(null);
@@ -149,6 +216,11 @@ export function ModelViewer({
   const onSnapshotRef = useRef(onSnapshot);
   useEffect(() => {
     onSnapshotRef.current = onSnapshot;
+    selectedInstanceIndexRef.current = selectedInstanceIndex;
+    onSelectInstanceRef.current = onSelectInstance;
+    onRotationChangeRef.current = onObjectRotationChange;
+    onPositionChangeRef.current = onObjectPositionChange;
+    onEditableObjectsChangeRef.current = onEditableObjectsChange;
   });
 
   useEffect(() => {
@@ -168,8 +240,16 @@ export function ModelViewer({
     camera.position.set(150, 150, 150);
     cameraRef.current = camera;
 
-    // Renderer
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    // Renderer. Throws when the browser cannot create a WebGL2 context
+    // (hardware acceleration off, too many live contexts, ...) (#3998).
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+    } catch (err) {
+      console.error('3D preview: WebGL is unavailable', err);
+      setWebglFailed(true);
+      return;
+    }
     renderer.setSize(width, height);
     // Cap the device pixel ratio: a 3x phone screen quadruples the fragment
     // load for no visible gain on a model this simple.
@@ -279,6 +359,8 @@ export function ModelViewer({
     setStlGeometry(null);
     setStepMeshes(null);
     snapshotSentRef.current = false;
+    let cancelled = false;
+    const modelFetch = new AbortController();
 
     const normalizedType = (fileType || url.split('?')[0].split('.').pop() || '').toLowerCase();
 
@@ -289,51 +371,71 @@ export function ModelViewer({
       headers['Authorization'] = `Bearer ${token}`;
     }
 
+    const ignoreCancelledError = (err: unknown) => {
+      if (cancelled || (err instanceof Error && err.name === 'AbortError')) return true;
+      return false;
+    };
+
     if (normalizedType === 'stl') {
-      fetch(url, { headers })
+      fetch(url, { headers, signal: modelFetch.signal })
         .then((res) => {
           if (!res.ok) throw new Error(t('modelViewer.errors.failedToLoad'));
           return res.arrayBuffer();
         })
         .then((buffer) => {
+          if (cancelled) return;
           const loader = new STLLoader();
           const geometry = loader.parse(buffer);
+          if (cancelled) {
+            geometry.dispose();
+            return;
+          }
           geometry.computeVertexNormals();
           geometry.rotateX(-Math.PI / 2);
           setStlGeometry(geometry);
         })
         .catch((err) => {
+          if (ignoreCancelledError(err)) return;
           setError(err.message);
           setLoading(false);
         });
     } else if (normalizedType === '3mf') {
-      fetch(url, { headers })
+      fetch(url, { headers, signal: modelFetch.signal })
         .then((res) => {
           if (!res.ok) throw new Error(t('modelViewer.errors.failedToLoad'));
           return res.arrayBuffer();
         })
-        .then(parse3MF)
+        .then((buffer) => cancelled ? null : parse3MF(buffer))
         .then((parsed) => {
+          if (!parsed || cancelled) return;
           if (parsed.objects.size === 0) {
             throw new Error(t('modelViewer.errors.noMeshes'));
           }
           setParsedData(parsed);
         })
         .catch((err) => {
-          setError(err.message);
+          if (ignoreCancelledError(err)) return;
+          setError(
+            err instanceof ComponentLimitError
+              ? t('modelViewer.errors.tooManyComponents', { limit: MAX_COMPONENT_PLACEMENTS.toLocaleString() })
+              : err.message,
+          );
           setLoading(false);
         });
     } else if (normalizedType === 'step' || normalizedType === 'stp') {
       // STEP has no three.js loader; triangulation happens in the dedicated
       // OpenCascade worker (#2976), off the UI thread.
-      fetch(url, { headers })
+      fetch(url, { headers, signal: modelFetch.signal })
         .then((res) => {
           if (!res.ok) throw new Error(t('modelViewer.errors.failedToLoad'));
           return res.arrayBuffer();
         })
-        .then(parseStepInWorker)
-        .then(setStepMeshes)
+        .then((buffer) => cancelled ? null : parseStepInWorker(buffer))
+        .then((meshes) => {
+          if (meshes && !cancelled) setStepMeshes(meshes);
+        })
         .catch((err: Error) => {
+          if (ignoreCancelledError(err)) return;
           // Worker rejections carry machine reasons; everything else already
           // is a translated message from the fetch step above.
           const message = err.message === 'no-meshes'
@@ -370,6 +472,8 @@ export function ModelViewer({
     resizeObserver.observe(container);
 
     return () => {
+      cancelled = true;
+      modelFetch.abort();
       window.removeEventListener('resize', handleResize);
       document.removeEventListener('fullscreenchange', handleResize);
       resizeObserver.disconnect();
@@ -395,6 +499,21 @@ export function ModelViewer({
     // effect below: a bed that arrives later (#3813) must not reload the model.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, fileType, t]);
+
+  useEffect(() => {
+    if (!editableGeometry) return;
+    if (parsedData) {
+      onEditableObjectsChangeRef.current?.(parsedData.buildItems.map((item) => ({
+        instanceIndex: item.instanceIndex,
+        name: item.name,
+        plateId: item.plateId ?? null,
+      })));
+    } else if (stlGeometry) {
+      onEditableObjectsChangeRef.current?.([{ instanceIndex: 0, name: null, plateId: null }]);
+    } else {
+      onEditableObjectsChangeRef.current?.([]);
+    }
+  }, [editableGeometry, parsedData, stlGeometry]);
 
   // --- The bed follows the build volume without reloading the model (#3813) --
   // Declared before the placement effect, which moves the new grid to the
@@ -436,6 +555,8 @@ export function ModelViewer({
     if (!parsedData && !stlGeometry && !stepMeshes) return;
 
     if (modelGroupRef.current) {
+      transformControlsRef.current?.detach();
+      editableInstancesRef.current.clear();
       sceneRef.current.remove(modelGroupRef.current);
       disposeGroup(modelGroupRef.current);
     }
@@ -455,12 +576,32 @@ export function ModelViewer({
           const mesh = new THREE.Mesh(stlGeometry, material);
           mesh.castShadow = true;
           const stlGroup = new THREE.Group();
-          stlGroup.add(mesh);
+          if (editableGeometry) {
+            // Editing needs an indexed pivot Group just like a 3MF build item;
+            // the ordinary preview keeps its original lightweight Mesh shape.
+            const instance = new THREE.Group();
+            instance.userData.instanceIndex = 0;
+            instance.add(mesh);
+            stlGroup.add(instance);
+          } else {
+            stlGroup.add(mesh);
+          }
           return stlGroup;
         })()
       : stepMeshes
         ? buildStepGroup(stepMeshes, filamentColors)
-        : buildModelGroup(parsedData!, selectedPlateId ?? null, filamentColors);
+        : editableGeometry
+          ? buildEditableModelGroup(parsedData!, selectedPlateId ?? null, filamentColors)
+          : buildModelGroup(parsedData!, selectedPlateId ?? null, filamentColors);
+    if (editableGeometry && (parsedData || stlGeometry)) prepareEditableInstances(group);
+    editableInstancesRef.current.clear();
+    if (editableGeometry) {
+      for (const child of group.children) {
+        if (child instanceof THREE.Group && typeof child.userData.instanceIndex === 'number') {
+          editableInstancesRef.current.set(child.userData.instanceIndex, child);
+        }
+      }
+    }
     modelGroupRef.current = group;
     sceneRef.current.add(group);
 
@@ -468,8 +609,10 @@ export function ModelViewer({
     const box = new THREE.Box3().setFromObject(group);
     const center = box.getCenter(new THREE.Vector3());
 
-    // Always place models on the build plate (Y=0)
-    group.position.y = -box.min.y;
+    // Always place printed geometry on the build plate (Y=0). Auxiliary
+    // volumes can extend below it without changing the slicer's pivot/lift.
+    const placementBox = editableGeometry ? printableModelBounds(group) : box;
+    group.position.y = -placementBox.min.y;
 
     const selectedPlateBounds = (!isPlainModel && selectedPlateId != null && parsedData!.buildItems.length > 0)
       ? parsedData!.plateBounds.get(selectedPlateId)
@@ -549,7 +692,143 @@ export function ModelViewer({
         }
       });
     }
-  }, [parsedData, stlGeometry, stepMeshes, selectedPlateId, filamentColors, volume]);
+  }, [parsedData, stlGeometry, stepMeshes, selectedPlateId, filamentColors, volume, editableGeometry]);
+
+  // Numeric edits are separate from geometry loading: changing an angle must
+  // move a group, never reparse a model or rebuild the renderer.
+  useEffect(() => {
+    if (!editableGeometry || transformDraggingRef.current) return;
+    for (const [index, instance] of editableInstancesRef.current) {
+      applyManualTransforms(
+        instance,
+        objectRotations[index] ?? ZERO_ROTATION,
+        objectPositions[index] ?? ZERO_POSITION,
+      );
+      instance.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
+          child.material.emissive.set(index === selectedInstanceIndex ? '#17452b' : '#000000');
+        }
+      });
+    }
+    if (modelGroupRef.current) {
+      fitBoxRef.current = new THREE.Box3().setFromObject(modelGroupRef.current);
+    }
+    const transform = transformControlsRef.current;
+    const selected = selectedInstanceIndex == null
+      ? undefined
+      : editableInstancesRef.current.get(selectedInstanceIndex);
+    if (transform && selected) {
+      transformAttachedInstanceRef.current = selected;
+      transform.attach(selected);
+    } else {
+      transformAttachedInstanceRef.current = null;
+      transform?.detach();
+    }
+  }, [
+    editableGeometry,
+    objectRotations,
+    objectPositions,
+    selectedInstanceIndex,
+    parsedData,
+    stlGeometry,
+    selectedPlateId,
+    filamentColors,
+    volume,
+  ]);
+
+  useEffect(() => {
+    if (!(rotationEditing || positionEditing)) return;
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    const renderer = rendererRef.current;
+    const orbit = controlsRef.current;
+    if (!scene || !camera || !renderer || !orbit) return;
+
+    const transform = new TransformControls(camera, renderer.domElement);
+    transformControlsRef.current = transform;
+    const effectiveMode = rotationEditing ? interactionMode : 'move';
+    transform.setMode(effectiveMode === 'move' ? 'translate' : 'rotate');
+    transform.setSpace('world');
+    transform.setRotationSnap(THREE.MathUtils.degToRad(1));
+    if (effectiveMode === 'move') transform.setTranslationSnap(1);
+    // Never move printer Z: the up/down axis in the viewport (Y) stays
+    // excluded, so only the build-plate X/Z directions are draggable.
+    transform.showY = effectiveMode === 'rotate';
+    const helper = transform.getHelper();
+    scene.add(helper);
+    const initialSelected = selectedInstanceIndexRef.current == null
+      ? undefined
+      : editableInstancesRef.current.get(selectedInstanceIndexRef.current);
+    if (initialSelected) {
+      transformAttachedInstanceRef.current = initialSelected;
+      transform.attach(initialSelected);
+    }
+
+    const synchronizeRotation = () => {
+      const instance = transformAttachedInstanceRef.current ?? undefined;
+      const index = instance?.userData.instanceIndex;
+      if (!instance || typeof index !== 'number') return;
+      const bounds = rotationInstanceBounds(instance);
+      instance.position.y += (instance.userData.originalMinY as number) - bounds.min.y;
+      if (effectiveMode === 'move') {
+        const pivot = instance.userData.rotationPivot as THREE.Vector3;
+        onPositionChangeRef.current?.(index, {
+          x: instance.position.x - pivot.x,
+          y: pivot.z - instance.position.z,
+        });
+      } else if (rotationEditing) {
+        onRotationChangeRef.current?.(index, anglesFromViewerQuaternion(instance.quaternion));
+      }
+      if (modelGroupRef.current) fitBoxRef.current = new THREE.Box3().setFromObject(modelGroupRef.current);
+    };
+    const onDraggingChanged = (event: { value: unknown }) => {
+      transformDraggingRef.current = Boolean(event.value);
+      orbit.enabled = !transformDraggingRef.current;
+      if (!transformDraggingRef.current) synchronizeRotation();
+    };
+    transform.addEventListener('dragging-changed', onDraggingChanged);
+    transform.addEventListener('objectChange', synchronizeRotation);
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0 || transformDraggingRef.current || transform.axis) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      pointer.set(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      raycaster.setFromCamera(pointer, camera);
+      const root = modelGroupRef.current;
+      if (!root) return;
+      const hit = raycaster.intersectObject(root, true)[0];
+      if (!hit) return;
+      let current: THREE.Object3D | null = hit.object;
+      while (current && current !== root) {
+        const index = current.userData.instanceIndex;
+        if (typeof index === 'number') {
+          onSelectInstanceRef.current?.(index);
+          break;
+        }
+        current = current.parent;
+      }
+    };
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+
+    return () => {
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      transform.removeEventListener('dragging-changed', onDraggingChanged);
+      transform.removeEventListener('objectChange', synchronizeRotation);
+      transform.detach();
+      scene.remove(helper);
+      transform.dispose();
+      transformControlsRef.current = null;
+      transformAttachedInstanceRef.current = null;
+      transformDraggingRef.current = false;
+      orbit.enabled = true;
+    };
+  }, [rotationEditing, positionEditing, interactionMode, url, fileType]);
 
   const resetView = () => {
     const camera = cameraRef.current;
@@ -581,7 +860,7 @@ export function ModelViewer({
     <div className={`relative ${className}`}>
       <div ref={containerRef} className="w-full h-full min-h-[400px]" />
 
-      {loading && (
+      {loading && !webglFailed && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-bambu-dark/80 px-6 text-center">
           <Loader2 className="w-8 h-8 text-bambu-green animate-spin" />
           {isStepFile && (
@@ -595,13 +874,21 @@ export function ModelViewer({
         </div>
       )}
 
-      {error && (
-        <div className="absolute inset-0 flex items-center justify-center bg-bambu-dark/80">
-          <p className="text-red-400">{error}</p>
+      {webglFailed ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-bambu-dark/80 px-6 text-center">
+          <p role="alert" className="text-red-400">
+            {t('modelViewer.webglUnavailable')}
+          </p>
         </div>
+      ) : (
+        error && (
+          <div className="absolute inset-0 flex items-center justify-center bg-bambu-dark/80">
+            <p className="text-red-400">{error}</p>
+          </div>
+        )
       )}
 
-      {!loading && !error && (
+      {!loading && !error && !webglFailed && (
         <div className="absolute bottom-4 right-4 flex gap-2">
           <Button variant="secondary" size="sm" onClick={() => zoom(0.8)}>
             <ZoomIn className="w-4 h-4" />

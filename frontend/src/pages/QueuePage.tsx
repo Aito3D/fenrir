@@ -1810,6 +1810,7 @@ interface HistorySectionProps {
   onSortAscToggle: () => void;
   onRemove: (item: PrintQueueItem) => void;
   onRequeue: (item: PrintQueueItem) => void;
+  requeueBusy: boolean;
   timeFormat: TimeFormat;
   batchCollapsed: Record<number, boolean>;
   toggleBatchCollapsed: (id: number) => void;
@@ -1831,6 +1832,7 @@ function HistorySection({
   onSortAscToggle,
   onRemove,
   onRequeue,
+  requeueBusy,
   timeFormat,
   batchCollapsed,
   toggleBatchCollapsed,
@@ -1908,6 +1910,7 @@ function HistorySection({
                 item={row.item}
                 onRemove={() => onRemove(row.item)}
                 onRequeue={() => onRequeue(row.item)}
+                requeueBusy={requeueBusy}
                 timeFormat={timeFormat}
                 hasPermission={hasPermission}
                 canModify={canModify}
@@ -1990,6 +1993,7 @@ function HistorySection({
                       item={child}
                       onRemove={() => onRemove(child)}
                       onRequeue={() => onRequeue(child)}
+                      requeueBusy={requeueBusy}
                       timeFormat={timeFormat}
                       hasPermission={hasPermission}
                       canModify={canModify}
@@ -2059,7 +2063,6 @@ export function QueuePage() {
   }, [filterLabel]);
   const [showClearHistoryConfirm, setShowClearHistoryConfirm] = useState(false);
   const [editItem, setEditItem] = useState<PrintQueueItem | null>(null);
-  const [requeueItem, setRequeueItem] = useState<PrintQueueItem | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     type: 'cancel' | 'remove' | 'stop';
     item: PrintQueueItem;
@@ -2386,24 +2389,32 @@ export function QueuePage() {
   });
 
   // One request for every copy; the backend skips the jobs it may not copy and says how many.
+  // Re-queue from History is the same copy of one job, with the settings it was queued with (#4018).
   const duplicateMutation = useMutation({
-    mutationFn: ({ items }: { items: PrintQueueItem[]; skipped: number; clearSelection: boolean }) =>
+    mutationFn: ({ items }: { items: PrintQueueItem[]; skipped: number; clearSelection: boolean; requeue?: boolean }) =>
       api.duplicateQueueItems(items.map((item) => item.id)),
-    onSuccess: ({ created_ids, skipped_count }, { skipped, clearSelection }) => {
+    onSuccess: ({ created_ids, skipped_count }, { skipped, clearSelection, requeue }) => {
       if (clearSelection) setSelectedItems([]);
+      if (requeue) {
+        if (created_ids.length) showToast(t('queue.toast.requeued'));
+        else showToast(t('queue.toast.requeueFailed'), 'error');
+        return;
+      }
       const added = created_ids.length;
       const notCopied = skipped + skipped_count;
       if (!added) showToast(t('queue.toast.duplicateFailed'), 'error');
       else if (notCopied) showToast(t('queue.toast.duplicateSkipped', { count: added, skipped: notCopied }), 'warning');
       else showToast(t('queue.toast.duplicated', { count: added }));
     },
-    onError: () => showToast(t('queue.toast.duplicateFailed'), 'error'),
+    onError: (_error, { requeue }) =>
+      showToast(t(requeue ? 'queue.toast.requeueFailed' : 'queue.toast.duplicateFailed'), 'error'),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['queue'], predicate: isActiveQueueQuery });
       queryClient.invalidateQueries({ queryKey: ['queue-todo'] }); // #3615
     },
   });
   const runDuplicate = duplicateMutation.mutate;
+  const requeue = (item: PrintQueueItem) => runDuplicate({ items: [item], skipped: 0, clearSelection: false, requeue: true });
   const duplicateContext = useMemo(
     () => ({
       run: (items: PrintQueueItem[]) => runDuplicate({ items, skipped: 0, clearSelection: false }),
@@ -3190,7 +3201,7 @@ export function QueuePage() {
           onItemClick={(item) => {
             // Same permission gates as the list view's buttons.
             if (['completed', 'failed', 'skipped', 'cancelled'].includes(item.status)) {
-              if (hasPermission('queue:create')) setRequeueItem(item);
+              if (hasPermission('queue:create') && !duplicateMutation.isPending) requeue(item);
             } else if (!canModify('queue', 'update', item.created_by_id)) {
               return;
             } else if (item.status === 'pending') {
@@ -3215,7 +3226,8 @@ export function QueuePage() {
           onSortByChange={setHistorySortBy}
           onSortAscToggle={() => setHistorySortAsc(!historySortAsc)}
           onRemove={(item) => setConfirmAction({ type: 'remove', item })}
-          onRequeue={setRequeueItem}
+          onRequeue={requeue}
+          requeueBusy={duplicateMutation.isPending}
           timeFormat={timeFormat}
           batchCollapsed={batchCollapsed}
           toggleBatchCollapsed={toggleBatchCollapsed}
@@ -3550,18 +3562,6 @@ export function QueuePage() {
             (i) => i.batch_id === editItem.batch_id && i.plate_id === editItem.plate_id,
           ).length)}
           onClose={() => setEditItem(null)}
-        />
-      )}
-
-      {/* Re-queue Modal */}
-      {requeueItem && (
-        <PrintModal
-          mode="create"
-          archiveId={requeueItem.archive_id ?? undefined}
-          libraryFileId={requeueItem.library_file_id ?? undefined}
-          archiveName={queueItemDisplayName(requeueItem, (n) => t('common.plusNMore', { count: n }))}
-          preselectPlateId={requeueItem.plate_id}
-          onClose={() => setRequeueItem(null)}
         />
       )}
 

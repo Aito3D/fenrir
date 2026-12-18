@@ -1,0 +1,1 @@
+import{t as e}from"./useQuery-BZY1oQTh.js";import{h as t}from"./client-KhLLOm1g.js";function n(){let{data:n}=e({queryKey:[`settings`],queryFn:t.getSettings,staleTime:6e4});return n?.currency||`USD`}export{n as t};

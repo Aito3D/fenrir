@@ -799,6 +799,76 @@ const PL_COGNATES = [
   'Link',  // external slot link field (#3874): the word used in this language too
 ];
 
+// Czech cognates — brand names, acronyms, format strings and the technical
+// words Czech UIs use verbatim (as the Czech Bambu Studio and PrusaSlicer
+// do). Checked against cs.ts entry by entry (#3988).
+const CS_COGNATES = [
+  // Words Czech uses as they are:
+  'Filament', 'Filament (g)', 'Filament {{n}}', 'Filament {{index}} ({{type}})', '{{count}} filament',
+  'Finance', 'Model', 'Firmware', 'Offline', 'Online', '{{name}} (offline)', 'Ethernet', 'Slicer',
+  'Interval', 'Interval ({{type}})', 'Interval (min)', 'Pipeline', 'Disk', 'Cloud', 'Data', 'Test',
+  'Port', 'Proxy', 'Metadata', 'Commit', 'Extruder', 'Backend', 'Tag', 'Tag: {{tag}}', 'Trend',
+  'Hex', 'Hex: #{{hex}}', 'Min', 'Max', 'Ext', 'Ext-L', 'Slot', 'Slot {{slot}}', 'Slot {{n}}',
+  '{{spool}} (slot {{slot}})', '{{ams}} · Slot {{slot}}',
+  // Acronyms, formats and placeholders:
+  'GCODE', 'G-code', 'SJF', 'LDAP', 'SSO / OIDC', 'NFC', 'WLED', 'CPU', 'URL', 'URL *', 'README',
+  'SHA-256', 'SKU', 'CSV', 'EU (DD/MM/YYYY)', 'ISO (YYYY-MM-DD)', 'A4 (210 × 297 mm)', 'Letter',
+  '({{count}}/8)', '0.020', '000000', 'XXXXXXXX', 'email', 'ON, true, 1', 'EC984C,#6CD4BC,A66EB9,D87694',
+  'Jade White, Fire Red...', '{{label}}: {{name}}', '{{external}} · {{names}}', '{{shown}} / {{total}}',
+  '{{printer}}: {{error}}', 'MakerWorld: {{designer}}',
+  'your.email@example.com', 'user@example.com', 'your@email.com', 'http://192.168.1.10:3214',
+  'http://192.168.1.61:1984/api/frame.jpeg?src=printer', 'https://printables.com/model/...',
+  'https://makerworld.com/...', 'https://github.com/username/repo-name',
+  'https://gitea.example.com/username/repo-name', 'https://forgejo.example.com/username/repo-name',
+  'https://gitlab.com/username/repo-name',
+  // Brands, products and Bambu's own plate names:
+  'MakerWorld', 'SpoolBuddy', 'Spoolman', '(Spoolman)', '3D Filament Profiles', 'Bambu Studio', 'OrcaSlicer',
+  'Bambu Cloud', 'Orca Cloud', 'BamBuddy', 'Home Assistant', 'Python', 'GitHub', 'GitLab', 'Gitea', 'Forgejo',
+  'Obico', 'OctoEverywhere', 'Manyfold', 'Notify!', 'CallMeBot/WhatsApp', 'ntfy', 'Pushover', 'Telegram',
+  'Discord', 'Webhook', 'Bark', 'Gotify', 'AMS',
+  'Cool Plate', 'Cool Plate SuperTack', 'Engineering Plate', 'Smooth PEI Plate / High Temp Plate',
+  'Textured PEI Plate',
+  // Fenrir (fork) strings: names, units and formulas that stay as they are.
+  "Aito",
+  "Fiverr",
+  "SMS",
+  "Messenger",
+  "Instagram",
+  "WhatsApp",
+  "TikTok",
+  "Zoho Books",
+  "online",
+  "Reference",
+  "Detail",
+  "Zoho",
+  "FFmpeg (MJPEG)",
+  "go2rtc (WebRTC)",
+  "JSON",
+  "SYNC",
+  "Cool Plate (SuperTack)",
+  "Cool Plate",
+  "Engineering Plate",
+  "SuperTack",
+  "Engineering",
+  "Hot Plate",
+  "Z-hop",
+  "min",
+  "Minimum",
+  "m(u) = M_MIN + (M_MAX − M_MIN) · K / (u + K)",
+  "f(q) = Q_MIN + (1 − Q_MIN) · KQ / (q − 1 + KQ)",
+  // Czech abbreviates day and hour as d and h too.
+  "{{days}} d",
+  "{{hours}} h ≈ {{days}} d",
+  "{{hours}} h ÷ ({{printers}} × {{perPrinter}} h) ≈ {{days}} d",
+  "+ H2S / H2D / H2C / X2D",
+  "= {{mMin}} + {{delta}} · {{k}} / (u + {{k}})",
+  "= {{qMin}} + {{delta}} · {{kq}} / (q + {{kqMinus1}})",
+  "×{{value}}",
+  "{{n}} d",
+  "{{name}}: {{from}} → {{to}}",
+  "M+{{n}}",
+];
+
 const IDENTICAL_TO_EN_ALLOWED = {
   de: new Set(DE_COGNATES),
   fr: new Set(FR_COGNATES),
@@ -815,6 +885,7 @@ const IDENTICAL_TO_EN_ALLOWED = {
   uk: new Set(UK_COGNATES),
   nl: new Set(NL_COGNATES),
   pl: new Set(PL_COGNATES),
+  cs: new Set(CS_COGNATES),
 };
 
 // Pure comparison logic, exported so tests can verify each failure mode

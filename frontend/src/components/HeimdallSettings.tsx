@@ -9,6 +9,7 @@ import { Button } from './Button';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { settingsInputCls as INPUT } from './formStyles';
+import { NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 
 function clampInt(raw: string, fallback: number, min: number, max: number): number {
   const n = Number.parseInt(raw, 10);
@@ -154,7 +155,7 @@ export function HeimdallSettings() {
             </label>
             <input
               id="heimdall-token"
-              type="password"
+              type="password" {...NO_AUTOFILL_SECRET}
               value={token}
               onChange={(e) => setToken(e.target.value)}
               placeholder={t('heimdall.tokenHint')}
@@ -244,7 +245,7 @@ export function HeimdallSettings() {
               </label>
               <input
                 id="heimdall-webhook-secret"
-                type="password"
+                type="password" {...NO_AUTOFILL_SECRET}
                 value={webhookSecret}
                 onChange={(e) => setWebhookSecret(e.target.value)}
                 placeholder={t('heimdall.webhookSecretHint')}

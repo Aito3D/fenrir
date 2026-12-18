@@ -246,6 +246,41 @@ STOP_STALE_EXTERNAL_SECONDS = 10.0
 # A viewer id: what the frontend generates, and nothing that could forge a log line.
 ViewerId = Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 
+# The stop events of the streams each viewer has open, by printer and viewer id
+# (#4002). A viewer's /camera/stop ends its own streams from the server side:
+# Safari keeps an MJPEG <img> connection open after the viewer is gone, whatever
+# the frontend does to the element, and that connection kept the camera (and
+# its ffmpeg) running as a subscriber until the tab closed.
+_viewer_stops: dict[tuple[int, str], set[asyncio.Event]] = {}
+
+
+@contextlib.contextmanager
+def _viewer_stream(printer_id: int, viewer: str | None):
+    """A stop event for one stream of a viewer, registered while the stream runs."""
+    if not viewer:
+        yield None
+        return
+    key = (printer_id, viewer)
+    event = asyncio.Event()
+    _viewer_stops.setdefault(key, set()).add(event)
+    try:
+        yield event
+    finally:
+        events = _viewer_stops.get(key)
+        if events is not None:
+            events.discard(event)
+            if not events:
+                _viewer_stops.pop(key, None)
+
+
+def _stop_viewer_streams(printer_id: int, viewer: str) -> int:
+    """End the streams a viewer has open on a printer; how many there were."""
+    events = _viewer_stops.pop((printer_id, viewer), set())
+    for event in events:
+        event.set()
+    return len(events)
+
+
 # How much of a streaming ffmpeg's stderr to retain: enough for the input
 # analysis plus a burst of errors, capped so a long-running stream can't grow it.
 _FFMPEG_STDERR_TAIL_BYTES = 16384
@@ -3209,7 +3244,7 @@ async def camera_stream(
     )
     if entry is None:
         raise HTTPException(503, "Failed to start camera stream")
-    viewer = _hub.make_viewer(entry, fps)
+    frames = _hub.make_viewer(entry, fps)
 
     # Wrap with disconnect detection so the response stops promptly when
     # the client goes away (page refresh, tab close).  Without this,
@@ -3220,13 +3255,18 @@ async def camera_stream(
         # Chamber light while this viewer watches (#1655). Held per viewer, so
         # it goes off once the last one leaves.
         async with camera_light(printer, wait=False):
-            async for chunk in viewer:
-                now = time.monotonic()
-                if now - last_disconnect_check > 1.0:
-                    if await request.is_disconnected():
+            # A viewer's /camera/stop ends its own stream from here (#4002):
+            # Safari keeps the MJPEG connection open after the view is closed.
+            with _viewer_stream(printer_id, viewer) as stop_event:
+                async for chunk in frames:
+                    if stop_event is not None and stop_event.is_set():
                         break
-                    last_disconnect_check = now
-                yield chunk
+                    now = time.monotonic()
+                    if now - last_disconnect_check > 1.0:
+                        if await request.is_disconnected():
+                            break
+                        last_disconnect_check = now
+                    yield chunk
 
     return StreamingResponse(
         _while_allowed(with_disconnect_check(), opener, printer_id),
@@ -3270,11 +3310,15 @@ async def stop_camera_stream(
     viewers' live streams keep running. Without an id (an older frontend) every
     stream of the printer ends, as before.
     """
+    # The viewer's own hub streams end at their next frame (#4002); the hub
+    # stops the camera once nobody watches.
+    ended = _stop_viewer_streams(printer_id, viewer) if viewer else 0
     stopped = await _stop_printer_streams(printer_id, viewer=viewer)
     logger.info(
-        "Camera stop hint for printer %s (stopped %s, hub=%s)",
+        "Camera stop hint for printer %s (stopped %s, viewer streams ended %s, hub=%s)",
         printer_id,
         stopped,
+        ended,
         _hub.is_active(printer_id),
     )
     return {"stopped": stopped}

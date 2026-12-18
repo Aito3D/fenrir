@@ -10,6 +10,7 @@ import { Toggle } from './Toggle';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { settingsInputCls as INPUT } from './formStyles';
+import { NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 
 export function ZohoSettings() {
   const queryClient = useQueryClient();
@@ -158,7 +159,7 @@ export function ZohoSettings() {
             </label>
             <input
               id="zoho-client-secret"
-              type="password"
+              type="password" {...NO_AUTOFILL_SECRET}
               value={clientSecret}
               onChange={(e) => setClientSecret(e.target.value)}
               placeholder={zohoStatus?.configured ? '••••••••' : ''}
@@ -175,7 +176,7 @@ export function ZohoSettings() {
             </label>
             <input
               id="zoho-refresh-token"
-              type="password"
+              type="password" {...NO_AUTOFILL_SECRET}
               value={refreshToken}
               onChange={(e) => setRefreshToken(e.target.value)}
               placeholder={zohoStatus?.configured ? '••••••••' : ''}

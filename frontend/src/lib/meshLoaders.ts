@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import JSZip from 'jszip';
 import type { StepWorkerMesh, StepWorkerResponse } from '../workers/stepPreview.worker';
+import { instanceBounds, viewerQuaternion, type ObjectPosition, type RotationAngles } from '../utils/objectRotation';
 
 // STEP triangulation runs in a dedicated worker (#2976): OpenCascade-as-WASM
 // takes seconds on a real assembly and its embind glue needs an eval-relaxed
@@ -71,6 +72,27 @@ export interface MeshData {
   triangles: number[];
   componentTransform?: THREE.Matrix4;
   extruder: number; // Per-mesh extruder index for coloring
+  /** False for auxiliary volumes: visible, but absent from slicing bounds. */
+  printable?: boolean;
+}
+
+// Keep in step with model_orientation.py's printed-placement filter. An
+// explicit normal/custom part type wins over the 3MF object type; an unconfigured
+// component uses the core 3MF default of type="model".
+const NON_PRINTED_PART_TYPES = new Set(['modifier_part', 'negative_part', 'support_enforcer', 'support_blocker']);
+const MAX_COMPONENT_DEPTH = 64;
+// Keep in step with model_orientation.py's total expanded-placement budget.
+export const MAX_COMPONENT_PLACEMENTS = 20_000;
+const YIELD_EVERY_N_COMPONENT_PLACEMENTS = 64;
+// Thrown past MAX_COMPONENT_PLACEMENTS; the viewer shows it translated.
+export class ComponentLimitError extends Error {
+  constructor() {
+    super(`The 3MF exceeds the ${MAX_COMPONENT_PLACEMENTS.toLocaleString('en-US')}-component placement safety limit`);
+    this.name = 'ComponentLimitError';
+  }
+}
+function isPrintablePart(partType: string | null, objectType: string | null): boolean {
+  return partType != null ? !NON_PRINTED_PART_TYPES.has(partType) : (objectType ?? 'model') === 'model';
 }
 
 export interface ObjectData {
@@ -81,7 +103,10 @@ export interface ObjectData {
 }
 
 export interface BuildItem {
+  // Raw zero-based <build><item> position, including shared-object copies.
+  instanceIndex: number;
   objectId: string;
+  name: string | null;
   transform: THREE.Matrix4;
   extruder?: number; // Can override object's extruder
   plateId?: number | null;
@@ -139,9 +164,22 @@ function parseTransform3MF(transformStr: string | null): THREE.Matrix4 {
   return matrix;
 }
 
-async function parseMeshFromDoc(doc: Document, defaultExtruder: number = 0): Promise<MeshData[]> {
+async function parseMeshFromDoc(
+  doc: Document,
+  defaultExtruder = 0,
+  printable = true,
+  objectId?: string,
+): Promise<MeshData[]> {
   const meshes: MeshData[] = [];
-  const meshElements = doc.getElementsByTagName('mesh');
+  const owner = objectId === undefined
+    ? doc
+    : Array.from(doc.getElementsByTagName('object'))
+      .find(object => object.getAttribute('id') === objectId);
+  const meshElements = owner === undefined
+    ? []
+    : objectId === undefined
+      ? Array.from(owner.getElementsByTagName('mesh'))
+      : Array.from(owner.children).filter(child => child.localName === 'mesh');
 
   for (let j = 0; j < meshElements.length; j++) {
     const meshEl = meshElements[j];
@@ -175,7 +213,7 @@ async function parseMeshFromDoc(doc: Document, defaultExtruder: number = 0): Pro
     }
 
     if (vertices.length > 0 && triangles.length > 0) {
-      meshes.push({ vertices, triangles, extruder: defaultExtruder });
+      meshes.push({ vertices, triangles, extruder: defaultExtruder, printable });
     }
   }
   return meshes;
@@ -211,23 +249,34 @@ export async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData>
   const plateBounds = new Map<number, { minX: number; minY: number; maxX: number; maxY: number }>();
   const plateOffsets = new Map<number, { offsetX: number; offsetY: number }>();
   const parser = new DOMParser();
+  const modelFiles = new Map<string, Promise<Document | null>>();
 
-  // Helper to load and parse a model file from the zip
-  async function loadModelFile(path: string): Promise<Document | null> {
+  // Cache immutable document reads, including in-flight reads, for this parse
+  // only. Visitors retain their own transforms, flags and cloned ancestry sets.
+  function loadModelFile(path: string): Promise<Document | null> {
     // Normalize path (remove leading slash)
     const normalizedPath = path.startsWith('/') ? path.slice(1) : path;
-    const file = zip.files[normalizedPath];
-    if (!file) return null;
-    const content = await file.async('string');
-    return parser.parseFromString(content, 'application/xml');
+    let modelFile = modelFiles.get(normalizedPath);
+    if (!modelFile) {
+      modelFile = (async () => {
+        const file = zip.files[normalizedPath];
+        if (!file) return null;
+        const content = await file.async('string');
+        return parser.parseFromString(content, 'application/xml');
+      })();
+      modelFiles.set(normalizedPath, modelFile);
+    }
+    return modelFile;
   }
 
   // Parse model_settings.config to get extruder assignments
   // Maps: object ID -> default extruder, and (object ID, part ID) -> part-specific extruder
   const extruderMapById = new Map<string, number>();
   const partExtruderMap = new Map<string, number>(); // Key: "objectId:partId"
+  const partTypeMap = new Map<string, string>(); // Same root-object/direct-component key
   const objectNameById = new Map<string, string>();
-  const plateAssignmentsByObjectId = new Map<string, number>();
+  const plateAssignmentsByObjectId = new Map<string, Set<number>>();
+  const plateAssignmentsByInstance = new Map<string, number>();
   const modelSettingsFile = zip.files['Metadata/model_settings.config'];
   if (modelSettingsFile) {
     try {
@@ -264,6 +313,8 @@ export async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData>
           const partEl = partElements[j];
           const partId = partEl.getAttribute('id');
           if (!partId) continue;
+          // Bambu defaults a declared part without a subtype to a printed one.
+          partTypeMap.set(`${objectId}:${partId}`, partEl.getAttribute('subtype') || 'normal_part');
 
           // Look for extruder in part's direct children
           const partMetadata = Array.from(partEl.children).filter(
@@ -318,16 +369,23 @@ export async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData>
 
         const modelInstances = plateEl.getElementsByTagName('model_instance');
         for (let j = 0; j < modelInstances.length; j++) {
-          const instanceEl = modelInstances[j];
-          const instanceMetadata = instanceEl.getElementsByTagName('metadata');
-          for (let k = 0; k < instanceMetadata.length; k++) {
-            const metaEl = instanceMetadata[k];
-            if (metaEl.getAttribute('key') === 'object_id') {
-              const value = metaEl.getAttribute('value');
-              if (value) {
-                plateAssignmentsByObjectId.set(value, plateId);
-              }
-            }
+          const values = new Map<string, string>();
+          for (const metaEl of Array.from(modelInstances[j].children)) {
+            if (metaEl.tagName !== 'metadata') continue;
+            const key = metaEl.getAttribute('key');
+            const value = metaEl.getAttribute('value');
+            if (key && value != null) values.set(key, value);
+          }
+          const objectId = values.get('object_id');
+          if (!objectId) continue;
+          const legacyPlates = plateAssignmentsByObjectId.get(objectId) ?? new Set<number>();
+          legacyPlates.add(plateId);
+          plateAssignmentsByObjectId.set(objectId, legacyPlates);
+          const instanceId = Number.parseInt(values.get('instance_id') ?? '', 10);
+          if (Number.isFinite(instanceId)) {
+            // instance_id is the zero-based occurrence of this object ID in
+            // the raw build list, not the build item's global index.
+            plateAssignmentsByInstance.set(`${objectId}:${instanceId}`, plateId);
           }
         }
       }
@@ -337,7 +395,7 @@ export async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData>
   }
 
   // Parse plate_*.json for plate assignments by object name (source-only / unsliced files)
-  const plateAssignmentsByName = new Map<string, number>();
+  const plateAssignmentsByName = new Map<string, number | null>();
   const plateJsonNames = Object.keys(zip.files).filter(
     (name) => name.startsWith('Metadata/plate_') && name.endsWith('.json')
   );
@@ -352,7 +410,13 @@ export async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData>
       const objectsList = json.bbox_objects ?? [];
       for (const entry of objectsList) {
         if (entry?.name) {
-          plateAssignmentsByName.set(entry.name, plateIndex);
+          const previous = plateAssignmentsByName.get(entry.name);
+          // A repeated object name can refer to more than one build item.
+          // Equal assignments are safe; differing plates are ambiguous.
+          plateAssignmentsByName.set(
+            entry.name,
+            previous === undefined || previous === plateIndex ? plateIndex : null,
+          );
         }
       }
       if (Array.isArray(json.bbox_all) && json.bbox_all.length >= 4) {
@@ -389,6 +453,63 @@ export async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData>
   const mainDoc = await loadModelFile(mainModelPath);
   if (!mainDoc) return { objects, buildItems, plateBounds, plateOffsets };
 
+  // Per-parse state shared by direct and recursive references. Shared objects
+  // must be expanded once per placement, so depth alone cannot bound DAG fan-out.
+  let componentPlacementsSeen = 0;
+
+  // A component's Bambu subtype applies only at that direct reference. Nested
+  // generic components use their own object type, exactly as the backend's
+  // recursive placement traversal does. Auxiliary meshes stay visible with
+  // printable=false; they just cannot move the manual editor's printed bounds.
+  async function collectExternalObject(
+    doc: Document,
+    objectId: string,
+    extruder: number,
+    partType: string | null,
+    inheritedPrintable: boolean,
+    ancestry: Set<Element>,
+  ): Promise<MeshData[]> {
+    componentPlacementsSeen += 1;
+    if (componentPlacementsSeen > MAX_COMPONENT_PLACEMENTS) {
+      throw new ComponentLimitError();
+    }
+    // Bound timer overhead as well as total work. Direct and nested placements
+    // share this batching counter, so high fan-out still yields to the browser.
+    if (componentPlacementsSeen % YIELD_EVERY_N_COMPONENT_PLACEMENTS === 0) {
+      await nextTick();
+    }
+    const objectElement = Array.from(doc.getElementsByTagName('object'))
+      .find(object => object.getAttribute('id') === objectId);
+    if (!objectElement || ancestry.has(objectElement) || ancestry.size >= MAX_COMPONENT_DEPTH) return [];
+    const printable = inheritedPrintable && isPrintablePart(partType, objectElement.getAttribute('type'));
+    const meshes = await parseMeshFromDoc(doc, extruder, printable, objectId);
+    const nextAncestry = new Set(ancestry).add(objectElement);
+
+    for (const component of Array.from(objectElement.getElementsByTagName('component'))) {
+      const childId = component.getAttribute('objectid');
+      if (!childId) continue;
+      const extPath = component.getAttribute('p:path')
+        || component.getAttributeNS('http://schemas.microsoft.com/3dmanufacturing/production/2015/06', 'path');
+      const childDoc = extPath ? await loadModelFile(extPath) : doc;
+      if (!childDoc) continue;
+      const children = await collectExternalObject(
+        childDoc,
+        childId,
+        extruder,
+        null,
+        printable,
+        nextAncestry,
+      );
+      const placement = parseTransform3MF(component.getAttribute('transform'));
+      for (const child of children) {
+        const componentTransform = placement.clone();
+        if (child.componentTransform) componentTransform.multiply(child.componentTransform);
+        meshes.push({ ...child, componentTransform });
+      }
+    }
+    return meshes;
+  }
+
   // Parse objects - Bambu Studio uses components to reference external files
   const objectElements = mainDoc.getElementsByTagName('object');
   for (let i = 0; i < objectElements.length; i++) {
@@ -401,8 +522,11 @@ export async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData>
     const objEl = objectElements[i];
     const objectId = objEl.getAttribute('id');
     if (!objectId) continue;
+    if (!objectNameById.has(objectId) && objEl.getAttribute('name')) {
+      objectNameById.set(objectId, objEl.getAttribute('name')!);
+    }
 
-    const objectPlateId = parsePlateIdFromAttributes(objEl) ?? plateAssignmentsByObjectId.get(objectId) ?? null;
+    const objectPlateId = parsePlateIdFromAttributes(objEl);
 
     // Get default extruder from model_settings.config map, falling back to attribute or default
     let defaultExtruder = extruderMapById.get(objectId) ?? -1;
@@ -447,19 +571,19 @@ export async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData>
       }
 
       if (vertices.length > 0 && triangles.length > 0) {
-        meshes.push({ vertices, triangles, extruder: defaultExtruder });
+        meshes.push({
+          vertices,
+          triangles,
+          extruder: defaultExtruder,
+          printable: isPrintablePart(null, objEl.getAttribute('type')),
+        });
       }
     }
 
     // Check for component references (Bambu Studio style)
     const componentElements = objEl.getElementsByTagName('component');
     for (let j = 0; j < componentElements.length; j++) {
-      // Yield before each component — each one triggers another async file
-      // load + DOM parse + vertex/triangle iteration. Multi-color "parted"
-      // statues from MakerWorld can have dozens of components; without
-      // this yield the whole chain runs as one long synchronous burst
-      // between awaits and freezes the modal close button (#1412).
-      await nextTick();
+      // collectExternalObject yields in bounded batches of admitted placements.
       const compEl = componentElements[j];
       // p:path attribute contains the external file reference
       const extPath = compEl.getAttribute('p:path') || compEl.getAttributeNS('http://schemas.microsoft.com/3dmanufacturing/production/2015/06', 'path');
@@ -473,11 +597,23 @@ export async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData>
           const partKey = compObjectId ? `${objectId}:${compObjectId}` : null;
           const compExtruder = partKey ? (partExtruderMap.get(partKey) ?? defaultExtruder) : defaultExtruder;
 
-          const extMeshes = await parseMeshFromDoc(extDoc, compExtruder);
+          const partType = partKey ? (partTypeMap.get(partKey) ?? null) : null;
+          const extMeshes = compObjectId == null
+            ? []
+            : await collectExternalObject(
+              extDoc,
+              compObjectId,
+              compExtruder,
+              partType,
+              isPrintablePart(null, objEl.getAttribute('type')),
+              new Set(),
+            );
 
           const componentTransform = parseTransform3MF(compEl.getAttribute('transform'));
           for (const mesh of extMeshes) {
-            meshes.push({ ...mesh, componentTransform });
+            const outerTransform = componentTransform.clone();
+            if (mesh.componentTransform) outerTransform.multiply(mesh.componentTransform);
+            meshes.push({ ...mesh, componentTransform: outerTransform });
           }
         }
       }
@@ -492,17 +628,38 @@ export async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData>
   const buildElements = mainDoc.getElementsByTagName('build');
   if (buildElements.length > 0) {
     const itemElements = buildElements[0].getElementsByTagName('item');
+    const occurrencesByObjectId = new Map<string, number>();
+    const totalOccurrences = new Map<string, number>();
+    for (const itemEl of Array.from(itemElements)) {
+      const objectId = itemEl.getAttribute('objectid');
+      if (objectId) totalOccurrences.set(objectId, (totalOccurrences.get(objectId) ?? 0) + 1);
+    }
     for (let i = 0; i < itemElements.length; i++) {
       const itemEl = itemElements[i];
       const objectId = itemEl.getAttribute('objectid');
       if (!objectId) continue;
 
+      const instanceId = occurrencesByObjectId.get(objectId) ?? 0;
+      occurrencesByObjectId.set(objectId, instanceId + 1);
       const transform = parseTransform3MF(itemEl.getAttribute('transform'));
       const itemPlateId = parsePlateIdFromAttributes(itemEl);
       const objectPlateId = objects.get(objectId)?.plateId ?? null;
+      const legacyPlates = plateAssignmentsByObjectId.get(objectId);
+      const unambiguousObjectPlateId = totalOccurrences.get(objectId) === 1 && legacyPlates?.size === 1
+        ? [...legacyPlates][0]
+        : null;
+      const settingsPlateId = plateAssignmentsByInstance.get(`${objectId}:${instanceId}`)
+        ?? unambiguousObjectPlateId
+        ?? null;
       const objectName = objectNameById.get(objectId);
       const namePlateId = objectName ? plateAssignmentsByName.get(objectName) ?? null : null;
-      buildItems.push({ objectId, transform, plateId: itemPlateId ?? objectPlateId ?? namePlateId ?? null });
+      buildItems.push({
+        instanceIndex: i,
+        objectId,
+        name: objectName ?? null,
+        transform,
+        plateId: itemPlateId ?? settingsPlateId ?? objectPlateId ?? namePlateId ?? null,
+      });
     }
   }
 
@@ -653,6 +810,115 @@ export function buildModelGroup(
   }
 
   return group;
+}
+
+/** Editing keeps one independently selectable group per original build item. */
+export function buildEditableModelGroup(
+  parsedData: Parsed3MFData,
+  selectedPlateId: number | null,
+  filamentColors?: string[],
+): THREE.Group {
+  const root = new THREE.Group();
+  const { objects, buildItems } = parsedData;
+  const hasPlateAssignments = buildItems.some((item) => item.plateId != null);
+  const filtered = selectedPlateId == null || !hasPlateAssignments
+    ? buildItems
+    : buildItems.filter((item) => item.plateId === selectedPlateId);
+  const activeItems = filtered.length > 0 ? filtered : buildItems;
+
+  for (const item of activeItems) {
+    const objectData = objects.get(item.objectId);
+    if (!objectData) continue;
+    const instance = new THREE.Group();
+    instance.userData.instanceIndex = item.instanceIndex;
+    instance.userData.objectName = item.name;
+    const geometryGroups = new Map<string, {
+      extruder: number;
+      printable: boolean;
+      geometries: THREE.BufferGeometry[];
+    }>();
+    for (const meshData of objectData.meshes) {
+      const extruder = item.extruder ?? meshData.extruder;
+      const printable = meshData.printable !== false;
+      const key = `${extruder}:${printable ? 'print' : 'auxiliary'}`;
+      const geometry = createGeometryFromMesh(meshData, item.transform);
+      const group = geometryGroups.get(key) ?? { extruder, printable, geometries: [] };
+      group.geometries.push(geometry);
+      geometryGroups.set(key, group);
+    }
+    for (const { extruder, printable, geometries } of geometryGroups.values()) {
+      const material = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(filamentColors?.[extruder] || '#00ae42'),
+        roughness: 0.62,
+        metalness: 0,
+        envMapIntensity: 0.55,
+      });
+      const merged = geometries.length === 1 ? geometries[0] : mergeGeometries(geometries, false);
+      if (merged) {
+        const mesh = new THREE.Mesh(merged, material);
+        mesh.castShadow = true;
+        mesh.userData.printable = printable;
+        instance.add(mesh);
+      }
+      if (geometries.length > 1) for (const geometry of geometries) geometry.dispose();
+    }
+    root.add(instance);
+  }
+  return root;
+}
+
+export function rotationInstanceBounds(instance: THREE.Group): THREE.Box3 {
+  const printed = instanceBounds(instance, true);
+  return printed.isEmpty() ? instanceBounds(instance) : printed;
+}
+
+/** Move each baked-world-space instance into a centre-pivoted local group. */
+export function prepareEditableInstances(root: THREE.Group): void {
+  for (const child of root.children) {
+    if (!(child instanceof THREE.Group)) continue;
+    if (child.userData.instanceIndex == null) child.userData.instanceIndex = 0;
+    // Match the backend's rotation input: modifiers, negative volumes and
+    // support helpers remain visible but do not move the printed part's pivot
+    // or its minimum-Z repair. A wholly auxiliary build item has no printable
+    // rotation in the backend either; retain a finite display fallback here.
+    const box = rotationInstanceBounds(child);
+    const centre = box.getCenter(new THREE.Vector3());
+    child.traverse((mesh) => {
+      if (mesh instanceof THREE.Mesh) mesh.geometry.translate(-centre.x, -centre.y, -centre.z);
+    });
+    child.position.copy(centre);
+    child.userData.rotationPivot = centre.clone();
+    child.userData.originalMinY = box.min.y;
+  }
+}
+
+export function printableModelBounds(root: THREE.Group): THREE.Box3 {
+  const visibleBox = new THREE.Box3().setFromObject(root);
+  const printedBox = new THREE.Box3();
+  let sawEditableInstance = false;
+  for (const child of root.children) {
+    if (!(child instanceof THREE.Group) || typeof child.userData.instanceIndex !== 'number') continue;
+    sawEditableInstance = true;
+    const bounds = instanceBounds(child, true);
+    if (!bounds.isEmpty()) printedBox.union(bounds);
+  }
+  // STEP has no build-item groups; wholly auxiliary 3MF items use the same
+  // finite display fallback as prepareEditableInstances.
+  return !sawEditableInstance || printedBox.isEmpty() ? visibleBox : printedBox;
+}
+
+export function applyManualTransforms(
+  instance: THREE.Group,
+  rotation: RotationAngles,
+  position: ObjectPosition,
+): void {
+  const centre = (instance.userData.rotationPivot as THREE.Vector3).clone();
+  centre.x += position.x;
+  centre.z -= position.y;
+  instance.position.copy(centre);
+  instance.quaternion.copy(viewerQuaternion(rotation));
+  const bounds = rotationInstanceBounds(instance);
+  instance.position.y += (instance.userData.originalMinY as number) - bounds.min.y;
 }
 
 // One mesh per STEP shape so per-part colours survive; parts without a colour

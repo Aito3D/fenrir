@@ -85,6 +85,7 @@ import { UsbCameraDevicePicker } from '../components/UsbCameraDevicePicker';
 import { MobileTabs } from '../components/mobile/MobileTabs';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { ScrollableModalOverlay } from '../components/ScrollableModalOverlay';
+import { NO_AUTOFILL, NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 
 const validTabs = ['general', 'plugs', 'sensors', 'notifications', 'queue', 'filament', 'camera', 'network', 'wled', 'apikeys', 'virtual-printer', 'spoolbuddy', 'failure-detection', 'users', 'backup', 'zoho', 'orders', 'projects'] as const; // Fenrir: + orders, projects
 type TabType = typeof validTabs[number];
@@ -3554,6 +3555,7 @@ export function SettingsPage() {
                     </label>
                     <div className="relative">
                       <input
+                        {...NO_AUTOFILL}
                         type="text"
                         value={localSettings.ha_url ?? ''}
                         onChange={(e) => updateSetting('ha_url', e.target.value)}
@@ -3585,6 +3587,7 @@ export function SettingsPage() {
                     </label>
                     <div className="relative">
                       <input
+                        {...NO_AUTOFILL_SECRET}
                         type="password"
                         value={localSettings.ha_token ?? ''}
                         onChange={(e) => updateSetting('ha_token', e.target.value)}
@@ -3739,6 +3742,7 @@ export function SettingsPage() {
                       {t('settings.usernameOptional')}
                     </label>
                     <input
+                      {...NO_AUTOFILL}
                       type="text"
                       value={localSettings.mqtt_username ?? ''}
                       onChange={(e) => updateSetting('mqtt_username', e.target.value)}
@@ -3752,6 +3756,7 @@ export function SettingsPage() {
                       {t('settings.passwordOptional')}
                     </label>
                     <input
+                      {...NO_AUTOFILL_SECRET}
                       type="password"
                       value={localSettings.mqtt_password ?? ''}
                       onChange={(e) => updateSetting('mqtt_password', e.target.value)}
@@ -3926,6 +3931,7 @@ export function SettingsPage() {
                       {t('settings.bearerTokenOptional')}
                     </label>
                     <input
+                      {...NO_AUTOFILL_SECRET}
                       type="password"
                       value={localSettings.prometheus_token ?? ''}
                       onChange={(e) => updateSetting('prometheus_token', e.target.value)}
