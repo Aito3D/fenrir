@@ -13,6 +13,7 @@ import { RevenueCash } from '../components/revenue/RevenueCash';
 import { RevenueChart } from '../components/revenue/RevenueChart';
 import { RevenueTable } from '../components/revenue/RevenueTable';
 import { RevenueJournal } from '../components/revenue/RevenueJournal';
+import { RevenueServices } from '../components/revenue/RevenueServices';
 import { RevenueMovers } from '../components/revenue/RevenueMovers';
 import { RevenueCustomers } from '../components/revenue/RevenueCustomers';
 import { RevenueAnalysis } from '../components/revenue/RevenueAnalysis';
@@ -74,6 +75,8 @@ export interface RevenueControls {
   view: RevenueView;
   brands: ReadonlySet<string>;
   basket: RevenueProduct[];
+  /** The « Services » view's month (yyyy-MM); null is the running month. */
+  servicesMonth: string | null;
 }
 
 export interface RevenueCan {
@@ -88,7 +91,7 @@ export interface RevenueCan {
 
 type Zoom = Pick<RevenueControls, 'granularity' | 'range'>;
 
-const VIEW_KEYS: Record<RevenueView, string> = { evolution: 'evolution', clients: 'clients', produits: 'products', saison: 'seasonality', journal: 'journal' };
+const VIEW_KEYS: Record<RevenueView, string> = { evolution: 'evolution', clients: 'clients', produits: 'products', saison: 'seasonality', journal: 'journal', services: 'services' };
 
 /**
  * Restored before the first render and the first request. A URL that names a view is that view: it leaves the
@@ -112,6 +115,7 @@ function initialControls(): RevenueControls {
     view: url.view ?? stored.view ?? 'evolution',
     brands: new Set(url.brands ?? []),
     basket: [],
+    servicesMonth: url.servicesMonth ?? null,
   };
 }
 
@@ -161,7 +165,7 @@ export function RevenuePage() {
   const active: RevenueControls = {
     ...controls,
     ...zoom,
-    view: controls.view === 'clients' && !can.customers ? 'evolution' : controls.view,
+    view: (controls.view === 'clients' && !can.customers) || (controls.view === 'services' && !can.margin) ? 'evolution' : controls.view,
     segment: can.customers ? controls.segment : null,
   };
   const { view } = active;
@@ -236,6 +240,7 @@ export function RevenuePage() {
     view: active.view,
     brands: active.brands,
     items: pendingItems ?? basketIds,
+    servicesMonth: controls.servicesMonth,
   });
   useEffect(() => {
     if (search !== window.location.search) window.history.replaceState(window.history.state, '', `${window.location.pathname}${search}${window.location.hash}`);
@@ -440,7 +445,7 @@ export function RevenuePage() {
   const windowFrom = firstStart ? (firstStart < REVENUE_HISTORY_START ? REVENUE_HISTORY_START : firstStart) : (data?.from ?? '');
   const shown = (periodView && period) || { from: windowFrom, to: data?.to ?? '' };
   const filterParams = filterQuery(basketIds, active.brands, active.kind, active.segment);
-  const views = REVENUE_VIEWS.filter((v) => v.id !== 'clients' || can.customers).map((v) => ({ id: v.id, label: t(`revenue.views.${VIEW_KEYS[v.id]}`) }));
+  const views = REVENUE_VIEWS.filter((v) => (v.id !== 'clients' || can.customers) && (v.id !== 'services' || can.margin)).map((v) => ({ id: v.id, label: t(`revenue.views.${VIEW_KEYS[v.id]}`) }));
 
   return (
     <div className="space-y-4 p-4 pb-24 md:p-8">
@@ -600,6 +605,9 @@ export function RevenuePage() {
             </>
           )}
           {view === 'journal' && data && lastBucket && <RevenueJournal bucket={lastBucket} buckets={data.buckets} granularity={data.granularity} today={today} filterParams={filterParams} version={data} taxMode={active.taxMode} canMargin={can.margin} />}
+          {view === 'services' && can.margin && (
+            <RevenueServices month={controls.servicesMonth} onMonth={(servicesMonth) => setControls({ servicesMonth })} today={today} version={data} canManage={can.targets} />
+          )}
           {view === 'saison' && data && (
             <>
               <RevenueYoy filterParams={filterParams} taxMode={active.taxMode} version={data} />

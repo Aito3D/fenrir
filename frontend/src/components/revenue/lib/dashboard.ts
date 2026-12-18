@@ -237,13 +237,14 @@ export const REVENUE_STORAGE_KEYS = {
 export const segmentTabId = (idPrefix: string, id: string) => `${idPrefix}-tab-${id}`;
 export const segmentPanelId = (idPrefix: string, id: string) => `${idPrefix}-panel-${id}`;
 
-/** The page's five views: the series (« Évolution »), the customer split, the product analysis, the seasonality charts, the per-period sales log. */
+/** The page's six views: the series (« Évolution »), the customer split, the product analysis, the seasonality charts, the per-period sales log, the services' revenue against their charges. */
 export const REVENUE_VIEWS = [
   { id: "evolution", label: "Évolution" },
   { id: "clients", label: "Clients" },
   { id: "produits", label: "Produits" },
   { id: "saison", label: "Saisonnalité" },
   { id: "journal", label: "Journal" },
+  { id: "services", label: "Services" },
 ] as const;
 export type RevenueView = (typeof REVENUE_VIEWS)[number]["id"];
 export const isRevenueView = (v: unknown): v is RevenueView => REVENUE_VIEWS.some((x) => x.id === v);

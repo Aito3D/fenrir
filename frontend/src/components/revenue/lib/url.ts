@@ -23,6 +23,8 @@ export interface UrlControls {
   brands?: string[];
   /** Basket item ids; the page resolves them against the products list once it loads. */
   items?: string[];
+  /** The month of the « Services » view (yyyy-MM); absent, the running month. */
+  servicesMonth?: string;
 }
 
 const MAX_URL_ITEMS = 50;
@@ -53,6 +55,8 @@ export function controlsFromSearch(search: string): UrlControls {
   if (brands.length > 0 && brands.length <= MAX_BRAND_FILTERS && brands.every((k) => k.length <= MAX_BRAND_LENGTH)) out.brands = [...new Set(brands)];
   const items = (sp.get("items") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   if (items.length > 0 && items.length <= MAX_URL_ITEMS && items.every((id) => ITEM_ID_RE.test(id))) out.items = [...new Set(items)];
+  const smonth = sp.get("smonth");
+  if (smonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(smonth)) out.servicesMonth = smonth;
   return out;
 }
 
@@ -67,6 +71,7 @@ export function controlsToSearch(c: {
   view: RevenueView;
   brands: Iterable<string>;
   items: readonly string[];
+  servicesMonth?: string | null;
 }): string {
   const sp = new URLSearchParams();
   if (c.granularity !== "month") sp.set("g", c.granularity);
@@ -81,6 +86,7 @@ export function controlsToSearch(c: {
   if (c.view !== "evolution") sp.set("view", c.view);
   for (const b of c.brands) sp.append("brand", b);
   if (c.items.length > 0) sp.set("items", c.items.join(","));
+  if (c.view === "services" && c.servicesMonth) sp.set("smonth", c.servicesMonth);
   const q = sp.toString().replace(/%2C/g, ",");
   return q ? `?${q}` : "";
 }

@@ -525,3 +525,58 @@ export interface FunnelResponse extends Record<FunnelOutcome | 'sent', { count: 
   medianDaysToAccept: number | null;
   bands: Array<{ band: 'small' | 'medium' | 'large'; decided: number; accepted: number; conversion: number | null }>;
 }
+
+export interface ServicesLine { label: string; detail: string; amount: number; estimated: boolean }
+export interface ServicesFamily {
+  key: 'labor' | 'fixed' | 'depreciation' | 'wear' | 'filament' | 'energy' | 'items';
+  amount: number;
+  /** Null when the month before has no costs to compare with. */
+  prevAmount: number | null;
+  lines: ServicesLine[];
+}
+export interface ServicesCustomer { name: string; revenue: number }
+export interface ServicesRow {
+  /** The service's nature, or `item:<id>` for a service item without one. */
+  key: string;
+  name: string;
+  revenue: number;
+  prevRevenue: number | null;
+  units: number;
+  customers: number;
+  items: Array<{ itemId: string; name: string; revenue: number; units: number }>;
+  /** Null when the caller may not see customers. */
+  topCustomers: ServicesCustomer[] | null;
+  otherCustomers: number;
+  direct: { filament: number; energy: number; wear: number; depreciation: number; items: number };
+  hours: number;
+  labor: number;
+  left: number;
+}
+export interface ServiceTimeItem { itemId: string; name: string; timed: boolean; hourlyBase: number | null }
+/** `GET /revenue/services`: one month of the services, every revenue beside every charge. */
+export interface ServicesView {
+  month: string;
+  from: string;
+  to: string;
+  running: boolean;
+  revenue: number;
+  charges: number;
+  result: number;
+  /** Charges for 100 of revenue; null without revenue. */
+  per100: number | null;
+  prevRevenue: number | null;
+  prevCharges: number | null;
+  prevResult: number | null;
+  paidHours: number;
+  hourlyCost: number;
+  prints: number;
+  /** The time settings counted more hours than were paid: every service was scaled down. */
+  overAllocated: boolean;
+  unsold: { hours: number; cost: number };
+  fixed: number;
+  services: ServicesRow[];
+  families: ServicesFamily[];
+  topCustomers: ServicesCustomer[] | null;
+  trend: Array<{ month: string; revenue: number; charges: number }>;
+  time: { minutesPerPrint: number; items: ServiceTimeItem[] };
+}
