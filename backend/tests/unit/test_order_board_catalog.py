@@ -360,7 +360,10 @@ async def test_shift_stock_updates_copy_stage_and_live_rows(db_session):
         db_session.add(OrderBoardDoc(kind=kind, zoho_id="A", header=_goods("A", "PETG", stock=10)))
     await db_session.commit()
     assert (await sync.search_catalog(db_session, "petg", 8))[0]["stock_on_hand"] == 10
+    prepared = _catalog._cache[1]
     await sync.shift_stock(db_session, {"A": -2})
+    # The prepared search rows are patched, not thrown away: the next search does not rebuild them.
+    assert _catalog._cache[1][0][0]["available_for_sale"] == 7 and _catalog._cache[1][0][1] is prepared[0][1]
     rows = (await db_session.execute(select(OrderBoardDoc).where(OrderBoardDoc.zoho_id == "A"))).scalars().all()
     assert {r.kind: r.header["stock_on_hand"] for r in rows} == {"catalog": 8, "item": 8, _catalog._STAGE: 8}
     assert next(r for r in rows if r.kind == "catalog").header["available_for_sale"] == 7

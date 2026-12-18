@@ -154,8 +154,10 @@ async def refresh_catalog_if_stale(db: AsyncSession, max_age: float = CATALOG_TT
         return
     await db.execute(delete(OrderBoardDoc).where(OrderBoardDoc.kind == "catalog"))
     await db.execute(update(OrderBoardDoc).where(OrderBoardDoc.kind == _STAGE).values(kind="catalog"))
-    state.detail = {**rest, "catalog_loaded_at": _now()}
+    loaded_at = _now()
+    state.detail = {**rest, "catalog_loaded_at": loaded_at}
     await db.commit()
+    await _prepared(db, loaded_at)  # so the first search after a sweep does not pay for it
 
 
 _REFRESH_TRIES = 5  # a sweep cut by the call budget resumes a minute later, this many times in all
@@ -213,6 +215,7 @@ async def catalog_items(db: AsyncSession, ids: Collection[str]) -> dict[str, dic
 async def shift_stock(db: AsyncSession, deltas: dict[str, float]) -> None:
     """Apply a stock movement just written to Books to every local copy, the sweep in progress included."""
     global _cache
+    shifted: dict[str, dict] = {}
     rows = await db.execute(
         select(OrderBoardDoc).where(
             OrderBoardDoc.kind.in_(("catalog", _STAGE, "item")), OrderBoardDoc.zoho_id.in_(deltas)
@@ -225,8 +228,11 @@ async def shift_stock(db: AsyncSession, deltas: dict[str, float]) -> None:
             if doc.header.get(k) is not None
         }
         doc.header = {**doc.header, **moved}
+        if doc.kind == "catalog":
+            shifted[doc.zoho_id] = doc.header
     await db.commit()
-    _cache = None
+    if _cache:  # only stock moved: patch the prepared rows rather than rebuild them on the next search
+        _cache = (_cache[0], [(shifted.get(str(h["item_id"]), h), hay, words) for h, hay, words in _cache[1]])
 
 
 def _near(token: str, word: str) -> bool:

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import type { Query } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Search } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
@@ -13,7 +14,7 @@ import { ItemSwatch } from './ItemSwatch';
 import { useScan } from './useScan';
 
 /** The "add an item" field of an order: catalogue items by name, SKU or barcode, from two characters, asked once typing
- *  pauses a second, best first (the server ranks, in-stock first), the ones already on the order left out. ↑/↓ pick a
+ *  pauses, best first (the server ranks, in-stock first), the ones already on the order left out. ↑/↓ pick a
  *  result and Enter adds it. A scanner types its code and Enter faster than the search answers: that Enter asks at
  *  once, then adds the item whose SKU, UPC or EAN is the code (or the only hit), never a guess among several. */
 export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label, className = 'max-w-md', inline = false, onOpenChange, source, stockOnly = false }: {
@@ -37,15 +38,20 @@ export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
   useEffect(() => {
-    const timer = setTimeout(() => setQ(text.trim()), 1000); // ask once typing pauses a second
+    const timer = setTimeout(() => setQ(text.trim()), 150); // the server answers from its local copy: only skip the letters of a burst
     return () => clearTimeout(timer);
   }, [text]);
   const typed = text.trim();
   const asking = q.length >= 2 && typed.length >= 2;
-  const { data, error, isFetching } = useQuery({
+  const { data, error, isFetching, isPlaceholderData } = useQuery({
     queryKey: [source?.key ?? 'order-items', q],
     queryFn: () => (source ? source.search(q) : api.searchOrderItems(q)),
     enabled: asking,
+    // The same search being refined keeps its last results on screen until the new ones land, instead of blinking.
+    placeholderData: (prev: { items: OrderItemHit[] } | undefined, last: Query<{ items: OrderItemHit[] }> | undefined) => {
+      const was = String(last?.queryKey[1] ?? '');
+      return was && (q.startsWith(was) || was.startsWith(q)) ? prev : undefined;
+    },
     // A sync pass can spend the Books call budget for a few seconds (503): keep asking rather than go silent.
     retry: (n, e) => n < (e instanceof ApiError && e.status === 503 ? 5 : 1),
     retryDelay: 2000,
@@ -81,11 +87,11 @@ export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label
   });
   const exact = (code: string) => hits.find(h => itemCodes(h).includes(code));
   useEffect(() => {
-    if (pending === null || q !== pending || (!data && !error)) return;
+    if (pending === null || q !== pending || isPlaceholderData || (!data && !error)) return;
     setPending(null); // found, not found or failed: the field unlocks either way
     const match = exact(pending) ?? (hits.length === 1 ? hits[0] : undefined);
     if (match) addRef.current(match);
-  }, [pending, q, data, error]); // eslint-disable-line react-hooks/exhaustive-deps -- hits and exact derive from data and q
+  }, [pending, q, data, error, isPlaceholderData]); // eslint-disable-line react-hooks/exhaustive-deps -- hits and exact derive from data and q
 
   return (
     <div className={`relative ${className}`}>
@@ -113,7 +119,7 @@ export function OrderItemSearch({ orderItemIds, currency, disabled, onAdd, label
             } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && hits.length > 0) {
               e.preventDefault();
               setActive(a => (a + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length);
-            } else if (e.key === 'Enter' && hits[0] && q === typed) {
+            } else if (e.key === 'Enter' && hits[0] && q === typed && !isPlaceholderData) {
               e.preventDefault();
               add(active > 0 ? hits[active] : exact(typed) ?? hits[0]);
             } else if (e.key === 'Enter' && typed.length >= 2) {

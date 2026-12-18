@@ -1,6 +1,6 @@
 /** The counter cart's search field takes a barcode scanned while another control has focus. */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { OrderItemHit } from '../../../api/client';
 
@@ -64,5 +64,29 @@ describe('OrderItemSearch (inline)', () => {
     expect(onAdd).toHaveBeenCalledTimes(1);
     expect(api.searchOrderItems).not.toHaveBeenCalledWith('WXYZ');
     expect(input).not.toHaveAttribute('readonly');
+  });
+
+  it('keeps the last results while the search is refined, and Enter waits for the new ones', async () => {
+    let answer!: (r: { items: OrderItemHit[] }) => void;
+    const other: OrderItemHit = { ...hit, id: 'C', name: 'Item C', sku: 'ABXY' };
+    vi.mocked(api.searchOrderItems).mockReset().mockImplementation((q: string) =>
+      (q === 'AB' ? Promise.resolve({ items: [other, hit] }) : new Promise(r => { answer = r; })) as never);
+    const onAdd = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <OrderItemSearch orderItemIds={new Set()} currency="XPF" disabled={false} onAdd={onAdd} />
+      </QueryClientProvider>,
+    );
+    const input = screen.getByRole('searchbox');
+    fireEvent.change(input, { target: { value: 'AB' } });
+    await screen.findByText('ABXY');
+    fireEvent.change(input, { target: { value: 'ABCD' } });
+    await waitFor(() => expect(api.searchOrderItems).toHaveBeenCalledWith('ABCD'));
+    expect(screen.getByText('ABXY')).toBeInTheDocument(); // the old list stays up meanwhile
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onAdd).not.toHaveBeenCalled(); // not the top of the old list
+    answer({ items: [hit] });
+    await waitFor(() => expect(onAdd).toHaveBeenCalledWith(hit));
+    expect(onAdd).toHaveBeenCalledTimes(1);
   });
 });
