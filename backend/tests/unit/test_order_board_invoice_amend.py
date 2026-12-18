@@ -247,3 +247,45 @@ async def test_handover_after_amend_creates_no_invoice(db_session, books):
     await _ready(db_session, books, invoiced=3)  # the amend billed every unit, the parcel's included
     await actions.hand_over(db_session, "so1", "pk1", mode="pickup", apply_credit=False)
     assert "create_invoice" not in _names(books)
+
+
+# --- final review fixes -------------------------------------------------------------------------------------------
+
+
+def test_fully_invoiced_ignores_cancelled_units():
+    doc = _invoiced_order()
+    line = doc["line_items"][0]
+    line.update(quantity=5, quantity_cancelled=1, quantity_invoiced=4)
+    assert fully_invoiced(doc)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_units_are_never_put_on_the_invoice(db_session, books_invoice):
+    doc = _invoiced_order()
+    doc["line_items"][0].update(quantity=3, quantity_cancelled=1, quantity_invoiced=2)
+    await _board(db_session, books_invoice, doc)
+    await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 2}]
+    )
+    [(_, body)] = books_invoice.invoice_bodies
+    assert [(line["salesorder_item_id"], line["quantity"]) for line in body["line_items"]] == [
+        ("l1", 2),
+        ("l2", 2),
+        ("s1", 1),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_amend_keeps_each_invoice_line_account_and_location(db_session, books_invoice):
+    books_invoice.invoice["line_items"][0] |= {
+        "account_id": "70610000",
+        "location_id": "loc1",
+        "tags": [{"tag_id": "t"}],
+    }
+    await _board(db_session, books_invoice, _invoiced_order())
+    await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    [(_, body)] = books_invoice.invoice_bodies
+    first = body["line_items"][0]
+    assert (first["account_id"], first["location_id"], first["tags"]) == ("70610000", "loc1", [{"tag_id": "t"}])

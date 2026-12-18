@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 AMENDED, AMEND_FAILED = "invoice.amended", "invoice.amend_failed"
 # Books refuses to change a sent invoice without one (probed live 2026-12-18); a draft needs none.
 _REASON = "Ajout d'articles à la commande"
+# The input fields of an invoice line kept on the rewrite; computed ones (totals, tax amounts) are left out.
 _KEPT = (
     "line_item_id",
     "salesorder_item_id",
@@ -40,6 +41,11 @@ _KEPT = (
     "unit",
     "tax_id",
     "discount",
+    "account_id",
+    "location_id",
+    "item_custom_fields",
+    "tags",
+    "project_id",
 )
 
 
@@ -47,11 +53,14 @@ def _invoices(order: dict) -> list[dict]:
     return [i for i in order.get("invoices") or [] if i.get("status") != "void"]
 
 
+def _owed(raw: dict) -> float:
+    """Units of an order line still to bill: a cancelled unit is never billed."""
+    return _num(raw.get("quantity")) - _num(raw.get("quantity_cancelled")) - _num(raw.get("quantity_invoiced"))
+
+
 def fully_invoiced(order: dict) -> bool:
     """Every line (services too) invoiced in full, on at least one live invoice."""
-    return bool(_invoices(order)) and all(
-        _num(raw.get("quantity_invoiced")) >= _num(raw.get("quantity")) for raw in order.get("line_items") or []
-    )
+    return bool(_invoices(order)) and all(_r(_owed(raw)) <= 0 for raw in order.get("line_items") or [])
 
 
 def latest_invoice_id(order: dict) -> str | None:
@@ -77,7 +86,7 @@ async def amend_invoice(
     owed = {
         raw.get("line_item_id"): raw
         for raw in order.get("line_items") or []
-        if raw.get("line_item_id") and _r(_num(raw.get("quantity")) - _num(raw.get("quantity_invoiced"))) > 0
+        if raw.get("line_item_id") and _r(_owed(raw)) > 0
     }
     if not owed:
         await _log(db, salesorder_id, AMENDED, by, invoice_number=invoice_number, lines=0)
@@ -91,9 +100,7 @@ async def amend_invoice(
             kept = {k: line[k] for k in _KEPT if line.get(k) not in (None, "")}
             raw = owed.pop(line.get("salesorder_item_id"), None)
             if raw is not None:
-                kept["quantity"] = _r(
-                    _num(line.get("quantity")) + _num(raw.get("quantity")) - _num(raw.get("quantity_invoiced"))
-                )
+                kept["quantity"] = _r(_num(line.get("quantity")) + _owed(raw))
             lines.append(kept)
         for line_id, raw in owed.items():
             lines.append(
@@ -104,7 +111,7 @@ async def amend_invoice(
                         for k in ("item_id", "name", "description", "rate", "unit", "tax_id", "discount")
                         if raw.get(k) not in (None, "")
                     },
-                    "quantity": _r(_num(raw.get("quantity")) - _num(raw.get("quantity_invoiced"))),
+                    "quantity": _r(_owed(raw)),
                 }
             )
         body: dict = {"customer_id": invoice.get("customer_id") or order.get("customer_id"), "line_items": lines}
