@@ -243,7 +243,15 @@ async def edit_order_lines(
     _logged(user, salesorder_id, "edit_lines")
     # "updated", "skipped" (the quote is not one the board can write) or "failed"; None for an order without a quote.
     quote = row.pop("_quote", None)
-    return {"board": await order_board_sync.read_board(db), "row": row or None, "quote": quote, "link": link}
+    # "updated" or "failed" when the order was fully invoiced (its invoice takes the added units); None otherwise.
+    invoice = row.pop("_invoice", None)
+    return {
+        "board": await order_board_sync.read_board(db),
+        "row": row or None,
+        "quote": quote,
+        "link": link,
+        "invoice": invoice,
+    }
 
 
 @router.post("/orders", status_code=201)

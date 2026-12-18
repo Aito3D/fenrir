@@ -46,6 +46,8 @@ KINDS: dict[str, str] = {
             "order.edited",
             "package.edited",
             "invoice.emailed",
+            "invoice.amended",
+            "invoice.amend_failed",
             "sms.sent",
             "payment_link.sent",
             "payment_link.cancelled",

@@ -1843,6 +1843,12 @@ class ZohoService:
         """
         return (await self._request(db, "POST", "/invoices", json=payload)).get("invoice", {})
 
+    async def update_invoice(self, db: AsyncSession, invoice_id: str, body: dict) -> dict:
+        """Rewrite an invoice's lines (verified live 2026-12-18). A sent or paid invoice needs a top-level
+        ``reason``; a paid one whose total grows becomes partially paid. A line with ``salesorder_item_id``
+        counts as invoiced on that order line."""
+        return (await self._request(db, "PUT", f"/invoices/{_seg(invoice_id)}", json=body)).get("invoice", {})
+
     async def list_customer_payments(self, db: AsyncSession, customer_id: str) -> list[dict]:
         """Every payment Books holds for this customer, with what is unspent.
 

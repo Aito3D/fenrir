@@ -23,6 +23,7 @@ from backend.app.services.order_board_actions._common import (
     writing,
 )
 from backend.app.services.order_board_actions.create import _check_discount_fits, _discount
+from backend.app.services.order_board_actions.invoice_amend import AMEND_FAILED, amend_invoice, fully_invoiced
 from backend.app.services.order_board_quotes import editable_here
 from backend.app.services.order_board_sync._quotes import _aito_quote_ids
 from backend.app.services.zoho import ZohoRateLimited, ZohoUpstreamError, zoho_service
@@ -110,6 +111,7 @@ async def edit_lines(
         detail = await _reread(db, salesorder_id)  # the comparison and the floors must come from Books as it is now
         if detail.get("last_modified_time", "") != version:
             raise OrderActionRefused("version")
+        was_invoiced = fully_invoiced(detail)
         if _open_picklists(detail):  # Books may hold one the stored copy did not
             raise OrderActionRefused("picklist_open")
         board = {line["id"]: line for line in (await _row(db, salesorder_id))["lines"]}
@@ -250,6 +252,14 @@ async def edit_lines(
         quote = await _mirror_on_quote(db, detail, body_lines, raws, live)
         total_from = detail.get("total")
         refreshed = await _best_effort_refresh(db, salesorder_id, number)
+        invoice = None
+        if was_invoiced and not refreshed:  # amending from the old quantities would bill the wrong units
+            await _log(db, salesorder_id, AMEND_FAILED, by, invoice_number="", reason="stale")
+            invoice = "failed"
+        elif was_invoiced:
+            invoice = await amend_invoice(db, salesorder_id, number, by=by)
+            if invoice == "updated":
+                refreshed = await _best_effort_refresh(db, salesorder_id, number)  # Books now counts them invoiced
         stored = await sync.find_stored(db, salesorder_id)
         await _log(
             db,
@@ -268,7 +278,12 @@ async def edit_lines(
     except OrderNotOnBoard:
         row = {}  # the edit took it off the board; the write is done
     # "_stale": the order could not be re-read after the save, so its new total is unknown here.
-    return {**row, **({"_quote": quote} if quote else {}), **({} if refreshed else {"_stale": True})}
+    return {
+        **row,
+        **({"_quote": quote} if quote else {}),
+        **({"_invoice": invoice} if invoice else {}),
+        **({} if refreshed else {"_stale": True}),
+    }
 
 
 async def _mirror_on_quote(

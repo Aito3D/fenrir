@@ -1,0 +1,169 @@
+"""An edit on an invoiced order amends its invoice in Books; a failed amend is retried and holds the handover."""
+
+import pytest
+
+from backend.app.services import order_board_actions as actions
+from backend.app.services.order_board_actions.invoice_amend import fully_invoiced, latest_invoice_id
+from backend.app.services.zoho import ZohoUpstreamError, zoho_service
+from backend.tests.unit.test_order_board_actions import (  # noqa: F401
+    VERSION,
+    _board,
+    _edit_order,
+    events_of,
+    lines_edit,
+    parcels,
+)
+from backend.tests.unit.test_order_board_sync import file_sessions, no_back_off_left_over, order, zoho  # noqa: F401
+
+INVOICES = [
+    {"invoice_id": "inv1", "invoice_number": "INV-1", "date": "2026-12-01", "status": "paid", "total": 1500},
+    {"invoice_id": "inv2", "invoice_number": "INV-2", "date": "2026-12-10", "status": "sent", "total": 500},
+    {"invoice_id": "inv3", "invoice_number": "INV-3", "date": "2026-12-12", "status": "void", "total": 500},
+]
+
+
+def _invoiced_order():
+    """so1 with every line invoiced: l1 (A, 2), l2 (C, 1), service s1 (1)."""
+    doc = _edit_order()
+    for line in doc["line_items"]:
+        line["quantity_invoiced"] = line["quantity"]
+    doc["invoices"] = [dict(i) for i in INVOICES]
+    return doc
+
+
+@pytest.fixture
+def books_invoice(lines_edit, monkeypatch):
+    """INV-2 on the fake: its lines mirror the order's, each tied to its order line."""
+    lines_edit.invoice = {
+        "invoice_id": "inv2",
+        "invoice_number": "INV-2",
+        "status": "sent",
+        "customer_id": "c1",
+        "total": 500,
+        "line_items": [
+            {"line_item_id": "il1", "salesorder_item_id": "l1", "item_id": "A", "rate": 1000, "quantity": 2},
+            {"line_item_id": "il2", "salesorder_item_id": "l2", "item_id": "C", "rate": 1000, "quantity": 1},
+            {"line_item_id": "is1", "salesorder_item_id": "s1", "name": "Labour", "rate": 500, "quantity": 1},
+        ],
+    }
+    lines_edit.invoice_bodies = []
+    lines_edit.invoice_error = None
+
+    async def get_invoice_raw(db, invoice_id):
+        assert invoice_id == "inv2"
+        return lines_edit.invoice
+
+    async def update_invoice(db, invoice_id, body):
+        if lines_edit.invoice_error:
+            raise lines_edit.invoice_error
+        lines_edit.invoice_bodies.append((invoice_id, body))
+        # Books counts the invoiced units on the order lines at once.
+        doc = lines_edit.orders["so1"]
+        for line in body["line_items"]:
+            raw = next(r for r in doc["line_items"] if r["line_item_id"] == line["salesorder_item_id"])
+            raw["quantity_invoiced"] = line["quantity"]
+        return {"invoice_id": invoice_id, "total": 3400}
+
+    monkeypatch.setattr(zoho_service, "get_invoice_raw", get_invoice_raw)
+    monkeypatch.setattr(zoho_service, "update_invoice", update_invoice)
+    return lines_edit
+
+
+def test_fully_invoiced_counts_service_lines():
+    doc = _invoiced_order()
+    assert fully_invoiced(doc)
+    doc["line_items"][2]["quantity_invoiced"] = 0
+    assert not fully_invoiced(doc)
+    doc = _invoiced_order()
+    doc["invoices"] = [INVOICES[2]]  # only a void one
+    assert not fully_invoiced(doc)
+
+
+def test_latest_invoice_id_picks_latest_non_void():
+    assert latest_invoice_id({"invoices": INVOICES}) == "inv2"
+    assert latest_invoice_id({"invoices": [INVOICES[2]]}) is None
+
+
+@pytest.mark.asyncio
+async def test_edit_on_fully_invoiced_order_amends_latest_invoice(db_session, books_invoice):
+    await _board(db_session, books_invoice, _invoiced_order())
+    row = await actions.edit_lines(
+        db_session,
+        "so1",
+        VERSION,
+        [{"line_id": "l1", "quantity": 2}, {"line_id": "l2", "quantity": 1}, {"item_id": "B", "quantity": 2}],
+    )
+    assert row["_invoice"] == "updated"
+    [(invoice_id, body)] = books_invoice.invoice_bodies
+    assert invoice_id == "inv2"
+    assert [line.get("line_item_id") for line in body["line_items"]] == ["il1", "il2", "is1", None]
+    added = body["line_items"][3]
+    assert (added["salesorder_item_id"], added["item_id"], added["quantity"], added["rate"]) == ("new-B", "B", 2, 2900)
+    assert body["reason"]  # Books refuses to change a sent invoice without one
+    kinds = [e.kind for e in await events_of(db_session, "so1")]
+    assert "invoice.amended" in kinds
+
+
+@pytest.mark.asyncio
+async def test_raised_line_raises_invoice_line(db_session, books_invoice):
+    await _board(db_session, books_invoice, _invoiced_order())
+    await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    [(_, body)] = books_invoice.invoice_bodies
+    assert [(line.get("line_item_id"), line["quantity"]) for line in body["line_items"]] == [
+        ("il1", 3),
+        ("il2", 1),
+        ("is1", 1),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_draft_invoice_is_amended_without_a_reason(db_session, books_invoice):
+    books_invoice.invoice["status"] = "draft"
+    await _board(db_session, books_invoice, _invoiced_order())
+    await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    [(_, body)] = books_invoice.invoice_bodies
+    assert "reason" not in body
+
+
+@pytest.mark.asyncio
+async def test_edit_on_partly_invoiced_order_leaves_invoice(db_session, books_invoice):
+    doc = _invoiced_order()
+    doc["line_items"][1]["quantity_invoiced"] = 0
+    await _board(db_session, books_invoice, doc)
+    row = await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    assert books_invoice.invoice_bodies == [] and row.get("_invoice") is None
+
+
+@pytest.mark.asyncio
+async def test_amend_failure_keeps_order_saved(db_session, books_invoice):
+    books_invoice.invoice_error = ZohoUpstreamError("boom")
+    await _board(db_session, books_invoice, _invoiced_order())
+    row = await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    assert "update_salesorder" in books_invoice.writes
+    assert row["_invoice"] == "failed"
+    failed = [e for e in await events_of(db_session, "so1") if e.kind == "invoice.amend_failed"]
+    assert failed and failed[0].detail["invoice_number"] == "INV-2"
+
+
+@pytest.mark.asyncio
+async def test_amend_skipped_when_refresh_fails(db_session, books_invoice, monkeypatch):
+    await _board(db_session, books_invoice, _invoiced_order())
+
+    async def no_refresh(db, salesorder_id, number):
+        return False
+
+    monkeypatch.setattr(actions.line_edit, "_best_effort_refresh", no_refresh)
+    row = await actions.edit_lines(
+        db_session, "so1", VERSION, [{"line_id": "l1", "quantity": 3}, {"line_id": "l2", "quantity": 1}]
+    )
+    assert books_invoice.invoice_bodies == [] and row["_invoice"] == "failed"
+    failed = [e for e in await events_of(db_session, "so1") if e.kind == "invoice.amend_failed"]
+    assert failed[0].detail["reason"] == "stale"

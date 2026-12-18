@@ -590,7 +590,7 @@ async def test_a_line_edit_answers_what_became_of_the_payment_link(async_client,
     seen = {}
 
     async def edited(db, so, version, lines, by=None):
-        return {"id": so, "_quote": "updated", "_stale": True}
+        return {"id": so, "_quote": "updated", "_invoice": "failed", "_stale": True}
 
     async def followed(db, so, left_before, user, *, stale=False):
         seen.update(left_before=left_before, stale=stale)
@@ -606,6 +606,7 @@ async def test_a_line_edit_answers_what_became_of_the_payment_link(async_client,
     r = await async_client.put(f"{BASE}/orders/so1/lines", json=body, headers=tokens["both"])
     assert r.status_code == 200
     assert (r.json()["row"], r.json()["quote"], r.json()["link"]) == ({"id": "so1"}, "updated", "cancelled")
+    assert r.json()["invoice"] == "failed"
     assert seen == {"left_before": 15000, "stale": True}
 
 
