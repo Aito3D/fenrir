@@ -267,3 +267,22 @@ describe('RevenueControls — filters', () => {
     expect(screen.queryByRole('button', { name: /All customers/ })).toBeNull();
   });
 });
+
+describe('RevenueControls · a view with its own period', () => {
+  const props = {
+    granularity: 'month' as const, range: { preset: 'last-12-months' } as RangeChoice, from: '2025-12-01', to: '2026-11-19', today: '2026-11-19',
+    canPrev: true, canNext: true, kind: null, segment: null, showSegment: true,
+  };
+
+  it('keeps the view tabs and hides the period and the filters, shortcuts included', () => {
+    const spies = { onGranularity: vi.fn(), onRange: vi.fn(), onShift: vi.fn(), onKind: vi.fn(), onSegment: vi.fn() };
+    render(<RevenueControls {...props} {...spies} viewOnly aside={<button type="button">view tabs</button>} />);
+    expect(screen.getByRole('button', { name: 'view tabs' })).toBeVisible();
+    expect(screen.getByLabelText('Previous period (←)')).not.toBeVisible();
+    expect(screen.getByText('Goods')).not.toBeVisible();
+    fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    fireEvent.keyDown(window, { key: 'j' });
+    expect(spies.onShift).not.toHaveBeenCalled();
+    expect(spies.onGranularity).not.toHaveBeenCalled();
+  });
+});

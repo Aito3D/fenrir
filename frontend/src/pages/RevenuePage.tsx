@@ -502,6 +502,7 @@ export function RevenuePage() {
           segment={active.segment}
           onSegment={(segment) => setControls({ segment })}
           showSegment={can.customers}
+          viewOnly={view === 'services'}
           aside={<RevenueSegmented tabs idPrefix="revenue-view" label={t('revenue.views.label')} value={view} onChange={(v) => setControls({ view: v })} options={views} />}
         >
           <RevenueProductSearch

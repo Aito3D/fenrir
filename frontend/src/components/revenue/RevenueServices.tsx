@@ -138,7 +138,7 @@ export function RevenueServices({ month, onMonth, today, version, reloadKey = 0,
         <Tile label={t('revenue.services.tileRevenue')} value={formatFcp(revenue)} hint={vsPrev(revenue, data.prevRevenue)} />
         <Tile label={t('revenue.services.tileCharges')} value={formatFcp(charges)} hint={vsPrev(charges, data.prevCharges)} />
         <Tile label={t('revenue.services.left')} value={formatFcp(result)} tone={result < 0 ? 'alert' : undefined}
-          hint={revenue > 0 ? t('revenue.services.margin', { pct: Math.round((result / revenue) * 100) }) : undefined} />
+          hint={revenue > 0 ? t('revenue.services.margin', { pct: String(Math.round((result / revenue) * 100)).replace('-', '−') }) : undefined} />
         <Tile label={t('revenue.services.per100')} value={data.per100 === null ? DASH : t('revenue.services.per100Value', { amount: Math.round(data.per100) })}
           hint={top && revenue > 0 ? t('revenue.services.per100Hint', { amount: Math.round((top.amount / revenue) * 100), family: familyLabel(top) }) : undefined} />
       </div>

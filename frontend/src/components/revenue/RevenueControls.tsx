@@ -102,6 +102,8 @@ export function RevenueControls(p: {
   showSegment: boolean;
   /** Set at the right end of the first row (the page's view tabs). */
   aside?: ReactNode;
+  /** The view shown has its own period and ignores the filters: only `aside` stays, and the shortcuts sleep. */
+  viewOnly?: boolean;
   children?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
@@ -109,7 +111,7 @@ export function RevenueControls(p: {
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     onKey.current = (e) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (p.viewOnly || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof Element && e.target.closest('input, textarea, select, [role="dialog"], [role="menu"], [contenteditable]:not([contenteditable="false"])')) return;
       const g = SHORTCUT[e.key.toLowerCase()];
       if (e.key === 'ArrowLeft' && p.canPrev) p.onShift(-1);
@@ -170,7 +172,7 @@ export function RevenueControls(p: {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-      <div className="flex flex-wrap items-center gap-3">
+      <div hidden={p.viewOnly} className={p.viewOnly ? undefined : 'flex flex-wrap items-center gap-3'}>
         <button type="button" className={navCls} aria-label={t('revenue.controls.prev')} title={t('revenue.controls.prev')} disabled={!p.canPrev} onClick={() => p.onShift(-1)}>
           <ChevronLeft aria-hidden className="h-4 w-4" />
         </button>
@@ -253,7 +255,7 @@ export function RevenueControls(p: {
       </div>
       {p.aside}
       </div>
-      <div className="flex flex-wrap items-center gap-3">
+      <div hidden={p.viewOnly} className={p.viewOnly ? undefined : 'flex flex-wrap items-center gap-3'}>
         <RevenueSegmented
           label={t('revenue.filters.kind')}
           value={p.kind ?? 'all'}
