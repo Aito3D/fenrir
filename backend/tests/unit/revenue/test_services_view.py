@@ -121,3 +121,15 @@ def test_with_comparison_without_a_previous_period():
     out = with_comparison(build_period(_inp(lines=[_line("M", 1, 9000)])), None)
     assert out["prevRevenue"] is None and out["services"][0]["prevRevenue"] is None
     assert out["families"][0]["prevAmount"] is None
+
+
+def test_a_selected_asset_that_costs_nothing_this_period_still_replaces_wear():
+    v = build_period(_inp(lines=[_line("P", 1, 1000)], depreciated=True))
+    assert "wear" not in {f["key"] for f in v["families"]}
+    assert _svc(v, "Impression3D")["direct"]["wear"] == 0 and v["charges"] == 200000 + 1100
+
+
+def test_labour_detail_rounds_the_hours():
+    labor = [{"name": "A", "hourlyRate": 2000, "hours": 98.4167, "cost": 196833.4}]
+    v = build_period(_inp(lines=[_line("P", 1, 1000)], labor=labor))
+    assert v["families"][0]["lines"][0]["detail"] == "2000 F/h · 98.4 h"

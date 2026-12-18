@@ -994,7 +994,7 @@ async def get_services(
         for m in months:
             done = cur if m == month else period(*whole(m), (1.0, 1.0))
             trend.append({"month": m, "revenue": done["revenue"], "charges": done["charges"]})
-        return services_view.rounded(
+        body = services_view.rounded(
             {
                 "month": month,
                 "from": from_,
@@ -1002,9 +1002,10 @@ async def get_services(
                 "running": running,
                 **services_view.with_comparison(cur, prev),
                 "trend": trend,
-                "time": services_view.time_settings(shared),
             }
         )
+        # Settings go back as they were typed: a rounded one would be saved rounded by the editor.
+        return {**body, "time": services_view.time_settings(shared)}
 
     return await _respond(request, user, build, flags=flags, now=now, extra_stamp=stamp, by_minute=True)
 

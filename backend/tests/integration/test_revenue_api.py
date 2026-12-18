@@ -1341,3 +1341,12 @@ async def test_services_depreciation_goes_to_the_assets_service(async_client, re
     body = (await async_client.get(f"{SERVICES}?month=2026-11", headers=tokens["labor"])).json()
     scan = next(s for s in body["services"] if s["key"] == "Scan3D")
     assert scan["revenue"] == 0 and scan["direct"]["depreciation"] == 10000 and scan["left"] == -10000
+
+
+@pytest.mark.asyncio
+async def test_service_time_keeps_a_fractional_print_time(async_client, revenue_db, tokens):
+    await _seed_services(revenue_db)
+    body = {"minutesPerPrint": 7.5, "items": {}}
+    await async_client.put(f"{URL}/service-time", json=body, headers=tokens["labor"])
+    view = (await async_client.get(f"{SERVICES}?month=2026-11", headers=tokens["labor"])).json()
+    assert view["time"]["minutesPerPrint"] == 7.5

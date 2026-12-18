@@ -34,6 +34,8 @@ class PeriodInputs:
     assets: list[dict]  # {"id", "name", "cost": the period's depreciation, "services": [service keys]}
     runs: dict  # production.run_details()
     time: dict  # production.read_service_time()
+    # An asset is selected, even one that costs nothing this period: the print log's wear is out, as in `/result`.
+    depreciated: bool = False
 
 
 def default_timed(item: ScopeItem) -> bool:
@@ -105,7 +107,7 @@ def build_period(inp: PeriodInputs) -> dict:
             own_costs[item.name] = own_costs.get(item.name, 0.0) + cost
 
     # The books' depreciation replaces the print log's wear, as everywhere on the page.
-    runs = inp.runs if not inp.assets else {**inp.runs, "wear": {}}
+    runs = {**inp.runs, "wear": {}} if inp.depreciated or inp.assets else inp.runs
     printing_costs = {part: sum(runs[part].values()) for part in ("filament", "energy", "wear")}
     if runs["count"] or any(printing_costs.values()):
         p = service(PRINTING, PRINTING)
@@ -155,7 +157,8 @@ def build_period(inp: PeriodInputs) -> dict:
     ]
     families = [
         family(
-            "labor", [entry(p["name"], p["cost"], f"{p['hourlyRate']:g} F/h · {p['hours']:g} h") for p in inp.labor]
+            "labor",
+            [entry(p["name"], p["cost"], f"{p['hourlyRate']:g} F/h · {round(p['hours'], 1):g} h") for p in inp.labor],
         ),
         family("fixed", fixed_lines),
         family("depreciation", [entry(a["name"], a["cost"]) for a in inp.assets]),
@@ -281,7 +284,8 @@ def period_inputs(sh: Shared, from_: str, to: str, shares: tuple[float, float], 
                 }
             )
     assets = []
-    for a in production.selected_assets(sh.depreciation):
+    selected = production.selected_assets(sh.depreciation)
+    for a in selected:
         cost = sum(production.depreciation_by_day([a], to, from_, day_share).values())
         if cost:
             services = production.asset_services(a, sh.depreciation["services"])
@@ -304,6 +308,7 @@ def period_inputs(sh: Shared, from_: str, to: str, shares: tuple[float, float], 
         assets=assets,
         runs=runs,
         time=sh.time,
+        depreciated=bool(selected),
     )
 
 

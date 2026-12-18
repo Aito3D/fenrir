@@ -47,12 +47,15 @@ function Stack({ parts, total, scale, bg, gap }: { parts: Array<{ key: string; l
   );
 }
 
-function Row({ label, amount, revenue, bg, children }: { label: string; amount: number; revenue: number; bg: string; children: ReactNode }) {
+function Row({ label, amount, revenue, bg, delta, children }: { label: string; amount: number; revenue: number; bg: string; /** Against the period before, e.g. « +12 % ». */ delta?: string; children: ReactNode }) {
   return (
     <details className="border-t border-bambu-dark-tertiary first:border-t-0">
       <summary className={`cursor-pointer list-none py-2 [&::-webkit-details-marker]:hidden ${focusRingCls}`}>
         <span className="grid grid-cols-[1fr_auto_3.5rem] items-baseline gap-2 text-sm text-white">
-          <span className="truncate">{label}</span>
+          <span className="truncate">
+            {label}
+            {delta ? <span className="ml-2 text-[11px] tabular-nums text-bambu-gray">{delta}</span> : null}
+          </span>
           <span className="tabular-nums">{formatFcp(amount)}</span>
           <span className="text-right text-xs tabular-nums text-bambu-gray">{pct(amount, revenue)}</span>
         </span>
@@ -103,8 +106,8 @@ export function RevenueServices({ month, onMonth, today, version, reloadKey = 0,
   const familyLabel = (f: ServicesFamily) => t(`revenue.services.family.${f.key}`);
   const lineLabel = (f: ServicesFamily, label: string) =>
     label || t(f.key === 'filament' ? 'revenue.services.unknownMaterial' : 'revenue.services.unknownPrinter');
-  const vsPrev = (now: number, prev: number | null) =>
-    prev ? t('revenue.services.vsPrev', { pct: `${now >= prev ? '+' : '−'}${Math.abs(Math.round(((now - prev) / Math.abs(prev)) * 100))} %` }) : undefined;
+  const change = (now: number, prev: number | null) => (prev ? `${now >= prev ? '+' : '−'}${Math.abs(Math.round(((now - prev) / Math.abs(prev)) * 100))} %` : undefined);
+  const vsPrev = (now: number, prev: number | null) => (prev ? t('revenue.services.vsPrev', { pct: change(now, prev) }) : undefined);
 
   const header = (
     <div className="flex items-center gap-2">
@@ -121,7 +124,8 @@ export function RevenueServices({ month, onMonth, today, version, reloadKey = 0,
     </div>
   );
   if (error) return <>{header}<p role="alert" className="text-sm text-status-error">{error}</p></>;
-  if (!data) return <>{header}<Skeleton className="h-64 w-full" /></>;
+  // The month before stays in the hook while the next one loads: its figures never sit under another month's label.
+  if (!data || data.month !== shown) return <>{header}<Skeleton className="h-64 w-full" /></>;
 
   const { revenue, charges, result } = data;
   const scale = Math.max(revenue, charges);
@@ -138,7 +142,7 @@ export function RevenueServices({ month, onMonth, today, version, reloadKey = 0,
         <Tile label={t('revenue.services.tileRevenue')} value={formatFcp(revenue)} hint={vsPrev(revenue, data.prevRevenue)} />
         <Tile label={t('revenue.services.tileCharges')} value={formatFcp(charges)} hint={vsPrev(charges, data.prevCharges)} />
         <Tile label={t('revenue.services.left')} value={formatFcp(result)} tone={result < 0 ? 'alert' : undefined}
-          hint={revenue > 0 ? t('revenue.services.margin', { pct: String(Math.round((result / revenue) * 100)).replace('-', '−') }) : undefined} />
+          hint={[revenue > 0 ? t('revenue.services.margin', { pct: String(Math.round((result / revenue) * 100)).replace('-', '−') }) : null, vsPrev(result, data.prevResult)].filter(Boolean).join(' · ') || undefined} />
         <Tile label={t('revenue.services.per100')} value={data.per100 === null ? DASH : t('revenue.services.per100Value', { amount: Math.round(data.per100) })}
           hint={top && revenue > 0 ? t('revenue.services.per100Hint', { amount: Math.round((top.amount / revenue) * 100), family: familyLabel(top) }) : undefined} />
       </div>
@@ -159,7 +163,7 @@ export function RevenueServices({ month, onMonth, today, version, reloadKey = 0,
             <p className={NOTE}>{t('revenue.services.revenueHint')}</p>
             {data.services.filter((s) => s.revenue !== 0).length === 0 && <Empty>{t('revenue.services.empty')}</Empty>}
             {data.services.filter((s) => s.revenue !== 0).map((s) => (
-              <Row key={s.key} label={s.name} amount={s.revenue} revenue={revenue} bg={REVENUE_BG}>
+              <Row key={s.key} label={s.name} amount={s.revenue} revenue={revenue} bg={REVENUE_BG} delta={change(s.revenue, s.prevRevenue)}>
                 <p className={NOTE}>{t('revenue.services.unitsCustomers', { units: s.units.toLocaleString('fr-FR'), customers: s.customers })}</p>
                 {s.items.length > 1 && s.items.map((i) => <Line key={i.itemId} label={i.name} amount={i.revenue} revenue={revenue} />)}
                 {s.topCustomers?.map((c) => <Line key={c.name} label={c.name || t('revenue.services.unidentified')} amount={c.revenue} revenue={revenue} />)}
@@ -172,7 +176,7 @@ export function RevenueServices({ month, onMonth, today, version, reloadKey = 0,
           <div role="region" aria-label={t('revenue.services.charges')}>
             <p className={NOTE}>{t('revenue.services.chargesHint')}</p>
             {data.families.map((f) => (
-              <Row key={f.key} label={familyLabel(f)} amount={f.amount} revenue={revenue} bg={CHARGE_BG}>
+              <Row key={f.key} label={familyLabel(f)} amount={f.amount} revenue={revenue} bg={CHARGE_BG} delta={change(f.amount, f.prevAmount)}>
                 {f.lines.map((l, i) => (
                   <Line key={`${l.label}-${i}`} label={lineLabel(f, l.label)} detail={l.detail} amount={l.amount} revenue={revenue}
                     tag={l.estimated ? t('revenue.services.estimated') : undefined} />

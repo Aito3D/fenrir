@@ -132,3 +132,28 @@ describe('RevenueServices · reload', () => {
     expect(onEditTime).toHaveBeenCalledWith(payload().time);
   });
 });
+
+describe('RevenueServices · review fixes', () => {
+  it('compares what is left and each row with the month before', async () => {
+    const families = payload().families.map((f) => (f.key === 'labor' ? { ...f, prevAmount: 600 } : f));
+    show(payload({ families }));
+    const charges = await screen.findByRole('region', { name: 'Where the money goes' });
+    expect(within(within(charges).getByText('Labour').closest('details')!).getByText('+100 %')).toBeInTheDocument();
+    const revenue = screen.getByRole('region', { name: 'Where the money comes from' });
+    expect(within(within(revenue).getByText('Impression3D').closest('details')!).getByText('+40 %')).toBeInTheDocument();
+    expect(within(tile('What is left')).getByText(/\+29 % vs the month before/)).toBeInTheDocument();
+  });
+
+  it('never shows one month under the label of another while the next one loads', async () => {
+    let release: (r: Response) => void = () => {};
+    const fetchMock = vi.fn().mockResolvedValueOnce(json(payload())).mockReturnValueOnce(new Promise<Response>((r) => { release = r; }));
+    vi.stubGlobal('fetch', fetchMock);
+    const props = { onMonth: vi.fn(), today: '2026-12-17', version: 0, canManage: false };
+    const { rerender } = render(<RevenueServices {...props} month="2026-11" />);
+    await screen.findByText('1.000 FCP');
+    rerender(<RevenueServices {...props} month="2026-10" />);
+    expect(screen.queryByText('1.000 FCP')).toBeNull();
+    release(json(payload({ month: '2026-10', revenue: 800 })));
+    expect(await screen.findByText('800 FCP')).toBeInTheDocument();
+  });
+});
