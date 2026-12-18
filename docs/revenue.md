@@ -275,6 +275,43 @@ Reads: `GET /api/v1/revenue/result`, `GET|PUT /api/v1/revenue/fixed-accounts`
  "breakEven": {"amount": n, "reached": 0.6, "day": "2026-11-25" | null, "projected": true} | null}
 ```
 
+## Services
+
+The « Services » view (`RevenueServices.tsx`, `revenue:view_margin`; hidden without it): one month of the services,
+every revenue beside every charge on one scale, and each service after the labour its hours carry. It ignores the
+page's filters. The month steps from July 2026 (`COSTS_START`) to the running month and sits on the URL as
+`smonth=YYYY-MM`.
+
+- **Revenue**: the page's own services figure, lines in scope whose item sells on the services account, HT after
+  discount. A row per service (`service_nature`: « Usinage - Vente » and « Usinage - Prestation » are one row); a
+  service item without a nature is its own row. A credit note lowers its service and carries no units.
+- **Charges**, each family detailed: labour per person, fixed costs per Zoho account (the services' part, the running
+  month's estimate as its own « ≈ » line), depreciation per selected asset (machine wear per printer when no asset
+  is selected), filament per material, energy per printer, and the Zoho cost of a service item that has one.
+- **Direct costs** of a service: filament, energy and wear go to Impression3D. Each asset's depreciation goes to the
+  services it is used for, shared equally: by default a « Machine 3D » to Impression3D, an asset whose name contains
+  « scan » to Scan3D (Zoho types the scanner a computer), any other asset to Impression3D and Modelisation3D.
+  ⋯ → Charges → Amortissement has a « Sert à » choice per selected asset, saved as `services` in the
+  `revenue_depreciation` row. Fixed costs are never allocated to a service.
+- **Labour by time.** An hour costs the period's labour ÷ its paid hours (one blended rate). A timed item's line
+  counts `max(units, amount ÷ hourly base)` hours: a unit is an hour, and a unit invoiced at twice the base is two.
+  Timed by default: the « Prestation » items of Modelisation3D, Scan3D and Usinage; the base defaults to the item's
+  Zoho rate. Impression3D counts `prints started × minutes per print` (15 by default). What is left of the paid
+  hours is « Temps non vendu », its own row. When the settings count more hours than were paid every service is
+  scaled down and the table says so. The « Temps » button on the ranking edits the `revenue_service_time` row
+  (`{minutesPerPrint, items: {item id: {timed, hourlyBase}}}`), with `view_margin` + `manage_targets`.
+- **The running month** counts every charge up to now, as `/result` does, and is compared with the same number of
+  days of the month before; a closed month with the whole month. July 2026 has nothing to compare with.
+
+Reads: `GET /api/v1/revenue/services?month=YYYY-MM` (422 outside July 2026 to the running month; customer names
+only with `view_customers`), `PUT /api/v1/revenue/service-time`, and `PUT /api/v1/revenue/depreciation` now takes an
+optional `services: {asset id: [service]}`.
+
+Limits: the time rule is an estimate (one blended hourly cost, a flat time per print, hours read from units and
+amounts). The Starlink supports are printed products sold on the services account: their print time and filament
+sit under Impression3D, so their own row looks better than it is. Shares, selection and time settings have no
+history: today's apply to every month shown.
+
 ## Aged receivables and expected cash
 
 Three more keys on `GET /api/v1/revenue/cash`, from the same open invoices and 3D shares as « Reste dû »:
