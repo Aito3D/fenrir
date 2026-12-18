@@ -36,7 +36,7 @@ export function useHandOverPending(orderId: string): boolean {
 export function useOrderActions(callbacks?: {
   parcel?: Callbacks<{ package_number: string }, unknown>;
   picklist?: Callbacks<{ picklist: { id: string; number: string } }, unknown>;
-  edit?: Callbacks<{ row: OrderBoardRow | null; quote?: 'updated' | 'skipped' | 'failed' | null; link?: 'updated' | 'cancelled' | 'failed' | null }, unknown>;
+  edit?: Callbacks<{ row: OrderBoardRow | null; quote?: 'updated' | 'skipped' | 'failed' | null; link?: 'updated' | 'cancelled' | 'failed' | null; invoice?: 'updated' | 'failed' | null }, unknown>;
   parcelEdit?: Callbacks<{ row: OrderBoardRow | null }, unknown>;
   handOver?: Callbacks<OrderActionResult, HandOverVars>;
   invoice?: Callbacks<OrderActionResult, InvoiceVars>;

@@ -35,6 +35,7 @@ import {
   parcelWas,
   editTotal,
   startEdit,
+  addOrRaise,
   nextStep,
   packableUnits,
   panelGroups,
@@ -389,6 +390,25 @@ describe('editing the order', () => {
     expect(e.gone.size).toBe(0);
     expect(e.added).toEqual([]);
     expect(editChanges(r, e)).toEqual([]);
+  });
+
+  it('addOrRaise raises the live line of an item already on the order', () => {
+    const e = addOrRaise(r, startEdit(r), { ...item, id: 'A' });
+    expect(e.qty).toEqual({ l1: 3, l2: 5 });
+    expect(e.added).toEqual([]);
+  });
+
+  it('addOrRaise brings back a removed line instead of adding a second one', () => {
+    const e = addOrRaise(r, { ...startEdit(r), gone: new Set(['l1']) }, { ...item, id: 'A' });
+    expect(e.gone.has('l1')).toBe(false);
+    expect(e.added).toEqual([]);
+  });
+
+  it('addOrRaise adds a new item once, then raises it', () => {
+    const once = addOrRaise(r, startEdit(r), item);
+    expect(once.added).toEqual([{ item, quantity: 1 }]);
+    const twice = addOrRaise(r, once, item);
+    expect(twice.added).toEqual([{ item, quantity: 2 }]);
   });
 
   it('editChanges lists quantities, removals and additions in order', () => {

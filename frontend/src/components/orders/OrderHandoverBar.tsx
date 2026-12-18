@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
-import { Check, HandHelping, Loader2, ReceiptText, Truck } from 'lucide-react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Check, HandHelping, Loader2, ReceiptText, RefreshCw, Truck } from 'lucide-react';
 import { api } from '../../api/client';
 import type { OrderPanelRow } from '../../api/client';
+import { useToast } from '../../contexts/ToastContext';
 import { formatMoney } from '../../utils/pricing';
+import { errorReason } from './orderErrors';
 import { Skeleton } from '../Skeleton';
 import { FIT_VIEWPORT, TONE } from './orderStatus';
 import { useOrderActions } from './useOrderActions';
@@ -26,7 +28,17 @@ export function OrderHandoverBar({ row, packageId, onClose }: { row: OrderPanelR
       onError: toasts.failed,
     },
   });
-  const busy = handOver.isPending;
+  // The invoice lacks units added to the order: the hand-over waits until it takes them (the server refuses it too).
+  const { showToast } = useToast();
+  const retry = useMutation({
+    mutationFn: () => api.retryInvoiceAmend(row.id),
+    onSuccess: r => {
+      if (r.invoice === 'failed') showToast(t('orders.edit.invoiceFailed'), 'error');
+      void preview.refetch();
+    },
+    onError: e => showToast(errorReason(t, e), 'error'),
+  });
+  const busy = handOver.isPending || retry.isPending;
   // The preview only informs: the hand-over is allowed whatever it says, or whether it came at all.
   const preview = useQuery({
     queryKey: ['order-handover', row.id, packageId],
@@ -41,6 +53,7 @@ export function OrderHandoverBar({ row, packageId, onClose }: { row: OrderPanelR
   const pkg = row.packages.find(p => p.id === packageId);
   const p = preview.data;
   const money = (n: number) => formatMoney(n, row.currency);
+  const stale = !!p?.invoice_stale;
   const invoice = !!p && p.available && p.to_invoice && !p.manual;
   const offered = invoice && p.invoice_total !== null && p.credit > 0;
   const applied = offered && credit ? p.credit : 0;
@@ -68,6 +81,17 @@ export function OrderHandoverBar({ row, packageId, onClose }: { row: OrderPanelR
 
   let second;
   if (preview.isPending) second = <Skeleton className="h-4 w-56 rounded" />;
+  else if (stale) {
+    second = (
+      <>
+        <span className={TONE.warning.text}>{t('orders.handover.invoiceStale')}</span>
+        <button type="button" disabled={busy} onClick={() => retry.mutate()} className="btn-press inline-flex items-center gap-1.5 rounded-md border border-bambu-dark-tertiary bg-bambu-dark/60 px-2.5 py-1 text-white hover:border-bambu-green hover:text-bambu-green disabled:opacity-50">
+          {retry.isPending ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />}
+          {t('orders.handover.retryInvoice')}
+        </button>
+      </>
+    );
+  }
   else if (!p || !p.available) second = <span className="text-bambu-gray">{t('orders.handover.previewFailed')}</span>;
   else if (p.manual) second = <span className={TONE.warning.text}>{p.manual_reason === 'draft' ? t('orders.handover.manualDraft', { number: p.covered_by[0] ?? '' }) : t('orders.handover.manual')}</span>;
   else if (p.to_invoice) {
@@ -108,7 +132,7 @@ export function OrderHandoverBar({ row, packageId, onClose }: { row: OrderPanelR
           </button>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || stale}
             onClick={confirm}
             className="btn-press inline-flex items-center gap-1.5 rounded-md bg-bambu-green px-3 py-1 font-semibold text-black hover:bg-bambu-green-light disabled:opacity-50"
           >

@@ -75,6 +75,27 @@ describe('the hand-over bar', () => {
     expect(screen.queryByRole('button', { name: 'Handed to the customer' })).not.toBeInTheDocument();
   });
 
+  it('holds the hand-over while the invoice lacks added units, and retries the update', async () => {
+    const user = userEvent.setup();
+    let stale = true;
+    let retried = 0;
+    server.use(
+      http.get('/api/v1/order-board/orders/so1/packages/p1/handover', () => HttpResponse.json(preview({ to_invoice: false, invoice_total: null, credit: 0, covered_by: ['FAC-1'], invoice_stale: stale }))),
+      http.post('/api/v1/order-board/orders/so1/invoice/amend', () => {
+        retried += 1;
+        stale = false;
+        return HttpResponse.json({ board: { rows: [], computed_at: null, stock_loaded_at: null, sync: {} }, row: null, invoice: 'updated' });
+      }),
+    );
+    render(<OrderLinesPanel row={panelRow()} />);
+    await open(user);
+    expect(await screen.findByText('The invoice lacks the items added to the order.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Handed to the customer' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Update the invoice' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Handed to the customer' })).toBeEnabled());
+    expect(retried).toBe(1);
+  });
+
   it('switching to delivery changes the note, the button and the body', async () => {
     const user = userEvent.setup();
     servePreview(preview());

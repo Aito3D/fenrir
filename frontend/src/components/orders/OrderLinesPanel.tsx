@@ -17,7 +17,7 @@ import { OrderRefActions } from './OrderRefActions';
 import { OrderSidePanel } from './OrderSidePanel';
 import type { PhoneTab } from './OrderSidePanel';
 import { OrderTodoCheckRow, OrderTodoEditRows } from './OrderTodoBand';
-import { boxablePicklists, canPick, editTotal, orderDiscount, packableUnits, panelGroups, parseDay, scanCheck, startEdit, waitingPackages } from './orderBoard';
+import { LIVE, boxablePicklists, canPick, editTotal, orderDiscount, packableUnits, panelGroups, parseDay, scanCheck, startEdit, waitingPackages } from './orderBoard';
 import type { OrderCheck, OrderEdit, PanelGroup, ParcelEdit } from './orderBoard';
 import { EDIT_BTN, GROUP } from './orderLinesShared';
 import { TONE } from './orderStatus';
@@ -167,7 +167,8 @@ export function OrderLinesPanel({
     }
   }, [checkState, packable]);
   // A refetch that empties "to prepare" closes the edit for good.
-  const hasTodo = panelGroups(row).some(g => g.id === 'todo');
+  // Any live line can be edited, even when every unit is packed: the edit then opens the band itself.
+  const hasTodo = panelGroups(row, true).some(g => g.id === 'todo');
   const edit = editState && hasTodo ? editState : null;
   useEffect(() => {
     if (editState && !hasTodo) {
@@ -192,7 +193,8 @@ export function OrderLinesPanel({
   }, [parcelState, parcel]);
   const closeParcel = () => { if (parcel) refocus.current = `parcel-${parcel.packageId}`; setParcel(null); setParcelBusy(false); };
   const picklistOpen = (row.picklists ?? []).find(p => p.status !== 'completed');
-  const editLead = canUpdate && !handoverOpen && !parcel ? (
+  // Beside a parcel's own Edit (nothing left to prepare), the order's says what it is for there: adding items.
+  const editLead = (label = 'orders.edit.open') => canUpdate && !handoverOpen && !parcel ? (
     picklistOpen ? (
       <span title={t('orders.edit.lockedHint')} className="inline-flex items-center gap-1.5 text-[11px] text-bambu-gray">
         <Lock aria-hidden="true" className="h-3.5 w-3.5" />
@@ -201,11 +203,12 @@ export function OrderLinesPanel({
     ) : (
       <button type="button" data-opens="edit" disabled={opening !== null} onClick={() => setEdit(startEdit(row))} className={EDIT_BTN}>
         <Pencil aria-hidden="true" className="h-3.5 w-3.5" />
-        {t('orders.edit.open')}
+        {t(label)}
       </button>
     )
   ) : null;
-  const itemIds = new Set([...row.lines.flatMap(l => (l.item_id ? [l.item_id] : [])), ...(edit?.added ?? []).map(a => a.item.id)]);
+  // Only lines that cannot be raised hide their item from the search: a live one or an added one is raised (addOrRaise).
+  const itemIds = new Set(row.lines.flatMap(l => (l.item_id && !LIVE.has(l.state) ? [l.item_id] : [])));
   const editQty = (id: string, v: number) => edit && setEdit({ ...edit, qty: { ...edit.qty, [id]: v } });
   const setGone = (id: string, gone: boolean) => {
     if (!edit) return;
@@ -272,7 +275,7 @@ export function OrderLinesPanel({
               <th className={`pl-4 font-medium ${edit ? 'pr-10 text-right' : ''}`}>{t(edit ? 'orders.edit.total' : 'orders.col.state')}</th>
             </tr>
           </thead>
-          {panelGroups(row).map(group => {
+          {panelGroups(row, !!edit).map(group => {
             const meta = GROUP[group.id];
             const Icon = meta.icon;
             return (
@@ -293,12 +296,12 @@ export function OrderLinesPanel({
                       )}
                       {chips(group.id)}
                       {group.id === 'packed' && canUpdate && !handoverOpen && !edit && !parcel && (
-                        <OrderPackedActions row={row} showEdit={!check} opening={opening} onOpenParcel={id => void openParcel(id)} onHandover={setHandover} printing={printing} onPrint={p => void print(printSheet(row.id, p.id, true))} />
+                        <OrderPackedActions row={row} lead={panelGroups(row).some(g => g.id === 'todo') ? null : editLead('orders.edit.addItems')} showEdit={!check} opening={opening} onOpenParcel={id => void openParcel(id)} onHandover={setHandover} printing={printing} onPrint={p => void print(printSheet(row.id, p.id, true))} />
                       )}
-                      {group.id === 'todo' && !check && !edit && !parcel && !handoverOpen && (editLead || canPick(row) || boxablePicklists(row).length > 0) && (
+                      {group.id === 'todo' && !check && !edit && !parcel && !handoverOpen && (editLead() || canPick(row) || boxablePicklists(row).length > 0) && (
                         <OrderPrepActions
                           row={row}
-                          lead={editLead}
+                          lead={editLead()}
                           opening={opening}
                           printing={printing}
                           onPick={() => void openCheck(null)}

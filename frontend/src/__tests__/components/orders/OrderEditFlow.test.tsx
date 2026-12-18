@@ -128,7 +128,7 @@ describe('editing the order', () => {
     await openEdit(user);
     await user.type(screen.getByRole('searchbox', { name: 'Add an item · name or SKU in Zoho Books' }), 'pla');
     const list = await screen.findByRole('list', {}, { timeout: 3000 });
-    expect(within(list).getAllByRole('button')).toHaveLength(1);
+    expect(within(list).getAllByRole('button')).toHaveLength(2); // the item already on the order too: it raises its line
     expect(within(list).getByText('3 available')).toBeInTheDocument();
     await user.click(within(list).getByRole('button', { name: /PLA Silk Or/ }));
     expect(qty('add-B')).toHaveValue(1);
@@ -194,6 +194,46 @@ describe('editing the order', () => {
     await user.click(screen.getByRole('button', { name: 'Remove the line · Bambu Lab PLA Basic Noir' }));
     expect(screen.getByText(`The customer paid ${money(3000)} too much: it stays as credit.`)).toBeInTheDocument();
     expect(screen.getByTestId('pay-left')).toHaveTextContent(`Credit left ${money(3000)}`);
+  });
+
+  it('picking an item already on the order raises its line instead of adding a second one', async () => {
+    const user = userEvent.setup();
+    server.use(hits);
+    render(<OrderLinesPanel row={panelRow()} />);
+    await openEdit(user);
+    await user.type(screen.getByRole('searchbox', { name: 'Add an item · name or SKU in Zoho Books' }), 'pla');
+    const list = await screen.findByRole('list', {}, { timeout: 3000 });
+    await user.click(within(list).getByRole('button', { name: /Bambu Lab PLA Basic Noir/ }));
+    expect(qty('l1')).toHaveValue(3);
+    expect(screen.queryByTestId('pack-qty-add-A')).not.toBeInTheDocument();
+  });
+
+  it('with every unit packed, Edit sits in the packed band and opens the packed line with the search', async () => {
+    const user = userEvent.setup();
+    const packed = [line({ packed_waiting: 2, packable: 0, floor: 2 })];
+    render(<OrderLinesPanel row={panelRow({ packed: 2, packages: [{ id: 'p1', shipment_id: '', number: 'PKG-1', status: 'not_shipped', date: '2026-12-17' }] }, packed)} />);
+    await user.click(screen.getByRole('button', { name: 'Add items' }));
+    await screen.findByRole('columnheader', { name: 'Ordered' });
+    expect(qty('l1')).toHaveValue(2);
+    expect(screen.getByRole('searchbox', { name: 'Add an item · name or SKU in Zoho Books' })).toBeInTheDocument();
+  });
+
+  it('says whether the invoice followed the save', async () => {
+    const user = userEvent.setup();
+    let invoice = 'updated';
+    server.use(http.put(`${BASE}/lines`, () => HttpResponse.json({ board: { rows: [], computed_at: null, stock_loaded_at: null, sync: {} }, row: null, invoice })));
+    const view = render(<OrderLinesPanel row={panelRow()} />);
+    await openEdit(user);
+    await user.click(screen.getByRole('button', { name: 'One more · Bambu Lab PLA Basic Noir' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/invoice updated with the added items/)).toBeInTheDocument();
+    view.unmount();
+    invoice = 'failed';
+    render(<OrderLinesPanel row={panelRow()} />);
+    await openEdit(user);
+    await user.click(screen.getByRole('button', { name: 'One more · Bambu Lab PLA Basic Noir' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/invoice not updated: retry from the hand-over/)).toBeInTheDocument();
   });
 
   it('saves the kept lines, the edited quantities and the new item, then shows the toast', async () => {

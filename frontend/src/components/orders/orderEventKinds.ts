@@ -15,6 +15,8 @@ const LABEL_KEY: Record<string, string> = {
   'handover.shipped': 'orders.history.handoverShipped',
   'invoice.created': 'orders.history.invoiceCreated',
   'invoice.emailed': 'orders.history.invoiceEmailed',
+  'invoice.amended': 'orders.history.invoiceAmended',
+  'invoice.amend_failed': 'orders.history.invoiceAmendFailed',
   'payment.received': 'orders.history.paymentReceived',
   'order.edited': 'orders.history.orderEdited',
   'order.cancelled': 'orders.history.orderCancelled',
@@ -56,6 +58,8 @@ export const SHORT_LABEL_KEY: Record<string, string> = {
   'handover.shipped': 'orders.history.short.shipped',
   'invoice.created': 'orders.history.short.invoice',
   'invoice.emailed': 'orders.history.short.invoiceEmailed',
+  'invoice.amended': 'orders.history.short.invoiceAmended',
+  'invoice.amend_failed': 'orders.history.short.invoiceAmendFailed',
   'payment.received': 'orders.history.short.payment',
   'order.edited': 'orders.history.short.edited',
   'order.cancelled': 'orders.history.short.cancelled',
@@ -108,6 +112,9 @@ export function orderEventLabel(
     case 'invoice.created':
     case 'invoice.emailed':
       return { key: LABEL_KEY[event.kind], params: { invoice: text(d.invoice) } };
+    case 'invoice.amended':
+    case 'invoice.amend_failed':
+      return { key: LABEL_KEY[event.kind], params: { invoice: text(d.invoice_number) } };
     case 'document.emailed':
       return { key: LABEL_KEY[event.kind], params: { document: text(d.document) } };
     case 'credit.applied':

@@ -6011,7 +6011,7 @@ export type OrderEditLine = { line_id: string; quantity: number; rate?: number; 
 export interface OrderPackageContent { id: string; number: string; version: string; picklist_id: string; lines: { line_id: string; quantity: number; max: number }[]; pending: boolean }
 /** `row` is null when the edit took the order off the board. */
 /** `quote`: whether the order's quote took the same lines (null: no quote, or not an edit). */
-export type OrderEditResult = { board: OrderBoardResponse; row: OrderBoardRow | null; quote?: 'updated' | 'skipped' | 'failed' | null; link?: 'updated' | 'cancelled' | 'failed' | null };
+export type OrderEditResult = { board: OrderBoardResponse; row: OrderBoardRow | null; quote?: 'updated' | 'skipped' | 'failed' | null; link?: 'updated' | 'cancelled' | 'failed' | null; invoice?: 'updated' | 'failed' | null };
 export interface CounterOrderLine { item_id: string; quantity: number; discount?: string }
 
 export type QuoteState = 'draft' | 'sent' | 'accepted' | 'expired' | 'declined';
@@ -6070,6 +6070,8 @@ export interface OrderHandoverPreview {
   manual_reason: OrderManualReason | null;
   credit: number;
   covered_by: string[];
+  /** The last amend of the invoice failed: the hand-over is refused until it is retried. */
+  invoice_stale?: boolean;
 }
 /** What invoicing now would bill (`invoice_preview` in order_board_actions.py). */
 export type OrderInvoiceScope = 'shipped' | 'packed' | 'whole';
@@ -11266,6 +11268,8 @@ export const api = {
     request<OrderPackageContent>(`/order-board/orders/${encodeURIComponent(id)}/packages/${encodeURIComponent(packageId)}`),
   updateOrderPackage: (id: string, packageId: string, body: { version: string; was: OrderPickLines['lines']; lines: OrderPickLines['lines'] }) =>
     request<OrderEditResult>(`/order-board/orders/${encodeURIComponent(id)}/packages/${encodeURIComponent(packageId)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  retryInvoiceAmend: (id: string) =>
+    request<OrderEditResult>(`/order-board/orders/${encodeURIComponent(id)}/invoice/amend`, { method: 'POST' }),
   getOrderHandover: (id: string, packageId: string) =>
     request<OrderHandoverPreview>(`/order-board/orders/${encodeURIComponent(id)}/packages/${encodeURIComponent(packageId)}/handover`),
   handOverOrderParcel: (id: string, packageId: string, body: { mode: 'pickup' | 'delivery'; apply_credit: boolean }) =>

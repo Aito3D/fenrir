@@ -206,15 +206,16 @@ export interface PanelGroup {
   lines: { line: OrderBoardLine; qty: number; ofQty: number | null }[];
 }
 
-const LIVE = new Set<OrderBoardLine['state']>(['ready', 'backorder', 'to_order']);
+export const LIVE = new Set<OrderBoardLine['state']>(['ready', 'backorder', 'to_order']);
 
 /** The expanded panel's groups, empty ones left out. A partly shipped or
  *  partly packed line appears in more than one group, each with its share. */
-export const panelGroups = (row: OrderPanelRow): PanelGroup[] => {
+/** ``editing``: the "to prepare" band lists every live line, packed ones included, so any of them can be raised. */
+export const panelGroups = (row: OrderPanelRow, editing = false): PanelGroup[] => {
   const entry = (line: OrderBoardLine, qty: number) => ({ line, qty, ofQty: qty === line.quantity ? null : line.quantity });
   const live = row.lines.filter(l => LIVE.has(l.state));
   const groups: PanelGroup[] = [
-    { id: 'todo', units: 0, lines: live.filter(l => l.remaining - l.packed_waiting > 0).map(l => entry(l, l.remaining - l.packed_waiting)) },
+    { id: 'todo', units: 0, lines: live.filter(l => editing || l.remaining - l.packed_waiting > 0).map(l => entry(l, Math.max(0, l.remaining - l.packed_waiting))) },
     { id: 'packed', units: 0, lines: live.filter(l => l.packed_waiting > 0).map(l => entry(l, l.packed_waiting)) },
     { id: 'shipped', units: 0, lines: row.lines.filter(l => l.state !== 'service' && l.shipped > 0).map(l => entry(l, l.shipped)) },
     { id: 'other', units: null, lines: row.lines.filter(l => l.state === 'service' || l.state === 'cancelled').map(l => ({ line: l, qty: l.quantity, ofQty: null })) },
@@ -309,6 +310,20 @@ export const editValid = (row: Pick<OrderBoardRow, 'lines'>, edit: OrderEdit): b
   liveLines(row).every(l => removed(edit, l) || (editedRate(edit, l) >= 0 && Number.isFinite(editedRate(edit, l))
     && lineTotal({ item: { rate: editedRate(edit, l) }, quantity: editedQty(edit, l), discount: editedDiscount(edit, l) } as NewOrderDraftLine) !== null));
 const removed = (edit: OrderEdit, line: OrderBoardLine) => edit.gone.has(line.id) || editedQty(edit, line) <= 0;
+
+/** One more of ``item`` in the edit: an item already on a live line raises that line (brought back if removed), one
+ *  already added raises its new line, any other is added once. Books' order holds one line per item. */
+export const addOrRaise = (row: Pick<OrderBoardRow, 'lines'>, edit: OrderEdit, item: OrderItemHit): OrderEdit => {
+  const line = liveLines(row).find(l => l.item_id === item.id);
+  if (line && edit.gone.has(line.id)) {
+    const gone = new Set(edit.gone);
+    gone.delete(line.id);
+    return { ...edit, gone };
+  }
+  if (line) return { ...edit, qty: { ...edit.qty, [line.id]: (edit.qty[line.id] ?? line.quantity) + 1 } };
+  if (edit.added.some(a => a.item.id === item.id)) return { ...edit, added: edit.added.map(a => (a.item.id === item.id ? { ...a, quantity: a.quantity + 1 } : a)) };
+  return { ...edit, added: [...edit.added, { item, quantity: 1 }] };
+};
 
 export interface OrderEditChange { kind: 'qty' | 'gone' | 'add' | 'price' | 'discount'; line?: OrderBoardLine; item?: OrderItemHit; from?: number; to?: number; text?: string }
 

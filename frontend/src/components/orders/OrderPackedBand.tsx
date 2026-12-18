@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HandHelping, Loader2, Pencil, Printer, Tag } from 'lucide-react';
 import type { OrderPanelRow, OrderPicklist } from '../../api/client';
@@ -13,6 +14,7 @@ import { OrderShippingLabelModal } from './OrderShippingLabelModal';
 /** The "packed" band's header buttons: reprint a packed picklist's sheet, edit a waiting parcel, or hand it over. */
 export function OrderPackedActions({
   row,
+  lead,
   showEdit,
   opening,
   onOpenParcel,
@@ -21,6 +23,8 @@ export function OrderPackedActions({
   onPrint,
 }: {
   row: OrderPanelRow;
+  /** The order's own edit button, shown here when nothing is left to prepare. */
+  lead?: ReactNode;
   /** False while a pick / pack check is open. */
   showEdit: boolean;
   opening: string | null;
@@ -35,6 +39,7 @@ export function OrderPackedActions({
   const [labelling, setLabelling] = useState(false);
   return (
     <span className={`flex basis-full flex-wrap items-center gap-2 lg:ml-auto lg:basis-auto ${FIT_VIEWPORT}`}>
+      {lead}
       {(row.picklists ?? []).filter(p => !open.has(p.id)).map(p => (
         <button
           key={p.id}

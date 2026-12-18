@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 import type { OrderPanelRow } from '../../api/client';
 import { formatMoney } from '../../utils/pricing';
-import { formatQty } from './orderBoard';
+import { addOrRaise, formatQty } from './orderBoard';
 import type { OrderCheck, OrderEdit } from './orderBoard';
 import { TRASH, dash } from './orderLinesShared';
 import { OrderEditBar } from './OrderEditBar';
@@ -82,7 +82,7 @@ export function OrderTodoEditRows({
             orderItemIds={itemIds}
             currency={row.currency}
             disabled={saving}
-            onAdd={item => setEdit({ ...edit, added: [...edit.added, { item, quantity: 1 }] })}
+            onAdd={item => setEdit(addOrRaise(row, edit, item))}
           />
         </td>
       </tr>

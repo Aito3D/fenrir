@@ -24,8 +24,9 @@ export function OrderEditBar({ row, edit, onClose, onBusy, onSaved }: { row: Ord
         const quote = r.quote === 'updated' ? 'quoteUpdated' : r.quote === 'skipped' ? 'quoteSkipped' : r.quote === 'failed' ? 'quoteFailed' : null;
         // The order's open payment link follows the edit; one that could not is said so, as a warning.
         const link = r.link === 'updated' ? 'linkUpdated' : r.link === 'cancelled' ? 'linkCancelled' : r.link === 'failed' ? 'linkFailed' : null;
-        const warn = r.quote === 'failed' || r.link === 'cancelled' || r.link === 'failed';
-        showToast(t('orders.edit.done', { number: row.number, count: changes.length }) + (saved === null ? '' : ` · ${t('orders.edit.total')} ${money(saved)}`) + (quote ? ` · ${t(`orders.edit.${quote}`)}` : '') + (link ? ` · ${t(`orders.edit.${link}`)}` : ''), warn ? 'warning' : 'success');
+        const invoice = r.invoice === 'updated' ? 'invoiceUpdated' : r.invoice === 'failed' ? 'invoiceFailed' : null;
+        const warn = r.quote === 'failed' || r.link === 'cancelled' || r.link === 'failed' || r.invoice === 'failed';
+        showToast(t('orders.edit.done', { number: row.number, count: changes.length }) + (saved === null ? '' : ` · ${t('orders.edit.total')} ${money(saved)}`) + (quote ? ` · ${t(`orders.edit.${quote}`)}` : '') + (link ? ` · ${t(`orders.edit.${link}`)}` : '') + (invoice ? ` · ${t(`orders.edit.${invoice}`)}` : ''), warn ? 'warning' : 'success');
         onSaved?.();
         onClose();
       },
