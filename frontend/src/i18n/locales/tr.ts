@@ -13473,6 +13473,7 @@ export default {
     nothing: 'Stok zaten eşleşiyor: gönderilecek bir şey yok.',
     gone: 'Artık Zoho\'da mevcut değil',
     tooMuch: 'Stoktan fazla',
+    takesReserved: 'Onaylanmış bir siparişten alıyor',
     full: 'Bir liste en fazla {{n}} ürün içerir: önce bunu gönderin.',
     err: {
       busy: 'Başka bir liste gönderiliyor. Birazdan yeniden deneyin.',

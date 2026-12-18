@@ -13603,6 +13603,7 @@ export default {
     nothing: 'The stock already matches: nothing to send.',
     gone: 'No longer available in Zoho',
     tooMuch: 'More than the stock',
+    takesReserved: 'Takes from a confirmed order',
     full: 'A list holds {{n}} products at most: send this one first.',
     err: {
       busy: 'Another list is being sent. Try again in a moment.',

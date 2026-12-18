@@ -13751,6 +13751,7 @@ export default {
     nothing: 'Stan już się zgadza: nie ma nic do wysłania.',
     gone: 'Już niedostępny w Zoho',
     tooMuch: 'Więcej niż na stanie',
+    takesReserved: 'Pobiera z potwierdzonego zamówienia',
     full: 'Lista mieści najwyżej {{n}} produktów: najpierw wyślij tę.',
     err: {
       busy: 'Trwa wysyłanie innej listy. Spróbuj ponownie za chwilę.',

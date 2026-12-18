@@ -13603,6 +13603,7 @@ errors: {
     nothing: 'Lagret stämmer redan: inget att skicka.',
     gone: 'Finns inte längre i Zoho',
     tooMuch: 'Mer än lagret',
+    takesReserved: 'Tar från en bekräftad order',
     full: 'En lista rymmer högst {{n}} artiklar: skicka den här först.',
     err: {
       busy: 'En annan lista skickas just nu. Försök igen om en stund.',

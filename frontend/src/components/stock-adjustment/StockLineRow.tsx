@@ -7,7 +7,7 @@ import { formatQty } from '../orders/orderBoard';
 import { TONE } from '../orders/orderStatus';
 import { SCAN_GAP_MS, SCAN_MIN_KEYS } from '../orders/useScan';
 import { focusRingCls } from '../formStyles';
-import { countOf, deltaOf, deltaTone, formatDelta, stockOf, type StockLine } from './stockList';
+import { availableOf, countOf, deltaOf, deltaTone, formatDelta, stockOf, type StockLine } from './stockList';
 
 /** A number the operator types: shows their own `text` until they leave the field, the list's value otherwise. */
 function QtyInput({ value, text, typed, label, className, onType, onKey, onLeave }: {
@@ -37,9 +37,11 @@ const boxCls = (typed: boolean) =>
   `rounded-lg border bg-bambu-dark focus-within:ring-2 focus-within:ring-bambu-green/20 ${typed ? 'border-bambu-green' : 'border-bambu-dark-tertiary'}`;
 
 /** One product of the list. The two fields say the same thing two ways; the outlined one was typed and is what is sent. */
-export function StockLineRow({ line, problem, onDelta, onStep, onCount, onRestore, onRemove }: {
+export function StockLineRow({ line, problem, warning, onDelta, onStep, onCount, onRestore, onRemove }: {
   line: StockLine;
   problem: string | null;
+  /** Shown when there is no problem; never blocks. */
+  warning: string | null;
   onDelta: (raw: string) => void;
   onStep: (by: 1 | -1) => void;
   onCount: (raw: string) => void;
@@ -66,6 +68,8 @@ export function StockLineRow({ line, problem, onDelta, onStep, onCount, onRestor
   const leave = () => setTyping(null);
   // Safari leaves the focus in the field when a button is tapped: drop the typed text here too.
   const step = (by: 1 | -1) => { leave(); onStep(by); };
+  const free = availableOf(line);
+  const freeText = free !== null && free !== stockOf(line) ? t('orders.edit.availableN', { n: formatQty(free) }) : null;
   return (
     <li className="relative grid grid-cols-[1fr_7rem] items-center gap-x-3 gap-y-2 rounded-xl border border-bambu-dark-tertiary bg-bambu-dark-secondary p-3 md:grid-cols-[minmax(0,1fr)_4.5rem_11rem_6.5rem_44px] md:gap-x-4 md:py-2">
       <div className="col-span-2 flex min-w-0 items-center gap-3 pr-11 md:col-span-1 md:pr-0">
@@ -75,8 +79,10 @@ export function StockLineRow({ line, problem, onDelta, onStep, onCount, onRestor
           <p className="truncate text-xs text-bambu-gray">
             <span className="font-mono">{sku}</span>
             <span className="md:hidden"> · {t('stockAdjustment.inStock', { n: formatQty(stockOf(line)) })}</span>
+            {freeText && ` · ${freeText}`}
           </p>
           {problem && <p role="status" className={`text-xs ${TONE.danger.text}`}>{problem}</p>}
+          {!problem && warning && <p role="status" className={`text-xs ${TONE.warning.text}`}>{warning}</p>}
         </div>
       </div>
       <span className="hidden text-center text-sm tabular-nums text-bambu-gray-light md:block">{formatQty(stockOf(line))}</span>

@@ -13531,6 +13531,7 @@ export default {
     nothing: 'O estoque já confere: nada a enviar.',
     gone: 'Não está mais disponível no Zoho',
     tooMuch: 'Mais que o estoque',
+    takesReserved: 'Retira de um pedido confirmado',
     full: 'Uma lista comporta no máximo {{n}} produtos: envie esta primeiro.',
     err: {
       busy: 'Outra lista está sendo enviada. Tente de novo em instantes.',

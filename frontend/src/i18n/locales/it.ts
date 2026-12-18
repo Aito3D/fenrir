@@ -13531,6 +13531,7 @@ export default {
     nothing: 'La giacenza corrisponde già: niente da inviare.',
     gone: 'Non più disponibile in Zoho',
     tooMuch: 'Più della giacenza',
+    takesReserved: 'Preleva da un ordine confermato',
     full: 'Una lista contiene al massimo {{n}} prodotti: invia prima questa.',
     err: {
       busy: 'È in corso l\'invio di un\'altra lista. Riprova tra un momento.',

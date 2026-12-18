@@ -13529,6 +13529,7 @@ export default {
     nothing: '庫存已相符，無需傳送。',
     gone: '在 Zoho 中已無法使用',
     tooMuch: '超過庫存',
+    takesReserved: '佔用已確認訂單的庫存',
     full: '一份清單最多 {{n}} 個產品，請先傳送此清單。',
     err: {
       busy: '正在傳送另一份清單，請稍後再試。',
