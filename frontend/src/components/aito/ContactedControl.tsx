@@ -25,7 +25,9 @@ import { shipsToClient } from '../../utils/aitoBoard';
  *  and this is the fact that row should be showing instead. Same pill shape as
  *  the shipping and quote pills next to it, so the row stays one line of
  *  facts. */
-export function ContactedControl({ project }: { project: AitoProject }) {
+/** `footer`: the owed step as a footer pill at the right end of the bar, like Done after it (the header keeps the
+ *  told pill, where a contact is taken back). */
+export function ContactedControl({ project, placement = 'header' }: { project: AitoProject; placement?: 'header' | 'footer' }) {
   const { t } = useTranslation();
   const mutation = useContactedMutation(project);
   const contacted = project.client_contacted_at !== null;
@@ -62,11 +64,11 @@ export function ContactedControl({ project }: { project: AitoProject }) {
       // as progress — the same reason FlagControl's segments pass `bar`.
       progress="bar"
       barClassName={contacted ? 'bg-bambu-green/25' : 'bg-cyan-400/25'}
-      radiusClassName={headerPillRadiusCls}
+      radiusClassName={placement === 'header' ? headerPillRadiusCls : undefined}
       // Downward: the panel root is `overflow-hidden` and this pill sits on the
       // header's first row, so the default upward hint would be clipped away
       // entirely rather than merely cramped.
-      hintPlacement="bottom"
+      hintPlacement={placement === 'header' ? 'bottom' : undefined}
       // Padding, border width and colour in full, as every HoldButton caller
       // must: the base sets none of them, because same-specificity Tailwind
       // utilities resolve by compiled stylesheet order rather than by call
@@ -75,7 +77,10 @@ export function ContactedControl({ project }: { project: AitoProject }) {
       // Cyan while outstanding, green once done — the same two tones the board
       // card uses for the same two states, so the panel and the card cannot
       // read as describing different things.
-      className={`whitespace-nowrap border px-2 py-0.5 text-[11px] font-semibold ${
+      className={placement === 'footer'
+        // The footer's pill anatomy (ProjectDoneAction), in the step's cyan.
+        ? 'justify-center whitespace-nowrap border px-2.5 py-1 text-sm border-cyan-400/40 text-cyan-400 hover:bg-cyan-400/10 focus-visible:ring-cyan-400/40'
+        : `whitespace-nowrap border px-2 py-0.5 text-[11px] font-semibold ${
         contacted
           ? 'border-bambu-green/30 bg-bambu-green/[0.14] text-bambu-green focus-visible:ring-bambu-green/40'
           : 'border-cyan-400/30 bg-cyan-400/[0.14] text-cyan-400 focus-visible:ring-cyan-400/40'

@@ -64,7 +64,7 @@ import { useDuplicateProject } from '../../hooks/useDuplicateProject';
 import { api, type AitoEvent, type AitoProject } from '../../api/client';
 import { Money } from '../calculator/shared';
 import { ageAnchor, agingColorCls } from '../../utils/aitoAging';
-import { isFinished, shipsToClient } from '../../utils/aitoBoard';
+import { isFinished, needsClientContact, shipsToClient } from '../../utils/aitoBoard';
 import { elapsedDays, parseUTCDate } from '../../utils/date';
 import { formatMoney, prioritySurcharge } from '../../utils/pricing';
 import { projectTotal } from '../../utils/taskDraft';
@@ -496,7 +496,8 @@ function PanelHeader({
                   {project.column === 'finish' &&
                     project.client_contacted_at === null &&
                     !shipsToClient(project) && <SmsPickupButton project={project} />}
-                  <ContactedControl project={project} />
+                  {/* Told only: the owed step sits at the right of the footer with the other transitions. */}
+                  {project.client_contacted_at !== null && <ContactedControl project={project} />}
                 </>
               ) : (
                 <FlagControl project={project} />
@@ -1483,6 +1484,11 @@ export function ProjectDetailPanel({
               deferred flights), and a Done that left it open never showed
               the card go. */}
           {live && canUpdate && <ProjectDoneAction project={project} onDone={onClose} />}
+          {/* The step before Done, in its place: never both (canMarkDone needs the client told). Same gate as the
+              board card's contact button. */}
+          {live && canUpdate && needsClientContact(project) && project.move_lock === null && (
+            <ContactedControl project={project} placement="footer" />
+          )}
           {/* A trashed card has one action left; the others answer 404 until it is back on the board. */}
           {!live && canUpdate && (
             <HoldButton

@@ -3678,6 +3678,22 @@ describe('ProjectDetailPanel — the header pill follows the project', () => {
     expect(screen.getByRole('button', { name: /mark client as contacted/i })).toBeInTheDocument();
   });
 
+  it('puts the owed contact step at the right end of the footer, like the other transitions', () => {
+    show({ column: 'finish', move_lock: null, client_contacted_at: null, quote_id: null });
+    const footer = screen.getByTestId('panel-footer');
+    const mark = within(footer).getByRole('button', { name: /mark client as contacted/i });
+    expect(screen.getAllByRole('button', { name: /mark client as contacted/i })).toEqual([mark]); // not in the header too
+    expect(within(footer).queryByTestId('panel-footer-caption')).not.toBeInTheDocument();
+    const buttons = within(footer).getAllByRole('button');
+    expect(buttons[buttons.length - 1]).toBe(mark);
+  });
+
+  it('keeps the told pill in the header, where a contact is taken back', () => {
+    show({ column: 'finish', move_lock: null, client_contacted_at: '2026-08-20T09:00:00Z' });
+    expect(within(screen.getByTestId('panel-footer')).queryByRole('button', { name: /undo contacted/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /undo contacted/i })).toBeInTheDocument();
+  });
+
   it('offers no flag control in the Done archive either', () => {
     show({ column: 'done', move_lock: null, client_contacted_at: '2026-08-20T09:00:00Z' });
     expect(screen.queryByTestId('flag-control')).not.toBeInTheDocument();
@@ -4509,7 +4525,7 @@ describe('ProjectDetailPanel footer: constant height and a status caption', () =
   });
 
   it('says the card is invoiced', () => {
-    showWith({ column: 'finish', quote_id: 'e1', quote_status: 'accepted', quote_invoiced: true });
+    showWith({ column: 'finish', quote_id: 'e1', quote_status: 'accepted', quote_invoiced: true, move_lock: 'steps' }); // nothing to do: no contact step under a rules lock
     expect(caption()).toHaveTextContent('Invoiced');
   });
 

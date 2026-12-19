@@ -2,6 +2,7 @@ import type { AitoProject } from '../../api/client';
 import { canCreateInvoice } from './canCreateInvoice';
 import { canMarkDone } from './canMarkDone';
 import { offersQuoteAction } from './quoteOffers';
+import { needsClientContact } from '../../utils/aitoBoard';
 
 /** Whether the expanded card's footer renders any action, decided by the
  *  same predicates its three actions use to render themselves away:
@@ -12,7 +13,12 @@ export function footerHasAction(project: AitoProject, canUpdate: boolean): boole
   // Every other footer action answers 404 on a trashed card: Restore is the one it has.
   if (project.status === 'deleted') return canUpdate;
   if (!canUpdate) return false;
-  return canMarkDone(project) || canCreateInvoice(project) || offersQuoteAction(project.quote_status);
+  return (
+    canMarkDone(project) ||
+    canCreateInvoice(project) ||
+    offersQuoteAction(project.quote_status) ||
+    (needsClientContact(project) && project.move_lock === null)
+  );
 }
 
 /** The quiet caption an empty footer shows instead, most specific first:
