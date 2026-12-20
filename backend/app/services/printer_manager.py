@@ -409,6 +409,17 @@ def supports_drying_while_printing(model: str | None, firmware: str | None) -> b
     return bool(firmware and firmware >= _DRY_WHILE_PRINTING_MIN_FIRMWARE[model_upper])
 
 
+# Powered through the printer, these refuse to begin a print while an AMS is
+# drying unless the AMS has its own power adapter (Bambu wiki, AMS drying
+# guide) -- and no telemetry says whether one is fitted.
+_DRYING_BLOCKS_PRINT_START = frozenset({"X2D", "N6", "P2S", "N7"})
+
+
+def drying_blocks_print_start(model: str | None) -> bool:
+    """True when this model cannot start a print while an AMS dries on its power."""
+    return model is not None and _normalize_model(model) in _DRYING_BLOCKS_PRINT_START
+
+
 class PrinterInfo:
     """Basic printer info for callbacks."""
 

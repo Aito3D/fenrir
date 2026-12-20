@@ -99,6 +99,7 @@ from backend.app.services.notification_service import notification_service
 from backend.app.services.plate_changer import is_count_pending, is_count_unknown
 from backend.app.services.print_cost_estimate import estimate_queue_source_cost
 from backend.app.services.printer_manager import (
+    drying_blocks_print_start,
     printer_manager,
     printer_tray_layout,
     supports_airduct,
@@ -3851,10 +3852,7 @@ class PrintScheduler:
                     # contested library row -- is another way to lose a cycle
                     # for a print that never happens, which is why this waits
                     # until the decision is actually made.
-                    if self._drying_in_progress.get(
-                        item.printer_id
-                    ) and not await self._drying_may_continue_through_print(db, item.printer_id):
-                        await self._stop_drying(item.printer_id)
+                    await self._stop_drying_for_print(db, item.printer_id)
 
                     # Queue the dispatch instead of running it here — see
                     # _dispatch_selected(). busy_printers still gets the printer
@@ -4339,10 +4337,7 @@ class PrintScheduler:
 
                         # As for a pinned job: drying stops once the print is
                         # decided, unless it may run through it.
-                        if self._drying_in_progress.get(
-                            printer_id
-                        ) and not await self._drying_may_continue_through_print(db, printer_id):
-                            await self._stop_drying(printer_id)
+                        await self._stop_drying_for_print(db, printer_id)
 
                         _claim_library_row(item)
                         dispatch_ids.append(item.id)
@@ -9066,7 +9061,13 @@ class PrintScheduler:
             # printing, had its drying temperature capped by the mid-print
             # spool protection, and was logged as (mid-print) while idle.
             is_printing = state.state in _ACTIVE_PRINT_STATES
-            mid_print = is_printing and print_drying_enabled and supports_drying_while_printing(model, firmware)
+            mid_print = (
+                is_printing
+                and print_drying_enabled
+                and supports_drying_while_printing(model, firmware)
+                # Re-arming here would undo the stop the dispatch just made.
+                and not drying_blocks_print_start(model)
+            )
 
             # A printer whose print is running or imminent is left alone unless
             # it can dry through it. `dispatching_printers` is deliberately the
@@ -9698,7 +9699,22 @@ class PrintScheduler:
             status.firmware_version if status else None,
         )
 
-    async def _stop_drying(self, printer_id: int):
+    async def _stop_drying_for_print(self, db: AsyncSession, printer_id: int) -> None:
+        """Clear the drying that stands in the way of a print about to be sent.
+
+        Where drying blocks the start itself, every cycle goes -- one begun by
+        hand and never-auto-stop mode included: the printer refuses the job
+        otherwise, and it failed after three uploads. Elsewhere only a cycle
+        Fenrir armed stops, and only if it cannot run through the print.
+        """
+        if drying_blocks_print_start(printer_manager.get_model(printer_id)):
+            await self._stop_drying(printer_id, every_unit=True)
+        elif self._drying_in_progress.get(printer_id) and not await self._drying_may_continue_through_print(
+            db, printer_id
+        ):
+            await self._stop_drying(printer_id)
+
+    async def _stop_drying(self, printer_id: int, every_unit: bool = False):
         """Stop drying cycles Fenrir armed on a printer (print takes priority).
 
         Scoped to units whose ``_auto_dry_units`` entry is ``running`` (a cycle
@@ -9720,7 +9736,7 @@ class PrintScheduler:
             dry_time = int(ams_data.get("dry_time") or 0)
             if dry_time > 0:
                 ams_id = int(ams_data.get("id", 0))
-                if not (self._auto_dry_units.get((printer_id, ams_id)) or {}).get("running"):
+                if not every_unit and not (self._auto_dry_units.get((printer_id, ams_id)) or {}).get("running"):
                     logger.debug(
                         "Auto-drying: leaving printer %d AMS %d alone — not a cycle Fenrir started",
                         printer_id,

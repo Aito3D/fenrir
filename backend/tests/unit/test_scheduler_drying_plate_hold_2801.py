@@ -211,3 +211,38 @@ async def test_capable_hardware_keeps_drying_through_the_print(queue_db):
         await _run(queue_db, scheduler, idle=True, stop_drying=stop)
 
     stop.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_printer_that_refuses_to_start_while_drying_has_every_cycle_stopped(queue_db):
+    """An X2D powers its AMS itself and refuses the print while it dries: the
+    cycle goes at dispatch, whoever began it and whatever never-auto-stop says."""
+    await _add_item(queue_db)
+    scheduler = PrintScheduler()  # no _drying_in_progress entry: a cycle begun by hand
+    stop = AsyncMock()
+
+    with (
+        patch.object(
+            scheduler, "_get_bool_setting", AsyncMock(side_effect=lambda _db, key, **_: key != "queue_drying_block")
+        ),
+        patch("backend.app.services.print_scheduler.printer_manager.get_model", MagicMock(return_value="X2D")),
+    ):
+        await _run(queue_db, scheduler, idle=True, stop_drying=stop)
+
+    stop.assert_awaited_once_with(1, every_unit=True)
+
+
+@pytest.mark.asyncio
+async def test_every_unit_stop_reaches_a_cycle_fenrir_did_not_arm():
+    scheduler = PrintScheduler()
+    status = SimpleNamespace(raw_data={"ams": [{"id": 0, "dry_time": 300}, {"id": 1, "dry_time": 0}]})
+    send = MagicMock()
+    with (
+        patch("backend.app.services.print_scheduler.printer_manager.get_status", MagicMock(return_value=status)),
+        patch("backend.app.services.print_scheduler.printer_manager.send_drying_command", send),
+    ):
+        await scheduler._stop_drying(7)
+        send.assert_not_called()
+        await scheduler._stop_drying(7, every_unit=True)
+
+    send.assert_called_once_with(7, 0, 0, 0, mode=0)
