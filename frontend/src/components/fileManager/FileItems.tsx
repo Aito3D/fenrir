@@ -326,7 +326,11 @@ export const FileCard = memo(function FileCard({ file, isSelected, isHighlighted
                 <span className="truncate">{file.sliced_for_model}</span>
               </>
             )}
-            {file.sliced_for_model && file.filament_type && <span className="text-bambu-gray/50">·</span>}
+            {file.sliced_for_model && file.nozzle_diameter && <span className="text-bambu-gray/50">·</span>}
+            {file.nozzle_diameter && (
+              <span className="flex-shrink-0" title={t('filamentProfiles.nozzleSize')}>{`Ø${file.nozzle_diameter}`}</span>
+            )}
+            {(file.sliced_for_model || file.nozzle_diameter) && file.filament_type && <span className="text-bambu-gray/50">·</span>}
             {file.filament_type && <span className="truncate" title={file.filament_type}>{file.filament_type}</span>}
           </div>
         )}
