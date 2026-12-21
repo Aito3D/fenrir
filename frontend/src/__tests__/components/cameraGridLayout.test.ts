@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeWallFit, stabilizeEtaOrder } from '../../components/cameraGridLayout';
+import { computeWallFit, isWallSmall, stabilizeEtaOrder } from '../../components/cameraGridLayout';
 
 describe('computeWallFit', () => {
   it('returns null for degenerate inputs', () => {
@@ -80,5 +80,44 @@ describe('stabilizeEtaOrder', () => {
 
   it('drops printers that left the active tier', () => {
     expect(ids(stabilizeEtaOrder([p(2, 30)], [1, 2]))).toEqual([2]);
+  });
+});
+
+describe('isWallSmall', () => {
+  const base = { connected: true, state: 'IDLE', plateCleared: true, hasQueuedJobs: false };
+  it('keeps full size only for tiles that need a look', () => {
+    expect(isWallSmall({ ...base, state: 'RUNNING' })).toBe(false);
+    expect(isWallSmall({ ...base, state: 'PAUSE' })).toBe(false);
+    expect(isWallSmall({ ...base, state: 'FAILED' })).toBe(false);
+    expect(isWallSmall({ ...base, state: 'FINISH' })).toBe(false); // pickup ready
+  });
+  it('shrinks idle, offline, maintenance and cleared finished tiles', () => {
+    expect(isWallSmall(base)).toBe(true);
+    expect(isWallSmall({ ...base, connected: false, state: 'RUNNING' })).toBe(true);
+    expect(isWallSmall({ ...base, maintenance: true, state: 'RUNNING' })).toBe(true);
+    expect(isWallSmall({ ...base, state: 'FINISH', hasQueuedJobs: true })).toBe(true);
+  });
+});
+
+describe('computeWallFit with half-size tiles', () => {
+  it('keeps one cell per tile when nothing is small', () => {
+    expect(computeWallFit({ count: 20, width: 1990, height: 1010, gap: 8 })!.scale).toBe(1);
+  });
+
+  it('30 printers, 8 printing, on a 1920x1060 TV: printing tiles beat the all-same-size wall', () => {
+    const uniform = computeWallFit({ count: 30, width: 1920, height: 1060, gap: 8 })!;
+    const mixed = computeWallFit({ count: 30, small: 22, width: 1920, height: 1060, gap: 8 })!;
+    expect(mixed.scale).toBe(2);
+    // A printing tile spans 2 cells plus the gap between them.
+    expect(mixed.tileWidth * 2 + 8).toBeGreaterThan(uniform.tileWidth);
+    // Every cell row fits the height.
+    const slots = 22 + 8 * 4;
+    const rows = Math.ceil(slots / mixed.cols);
+    expect(rows * (mixed.tileWidth * 9) / 16 + (rows - 1) * 8).toBeLessThanOrEqual(1060);
+  });
+
+  it('needs room for a 4x4 spotlight', () => {
+    const fit = computeWallFit({ count: 6, spotlights: 1, small: 5, width: 1000, height: 50000, gap: 8 })!;
+    expect(fit.cols).toBeGreaterThanOrEqual(4);
   });
 });

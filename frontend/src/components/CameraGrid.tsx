@@ -15,7 +15,7 @@ import { useFlipReorder } from '../hooks/useFlipReorder';
 import { useIdleHide } from '../hooks/useIdleHide';
 import { useStaggeredEntrance } from '../hooks/useStaggeredEntrance';
 import type { GridLayout } from './cameraGridLayout';
-import { GRID_LAYOUT_COLS, GRID_STREAM_MAX_PRINTERS, computeWallFit, stabilizeEtaOrder } from './cameraGridLayout';
+import { GRID_LAYOUT_COLS, GRID_STREAM_MAX_PRINTERS, WALL_SPAN_CLASS, computeWallFit, isWallSmall, stabilizeEtaOrder } from './cameraGridLayout';
 import { CameraGridCard } from './cameraGrid/CameraGridCard';
 import type { GridCardHandlers } from './cameraGrid/CameraGridCard';
 import { WebRTCGridCard } from './cameraGrid/WebRTCGridCard';
@@ -445,10 +445,22 @@ export function CameraGrid({
       window.removeEventListener('resize', measure);
     };
   }, [fullscreen]);
-  // Include paused ids: a pause flips the tile to 2×2, which reflows the wall
-  // and must animate even when the tile's slot order is unchanged.
+  // Paused prints auto-expand to 2x2 exactly like a manual spotlight (see the
+  // `spotlighted` prop below) — count them all so the fit accounts for the span.
+  const isSpotlit = (p: GridPrinter) => spotlightId === p.id || p.state === 'PAUSE';
+  const spotlightCount = gridPrinters.filter(isSpotlit).length;
+  // Fullscreen wall only: tiles with nothing to watch shrink to half size.
+  const smallIds = new Set(
+    fullscreen
+      ? gridPrinters
+          .filter(p => !isSpotlit(p) && isWallSmall({ ...p, hasQueuedJobs: printersWithQueue.has(p.id) }))
+          .map(p => p.id)
+      : [],
+  );
+  // Include paused and half-size ids: a pause or a shrink resizes the tile,
+  // which reflows the wall and must animate even when the slot order is unchanged.
   const pausedKey = gridPrinters.filter(p => p.state === 'PAUSE').map(p => p.id).join(',');
-  const orderKey = `${gridPrinters.map(p => p.id).join(',')}|${spotlightId ?? ''}|${pausedKey}`;
+  const orderKey = `${gridPrinters.map(p => p.id).join(',')}|${spotlightId ?? ''}|${pausedKey}|${[...smallIds].join(',')}`;
   useFlipReorder(gridRef, orderKey);
 
   // Staggered entrance — tiles cascade in one after another when the wall
@@ -473,13 +485,11 @@ export function CameraGrid({
 
   const gapClass = layout === 'compact' ? 'gap-2' : 'gap-4';
   const gapPx = layout === 'compact' ? 8 : 16;
-  // Paused prints auto-expand to 2x2 exactly like a manual spotlight (see the
-  // `spotlighted` prop below) — count them all so the fit accounts for the span.
-  const spotlightCount = gridPrinters.filter(p => spotlightId === p.id || p.state === 'PAUSE').length;
   const wallFit = fullscreen && wallBox
     ? computeWallFit({
         count: gridPrinters.length,
         spotlights: spotlightCount,
+        small: smallIds.size,
         width: wallBox.width,
         height: wallBox.height,
         gap: gapPx,
@@ -502,7 +512,7 @@ export function CameraGrid({
       )}
       <div
         ref={gridRef}
-        className={`grid ${gapClass} ${wallFit ? 'justify-center' : GRID_LAYOUT_COLS[layout]}`}
+        className={`grid ${gapClass} ${wallFit ? `justify-center ${wallFit.scale === 2 ? 'grid-flow-row-dense' : ''}` : GRID_LAYOUT_COLS[layout]}`}
         style={wallFit ? { gridTemplateColumns: `repeat(${wallFit.cols}, ${wallFit.tileWidth}px)` } : undefined}
       >
         {/* One interleaved list in triage order — each tile picks its stream type
@@ -532,7 +542,10 @@ export function CameraGrid({
             hasQueuedJobs: printersWithQueue.has(p.id),
             // Paused prints auto-expand to a 2×2 tile so a stalled job is
             // impossible to miss on the wall — same span as a manual spotlight.
-            spotlighted: spotlightId === p.id || p.state === 'PAUSE',
+            spotlighted: isSpotlit(p),
+            wallSpanClass: wallFit?.scale === 2
+              ? WALL_SPAN_CLASS[isSpotlit(p) ? 'spotlight' : smallIds.has(p.id) ? 'small' : 'normal']
+              : undefined,
             handlers,
           };
           return cameraEngine === 'go2rtc' && p.supports_rtsp ? (

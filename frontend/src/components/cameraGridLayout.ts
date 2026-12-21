@@ -85,8 +85,39 @@ const TILE_ASPECT = 16 / 9;
 
 export interface WallFit {
   cols: number;
-  /** Tile width in px; the grid centers columns of exactly this width. */
+  /** Column width in px; the grid centers columns of exactly this width. */
   tileWidth: number;
+  /**
+   * Grid cells per tile side: 1 = every tile is one cell; 2 = idle tiles are
+   * one cell and the rest span 2×2 (spotlights 4×4), see WALL_SPAN_CLASS.
+   */
+  scale: 1 | 2;
+}
+
+/** Span of a fullscreen-wall tile, indexed by its size, when the fit's scale is 2. */
+export const WALL_SPAN_CLASS = {
+  small: '',
+  normal: 'col-span-2 row-span-2',
+  spotlight: 'col-span-4 row-span-4',
+} as const;
+
+/**
+ * Whether a tile is shown half-size on the fullscreen wall: nothing on it
+ * needs a look (offline, maintenance, idle, a finished plate already
+ * cleared). Printing, paused, failed and pickup-ready tiles keep full size.
+ */
+export function isWallSmall(opts: {
+  connected: boolean;
+  maintenance?: boolean;
+  state: string | null;
+  plateCleared: boolean;
+  hasQueuedJobs: boolean;
+}): boolean {
+  if (!opts.connected || opts.maintenance) return true;
+  if (opts.state === 'RUNNING' || opts.state === 'PAUSE' || opts.state === 'FAILED') return false;
+  // Same pickup-ready test as gridCardHighlightClass's blinking blue border.
+  if (opts.state === 'FINISH' && !(opts.hasQueuedJobs && opts.plateCleared)) return false;
+  return true;
 }
 
 /**
@@ -103,20 +134,28 @@ export interface WallFit {
  * Spotlighted tiles span 2×2, so each consumes 4 grid slots and forces at
  * least 2 columns. Row math treats those slots as if they were laid out
  * contiguously — close enough for sizing, exact when there are none.
+ *
+ * `small` tiles (not spotlighted, see isWallSmall) switch the wall to a
+ * half-size cell grid: they take one cell, every other tile 2×2, a
+ * spotlight 4×4. Without any, the grid keeps one cell per tile.
  */
 export function computeWallFit(opts: {
   count: number;
   spotlights?: number;
+  small?: number;
   width: number;
   height: number;
   gap: number;
 }): WallFit | null {
   const { count, width, height, gap } = opts;
   const spotlights = Math.min(opts.spotlights ?? 0, count);
+  const small = Math.min(opts.small ?? 0, count - spotlights);
   if (count <= 0 || width <= 0 || height <= 0) return null;
 
-  const slots = count + spotlights * 3;
-  const minCols = spotlights > 0 ? 2 : 1;
+  const scale: 1 | 2 = small > 0 ? 2 : 1;
+  const normal = count - spotlights - small;
+  const slots = small + normal * scale * scale + spotlights * 4 * scale * scale;
+  const minCols = spotlights > 0 ? 2 * scale : normal > 0 ? scale : 1;
   let best: WallFit | null = null;
   for (let cols = minCols; cols <= slots; cols++) {
     const rows = Math.ceil(slots / cols);
@@ -124,7 +163,7 @@ export function computeWallFit(opts: {
     const heightCap = ((height - gap * (rows - 1)) / rows) * TILE_ASPECT;
     const tileWidth = Math.floor(Math.min(widthCap, heightCap));
     if (tileWidth <= 0) continue;
-    if (!best || tileWidth > best.tileWidth) best = { cols, tileWidth };
+    if (!best || tileWidth > best.tileWidth) best = { cols, tileWidth, scale };
   }
   return best;
 }

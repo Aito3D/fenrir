@@ -106,6 +106,8 @@ export interface GridCardBaseProps {
   dismissedErrorDesc?: string;
   /** This tile is the wall's spotlight — spans 2×2 in the grid. */
   spotlighted?: boolean;
+  /** Fullscreen wall on the half-size cell grid: this tile's span, replacing the spotlight span. */
+  wallSpanClass?: string;
   handlers: GridCardHandlers;
 }
 
@@ -181,6 +183,7 @@ export const CameraGridCard = memo(function CameraGridCard({
   hasQueuedJobs,
   dismissedErrorDesc,
   spotlighted,
+  wallSpanClass,
   handlers,
 }: CameraGridCardProps) {
   const { t } = useTranslation();
@@ -249,7 +252,7 @@ export const CameraGridCard = memo(function CameraGridCard({
   );
 
   // Spotlight span — breakpoint-gated per layout, see SPOTLIGHT_SPAN_CLASS.
-  const spotlightClass = spotlighted ? SPOTLIGHT_SPAN_CLASS[layout] : '';
+  const spotlightClass = wallSpanClass ?? (spotlighted ? SPOTLIGHT_SPAN_CLASS[layout] : '');
 
   return (
     <Card
