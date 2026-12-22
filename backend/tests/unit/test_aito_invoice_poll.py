@@ -309,6 +309,8 @@ async def test_two_invoices_for_one_card_in_one_pass_are_processed_newest_first(
     invoices naming one not-yet-billed card, the NEWEST is the one linked to
     the estimate and announced; the OLDEST, processed last, leaves its
     figures in the card's cache."""
+    # Seeded: the first-run window reaches back 90 days from today, past these fixed dates.
+    await set_setting(db_session, POLL_SINCE_SETTING, "2026-09-01T00:00:00+0000")
     project = await _project(db_session, quote_id="EST1")
     pid = project.id
     older = _row(
@@ -413,6 +415,8 @@ async def test_first_run_seeds_a_backfill_window(db_session, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_watermark_advances_with_an_overlap(db_session, monkeypatch):
+    # Seeded: the first-run window reaches back 90 days from today, past these fixed dates.
+    await set_setting(db_session, POLL_SINCE_SETTING, "2026-09-01T00:00:00+0000")
     project = await _project(db_session)
     pid = project.id
     newest = "2026-09-21T09:18:07-1000"
@@ -598,6 +602,8 @@ async def test_one_failed_invoice_does_not_cost_the_pass(db_session, monkeypatch
 async def test_the_watermark_never_advances_past_a_failed_invoice(db_session, monkeypatch):
     """Otherwise the per-invoice recovery above is a lie: the failing row
     would fall out of the next window and never be retried."""
+    # Seeded: the first-run window reaches back 90 days from today, past these fixed dates.
+    await set_setting(db_session, POLL_SINCE_SETTING, "2026-09-01T00:00:00+0000")
     first = await _project(db_session)
     second = await _project(db_session, quote_id="EST2")
     first_id, second_id = first.id, second.id
@@ -673,6 +679,8 @@ async def test_a_poison_invoice_stops_holding_the_watermark_after_three_passes(d
     with the window pinned at its timestamp — which then grows by
     OVERLAP_SECONDS a tick until the poll is re-listing months of the org.
     Three failures and it counts as seen instead."""
+    # Seeded: the first-run window reaches back 90 days from today, past these fixed dates.
+    await set_setting(db_session, POLL_SINCE_SETTING, "2026-09-01T00:00:00+0000")
     first = await _project(db_session)
     second = await _project(db_session, quote_id="EST2")
     first_id, second_id = first.id, second.id
