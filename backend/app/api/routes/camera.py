@@ -73,9 +73,11 @@ from backend.app.services.camera import (
     resolve_camera_quality,
     rtsp_socket_timeout_flag,
     test_camera_connection,
+    wait_for_inflight_capture,
 )
 from backend.app.services.camera_light import camera_light
 from backend.app.services.camera_own_view import print_changes
+from backend.app.services.camera_profiles import get_camera_profile
 from backend.app.services.go2rtc import go2rtc_service
 from backend.app.utils.ffmpeg_output import (
     FFMPEG_RTSP_LOGLEVEL,
@@ -86,6 +88,11 @@ from backend.app.utils.ffmpeg_output import (
 )
 
 logger = logging.getLogger(__name__)
+
+# How long a live stream about to connect waits for a one-shot capture of the
+# same camera, and a capture for a starting stream's first frame (#4063).
+_INFLIGHT_CAPTURE_WAIT = 15.0
+_LIVE_FRAME_WAIT = 10.0
 router = APIRouter(prefix="/printers", tags=["camera"])
 
 CAMERA_QUALITY_PRESETS = {
@@ -540,6 +547,34 @@ def live_frame_for_capture(printer_id: int) -> tuple[bool, bytes | None]:
     if not is_stream_active(printer_id):
         return False, None
     return True, _hub.get_last_frame(printer_id)
+
+
+def _builtin_stream_active(printer_id: int) -> bool:
+    """A live view of the printer's own camera (RTSP or chamber image) is running; not an external camera's."""
+    return (
+        _hub.is_active(printer_id)
+        or any(k.startswith(f"{printer_id}-") and not k.startswith(f"{printer_id}-ext-") for k in _state.active_streams)
+        or any(k.startswith(f"{printer_id}-") for k in _state.active_chamber_streams)
+    )
+
+
+async def wait_for_live_frame(printer_id: int, timeout: float = _LIVE_FRAME_WAIT) -> tuple[bool, bytes | None]:
+    """For a capture from the printer's own camera: ``(streaming, frame)`` of its live view (#4063).
+
+    A capture taken while that live view is starting would open a second
+    camera connection, and the view then gets no frames, so this waits up to
+    ``timeout`` s for its first frame. ``streaming`` True with no frame means
+    do not capture. ``(False, None)`` when no live view of the built-in camera
+    runs, an external camera's included: the caller captures as before.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        if not _builtin_stream_active(printer_id):
+            return False, None
+        frame = _hub.get_last_frame(printer_id)
+        if frame is not None or time.monotonic() >= deadline:
+            return True, frame
+        await asyncio.sleep(0.25)
 
 
 # Viewers of an external camera with no snapshot URL: its live view is then the
@@ -1859,6 +1894,15 @@ async def _rtsp_mjpeg_frames(
     # frame before "open", and ends on "redirected" or "ended" first.
     log_state: dict = {"decided": asyncio.Event()}
 
+    # A one-shot capture holding the camera leaves a session opened now
+    # without frames on a printer that allows one connection (#4063).
+    await wait_for_inflight_capture(ip_address, _INFLIGHT_CAPTURE_WAIT)
+    if disconnect_event and disconnect_event.is_set():
+        return
+    # Short until the first frame: a session that hangs at its start ends, and
+    # the hub restarts it, instead of leaving the view blank (#4063).
+    first_frame_timeout = min(read_timeout, get_camera_profile(model).rtsp_first_frame_timeout)
+
     # Acquire semaphore only for process creation — release before liveness sleep
     logger.debug("Waiting for RTSP semaphore (stream_id=%s)", stream_id)
     async with semaphore:
@@ -1943,7 +1987,8 @@ async def _rtsp_mjpeg_frames(
                 break
             try:
                 # Read chunk from ffmpeg — larger reads reduce syscalls
-                chunk = await asyncio.wait_for(process.stdout.read(65536), timeout=read_timeout)
+                chunk_timeout = first_frame_timeout if last_frame_crc is None else read_timeout
+                chunk = await asyncio.wait_for(process.stdout.read(65536), timeout=chunk_timeout)
 
                 if not chunk:
                     logger.warning("Camera stream ended (no more data)")

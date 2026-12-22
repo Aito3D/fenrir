@@ -58,6 +58,7 @@ export function useArchiveActions(archive: Archive, t: ArchiveTFunction, navigat
   // The part viewer (Model + Toolpath tabs) for this archive.
   const [viewerOpen, setViewerOpen] = useState(false);
   const source3mfInputRef = useRef<HTMLInputElement>(null);
+  const printFileInputRef = useRef<HTMLInputElement>(null);
   const f3dInputRef = useRef<HTMLInputElement>(null);
   const timelapseInputRef = useRef<HTMLInputElement>(null);
 
@@ -90,10 +91,24 @@ export function useArchiveActions(archive: Archive, t: ArchiveTFunction, navigat
     },
   });
 
+  // An archive recorded without its print file is completed from it (#4024).
+  const printFileAttachMutation = useMutation({
+    mutationFn: (file: File) => api.attachPrintFile(archive.id, file),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['archives'] });
+      showToast(t('archives.toast.printFileAttached'));
+    },
+    onError: (error: Error) => {
+      showToast(error.message || t('archives.toast.failedAttachPrintFile'), 'error');
+    },
+  });
+
   const source3mfUploadMutation = useMutation({
     mutationFn: (file: File) => api.uploadSource3mf(archive.id, file),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['archives'] });
+      // The Slice dialog decides from these whether there is a model to slice (#4065).
+      queryClient.invalidateQueries({ queryKey: ['sliceArchiveCapabilities'] });
       showToast(t('archives.toast.source3mfAttached', { filename: data.filename }));
     },
     onError: (error: Error) => {
@@ -105,6 +120,8 @@ export function useArchiveActions(archive: Archive, t: ArchiveTFunction, navigat
     mutationFn: () => api.deleteSource3mf(archive.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['archives'] });
+      // The Slice dialog decides from these whether there is a model to slice (#4065).
+      queryClient.invalidateQueries({ queryKey: ['sliceArchiveCapabilities'] });
       showToast(t('archives.toast.source3mfRemoved'));
     },
     onError: (error: Error) => {
@@ -261,6 +278,7 @@ export function useArchiveActions(archive: Archive, t: ArchiveTFunction, navigat
     viewerOpen,
     setViewerOpen,
     source3mfInputRef,
+    printFileInputRef,
     f3dInputRef,
     timelapseInputRef,
     duplicateSequence,
@@ -268,6 +286,7 @@ export function useArchiveActions(archive: Archive, t: ArchiveTFunction, navigat
     originalArchiveId,
     timelapseDeleteMutation,
     timelapseUploadMutation,
+    printFileAttachMutation,
     source3mfUploadMutation,
     source3mfDeleteMutation,
     f3dUploadMutation,

@@ -164,6 +164,11 @@ export const EVENT_FLAGS = {
     card: { label: 'notifications.pauseUpcomingLabel', desc: 'notifications.pauseUpcomingDescription', default: false },
     badge: { label: 'notifications.pauseUpcomingBadge', cls: 'bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400' },
   },
+  on_print_paused: {
+    modal: { default: false, label: 'notifications.printPausedLabel', desc: 'notifications.printPausedDescription' },
+    card: { label: 'notifications.printPausedLabel', desc: 'notifications.printPausedDescription', default: false },
+    badge: { label: 'notifications.printPausedBadge', cls: 'bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400' },
+  },
   on_app_message: {
     modal: { default: false, label: 'notifications.appMessages', desc: 'notifications.appMessagesDescription' },
     card: { label: 'notifications.appMessages', desc: 'notifications.appMessagesDescription', default: false },
@@ -221,7 +226,7 @@ export const MODAL_SECTIONS: { title: string; grid: string | null; keys: ModalFl
     keys: [
       'on_print_start', 'on_print_complete', 'on_print_failed', 'on_print_stopped', 'on_print_progress',
       'on_billing_charge_failed', 'on_plate_clear_required', 'on_plate_changer_empty', 'on_print_confirm_request', 'on_bed_cooled',
-      'on_first_layer_complete', 'on_print_pause_upcoming',
+      'on_first_layer_complete', 'on_print_pause_upcoming', 'on_print_paused',
     ],
   },
   {
@@ -242,7 +247,7 @@ export const MODAL_SECTIONS: { title: string; grid: string | null; keys: ModalFl
 export const MODAL_PRIORITY_KEYS: ModalFlagKey[] = [
   'on_print_start', 'on_print_complete', 'on_print_failed', 'on_print_stopped', 'on_print_progress',
   'on_billing_charge_failed', 'on_plate_clear_required', 'on_plate_changer_empty', 'on_print_confirm_request', 'on_ams_drying_complete', 'on_bed_cooled',
-  'on_first_layer_complete', 'on_print_pause_upcoming', 'on_printer_offline', 'on_printer_error',
+  'on_first_layer_complete', 'on_print_pause_upcoming', 'on_print_paused', 'on_printer_offline', 'on_printer_error',
   'on_ha_sensor_alert', 'on_location_ha_sensor_alert', 'on_ai_failure_detection', 'on_filament_low', 'on_filament_out_of_stock',
   'on_maintenance_due', 'on_stock_reorder_alert', 'on_stock_break_alert',
 ];
@@ -256,7 +261,7 @@ export const CARD_BADGES_AFTER_VERDICT: BadgeFlagKey[] = [
   'on_printer_offline', 'on_printer_error', 'on_ai_failure_detection', 'on_ha_sensor_alert',
   'on_location_ha_sensor_alert', 'on_filament_low', 'on_filament_out_of_stock', 'on_maintenance_due', 'on_ams_humidity_high',
   'on_ams_temperature_high', 'on_ams_drying_complete', 'on_ams_drying_suspended', 'on_ams_ht_humidity_high', 'on_ams_ht_temperature_high',
-  'on_bed_cooled', 'on_first_layer_complete', 'on_print_pause_upcoming', 'on_app_message',
+  'on_bed_cooled', 'on_first_layer_complete', 'on_print_pause_upcoming', 'on_print_paused', 'on_app_message',
   'on_print_missing_spool_assignment', 'on_stock_reorder_alert', 'on_stock_break_alert',
 ];
 
@@ -266,7 +271,7 @@ export const CARD_SECTIONS: { title: string; keys: EventFlagKey[] }[] = [
     title: 'notifications.printEvents',
     keys: [
       'on_print_start', 'on_plate_not_empty', 'on_print_complete', 'on_plate_clear_required', 'on_plate_changer_empty',
-      'on_print_confirm_request', 'on_bed_cooled', 'on_first_layer_complete', 'on_print_pause_upcoming',
+      'on_print_confirm_request', 'on_bed_cooled', 'on_first_layer_complete', 'on_print_pause_upcoming', 'on_print_paused',
       'on_print_missing_spool_assignment', 'on_aito_payment_received', 'on_print_failed', 'on_print_stopped',
       'on_billing_charge_failed', 'on_print_progress',
     ],

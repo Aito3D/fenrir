@@ -1826,6 +1826,7 @@ export interface AppSettings {
   save_thumbnails: boolean;
   capture_finish_photo: boolean;
   finish_photo_restore_plate: boolean;
+  delete_timelapse_from_printer?: boolean;
   default_filament_cost: number;
   currency: string;
   energy_cost_per_kwh: number;
@@ -1996,6 +1997,8 @@ export interface AppSettings {
   finance_budget_reset_timezone: string;
   // Plate-clear confirmation
   require_plate_clear: boolean;
+  // Switch on a printer waiting for plate confirmation for its own queue (#3345)
+  queue_wake_awaiting_plate_clear: boolean;
   // Shortest job first scheduling
   queue_shortest_first: boolean;
   // Offer the built-in inventory's colours in the print dialog's filament override (#3590).
@@ -2532,6 +2535,9 @@ export interface SliceRequest {
   // preset's own default_filament_colour, then the source plate's colour).
   filament_colours?: string[];
   plate?: number;
+  // With plate 0 on a multi-plate 3MF: one file per plate instead of one
+  // multi-plate file (#2818).
+  one_file_per_plate?: boolean;
   export_3mf?: boolean;
   // Build-plate override (#1337). When omitted, the slicer uses the process
   // preset's curr_bed_type as-is. A name from BambuStudio / OrcaSlicer's
@@ -2833,6 +2839,9 @@ export interface SliceResponse {
    * slice. Surfaced to the user — a file filed somewhere they aren't looking
    * with no signal is what made #2810 invisible from the UI. */
   external_write_fallback?: string | null;
+  /** Every file the slice made, in plate order, when it made one per plate
+   * (#2818); the fields above describe the first of them. */
+  library_file_ids?: number[] | null;
 }
 
 export interface SliceArchiveResponse {
@@ -2842,6 +2851,8 @@ export interface SliceArchiveResponse {
   filament_used_g: number;
   filament_used_mm: number;
   used_embedded_settings: boolean;
+  /** As library_file_ids: every archive made, one per plate. */
+  archive_ids?: number[] | null;
 }
 
 // Background slice-job lifecycle. POST /slice returns 202 + this shape;
@@ -3469,6 +3480,7 @@ export interface PrintQueueItem {
   aito_task_id?: number | null;
   printer_id: number | null;  // null = unassigned
   target_model: string | null;  // Target printer model for model-based assignment
+  extra_target_models?: string[];  // More models it may also run on, same G-code family (#2590)
   target_location: string | null;  // Target location filter for model-based assignment
   required_filament_types: string[] | null;  // Required filament types for model-based assignment
   waiting_reason: string | null;  // Why this job hasn't started yet (empty once it can)
@@ -3500,6 +3512,8 @@ export interface PrintQueueItem {
   archive_id: number | null;
   library_file_id: number | null;
   cost_center_id: number | null;
+  // The center's name, readable by anyone who may see the item (#4026)
+  cost_center_name?: string | null;
   estimated_cost: number | null;
   position: number;
   scheduled_time: string | null;
@@ -3681,6 +3695,7 @@ export interface PrintQueueItemCreate {
   aito_task_id?: number | null;  // Fenrir: the order task a revision-file print is for (null = internal/test)
   printer_id?: number | null;  // null = unassigned
   target_model?: string | null;  // Target printer model (mutually exclusive with printer_id)
+  extra_target_models?: string[] | null;  // More models it may also run on (#2590); [] clears
   target_location?: string | null;  // Target location filter (only used with target_model)
   filament_overrides?: Array<{ slot_id: number; type: string; color: string; color_name?: string; tray_info_idx?: string; force_color_match?: boolean }> | null;
   archive_id?: number | null;
@@ -3785,6 +3800,7 @@ export interface PrintQueueItemUpdate {
   // A deliberate filament substitution in the mapping (#2799); see PrintModal.
   skip_filament_check?: boolean;
   target_model?: string | null;  // Target printer model (mutually exclusive with printer_id)
+  extra_target_models?: string[] | null;  // More models it may also run on (#2590); [] clears
   target_location?: string | null;  // Target location filter (only used with target_model)
   filament_overrides?: Array<{ slot_id: number; type: string; color: string; color_name?: string; tray_info_idx?: string; force_color_match?: boolean }> | null;
   position?: number;
@@ -4027,6 +4043,7 @@ export interface NotificationProvider {
   // First layer complete
   on_first_layer_complete: boolean;
   on_print_pause_upcoming: boolean;
+  on_print_paused: boolean;
   on_app_message: boolean;
   // Inventory stock alerts
   on_stock_reorder_alert: boolean;
@@ -4103,6 +4120,7 @@ export interface NotificationProviderCreate {
   // First layer complete
   on_first_layer_complete?: boolean;
   on_print_pause_upcoming?: boolean;
+  on_print_paused?: boolean;
   on_app_message?: boolean;
   // Inventory stock alerts
   on_stock_reorder_alert?: boolean;
@@ -4172,6 +4190,7 @@ export interface NotificationProviderUpdate {
   // First layer complete
   on_first_layer_complete?: boolean;
   on_print_pause_upcoming?: boolean;
+  on_print_paused?: boolean;
   on_app_message?: boolean;
   // Inventory stock alerts
   on_stock_reorder_alert?: boolean;
@@ -4695,6 +4714,8 @@ export type SpoolLabelTemplate =
   | 'ams_holder_75x55'
   | 'box_40x30'
   | 'box_62x29'
+  | 'dymo_11352'
+  | 'dymo_99012'
   | 'avery_5160'
   | 'avery_l7160';
 
@@ -8884,6 +8905,24 @@ export const api = {
   getSourceSlicerDownloadUrl: (archiveId: number, token: string, filename: string) => {
     const safe = filename.replace(/[/\\?#]/g, '_');
     return `${API_BASE}/archives/${archiveId}/source-dl/${token}/${encodeURIComponent(safe.endsWith('.3mf') ? safe : safe + '.3mf')}`;
+  },
+  attachPrintFile: async (archiveId: number, file: File): Promise<{ status: string; print_name: string | null; plate_id: number | null }> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const headers: Record<string, string> = {};
+    if (authToken) {
+      headers['Authorization'] = `Bearer ${authToken}`;
+    }
+    const response = await fetch(`${API_BASE}/archives/${archiveId}/print-file`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.detail || `HTTP ${response.status}`);
+    }
+    return response.json();
   },
   uploadSource3mf: async (archiveId: number, file: File): Promise<{ status: string; filename: string }> => {
     const formData = new FormData();

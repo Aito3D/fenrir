@@ -87,6 +87,7 @@ export function buildArchiveMenuSections({
     setShowDeleteTimelapseConfirm,
     source3mfInputRef,
     setShowDeleteSource3mfConfirm,
+    printFileInputRef,
     f3dInputRef,
     setShowDeleteF3dConfirm,
     setShowQRCode,
@@ -222,6 +223,15 @@ export function buildArchiveMenuSections({
       title: !canModify('archives', 'update', archive.created_by_id) ? t('archives.permission.noUpdateArchives') : undefined,
     }] : []),
     { label: '', divider: true, onClick: () => {} },
+    ...(!archive.file_path ? [{
+      label: t('archives.menu.attachPrintFile'),
+      icon: <Upload className="w-4 h-4" />,
+      onClick: () => printFileInputRef.current?.click(),
+      disabled: !canModify('archives', 'update', archive.created_by_id),
+      title: !canModify('archives', 'update', archive.created_by_id)
+        ? t('archives.permission.noUploadFiles')
+        : t('archives.menu.attachPrintFileHint'),
+    }] : []),
     {
       label: archive.source_3mf_path ? t('archives.menu.downloadSource3mf') : t('archives.menu.uploadSource3mf'),
       icon: <FileCode className="w-4 h-4" />,

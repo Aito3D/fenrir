@@ -976,6 +976,44 @@ describe('SliceModal', () => {
     expect(mockApi.sliceArchive.mock.calls[0][1]).toMatchObject({ auto_orient: true, auto_arrange: true });
   });
 
+  it('refuses an archive whose print file has no model and no source (#4065)', async () => {
+    mockApi.getArchiveCapabilities.mockResolvedValue({
+      has_model: false,
+      has_gcode: true,
+      has_source: false,
+      build_volume: { x: 256, y: 256, z: 256 },
+      filament_colors: [],
+    });
+    renderWithTracker({
+      source: { kind: 'archive', id: 86, filename: 'printed.gcode.3mf' },
+      onClose: vi.fn(),
+    });
+
+    await screen.findByText(/This archive has only the printed file, and it has no 3D model/);
+    // Everything else the button waits for is ready: only the missing model holds it.
+    await waitFor(() => expect(mockApi.getArchiveFilamentRequirements).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole('button', { name: /^Slice$/ })).toBeDisabled();
+    expect(mockApi.sliceArchive).not.toHaveBeenCalled();
+  });
+
+  it('does not refuse an archive whose print file kept its model', async () => {
+    mockApi.getArchiveCapabilities.mockResolvedValue({
+      has_model: true,
+      has_gcode: true,
+      has_source: false,
+      build_volume: { x: 256, y: 256, z: 256 },
+      filament_colors: [],
+    });
+    renderWithTracker({
+      source: { kind: 'archive', id: 86, filename: 'printed.gcode.3mf' },
+      onClose: vi.fn(),
+    });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Slice$/ })).toBeEnabled());
+    expect(screen.queryByText(/This archive has only the printed file/)).toBeNull();
+  });
+
   it('locks movement for a forced cross-nozzle-class arrange without changing the request checkbox', async () => {
     mockApi.getSlicerPresets.mockResolvedValue(makeUnified({
       standard: {
@@ -1510,6 +1548,85 @@ describe('SliceModal', () => {
     // ``plate=0`` is the BS CLI's all-plates sentinel — one slice call,
     // one output 3MF with every plate's gcode inside, one archive.
     expect((body as { plate?: number }).plate).toBe(0);
+  });
+
+  describe('one file per plate (#2818)', () => {
+    async function openSliceAll() {
+      mockApi.getLibraryFilePlates.mockResolvedValue(makeMultiPlateLibraryResponse());
+      mockApi.sliceLibraryFile.mockResolvedValue({
+        job_id: 42,
+        status: 'pending',
+        status_url: '/api/v1/slice-jobs/42',
+      });
+      renderWithTracker({
+        source: { kind: 'libraryFile', id: 100, filename: 'Multi.3mf' },
+        onClose: vi.fn(),
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: /Plate 1.*Cube/ }));
+      await waitFor(() => expect(screen.getByText('My Custom X1C')).toBeDefined());
+      return user;
+    }
+
+    it('is only offered once "Slice all plates" is ticked', async () => {
+      const user = await openSliceAll();
+
+      expect(screen.queryByRole('checkbox', { name: /One file per plate/i })).toBeNull();
+      await user.click(await screen.findByRole('checkbox', { name: /Slice all 2 plates/i }));
+
+      expect(screen.getByRole('checkbox', { name: /One file per plate/i })).toBeDefined();
+    });
+
+    it('sends plate=0 with one_file_per_plate when ticked', async () => {
+      const user = await openSliceAll();
+
+      await user.click(await screen.findByRole('checkbox', { name: /Slice all 2 plates/i }));
+      await user.click(screen.getByRole('checkbox', { name: /One file per plate/i }));
+      await user.click(screen.getByRole('button', { name: /Slice 2 plates as separate files/i }));
+
+      await waitFor(() => expect(mockApi.sliceLibraryFile).toHaveBeenCalledTimes(1));
+      const [, body] = mockApi.sliceLibraryFile.mock.calls[0];
+      expect(body).toEqual(expect.objectContaining({ plate: 0, one_file_per_plate: true }));
+    });
+
+    it('leaves the field out when not ticked', async () => {
+      const user = await openSliceAll();
+
+      await user.click(await screen.findByRole('checkbox', { name: /Slice all 2 plates/i }));
+      await user.click(screen.getByRole('button', { name: /Slice all 2 plates/i }));
+
+      await waitFor(() => expect(mockApi.sliceLibraryFile).toHaveBeenCalledTimes(1));
+      const [, body] = mockApi.sliceLibraryFile.mock.calls[0];
+      expect((body as { plate?: number }).plate).toBe(0);
+      expect(body).not.toHaveProperty('one_file_per_plate');
+    });
+
+    it('leaves the flag out of the orientation preview, which never splits by plate', async () => {
+      // Ticking the box must not key a second, identical preview slice.
+      const user = await openSliceAll();
+
+      await user.click(await screen.findByRole('checkbox', { name: /Slice all 2 plates/i }));
+      await user.click(screen.getByRole('checkbox', { name: /One file per plate/i }));
+      const autoArrange = screen.getByRole('checkbox', { name: /Auto-arrange/ });
+      if (!(autoArrange as HTMLInputElement).checked) await user.click(autoArrange);
+      await expandOrientationEditor();
+
+      await waitFor(() => expect(orientationMock.getPreviewRequest!()).toMatchObject({ plate: 0 }));
+      expect(orientationMock.getPreviewRequest!()).not.toHaveProperty('one_file_per_plate');
+    });
+
+    it('is not sent for a single plate, whatever was ticked before', async () => {
+      const user = await openSliceAll();
+
+      await user.click(await screen.findByRole('checkbox', { name: /Slice all 2 plates/i }));
+      await user.click(screen.getByRole('checkbox', { name: /One file per plate/i }));
+      await user.click(screen.getByRole('checkbox', { name: /Slice all 2 plates/i }));
+      await user.click(screen.getByRole('button', { name: /^Slice$/ }));
+
+      await waitFor(() => expect(mockApi.sliceLibraryFile).toHaveBeenCalledTimes(1));
+      const [, body] = mockApi.sliceLibraryFile.mock.calls[0];
+      expect(body).not.toHaveProperty('one_file_per_plate');
+    });
   });
 
   it('"Slice all plates" toggle is hidden for single-plate sources', async () => {

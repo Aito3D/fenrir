@@ -129,6 +129,8 @@ def _provider_to_dict(provider: NotificationProvider) -> dict:
         "telegram_verdict_mode": provider.telegram_verdict_mode or "buttons",
         # NULL on rows from before these columns existed: read as off.
         "on_print_pause_upcoming": bool(provider.on_print_pause_upcoming),
+        # A pause the print file or the user asked for (#2986)
+        "on_print_paused": bool(provider.on_print_paused),
         "on_app_message": bool(provider.on_app_message),
         # Quiet hours
         "quiet_hours_enabled": provider.quiet_hours_enabled,

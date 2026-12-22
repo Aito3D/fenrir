@@ -2524,6 +2524,9 @@ async def on_printer_status_change(printer_id: int, state: PrinterState):
     prev_connected = _printer_last_connected.get(printer_id)
     _printer_last_connected[printer_id] = state.connected
     if prev_connected is True and not state.connected:
+        # A slot seen empty before the printer went away is no evidence about
+        # it after the reconnect: held unlinks start over (#4040).
+        slot_unlink_grace.forget_printer(printer_id)
         existing = _printer_offline_notify_tasks.get(printer_id)
         if existing is None or existing.done():
             logging.getLogger(__name__).info(
@@ -2842,6 +2845,12 @@ async def on_printer_status_change(printer_id: int, state: PrinterState):
     _HMS_NOTIFICATION_SUPPRESS = {
         "0500_400E",  # Printing was cancelled (user action, not an error)
     }
+    # A pause on purpose, not an error: the print file's pause command or the
+    # user's Pause. Which code means which differs by model (0300_8001 is the
+    # file's on most models and the user's on the H2D, H2C, H2S and P3C;
+    # 0300_8013 the other way round), so both are told as "Print Paused" with
+    # Bambu's own text for the model instead of a printer error (#2986).
+    _HMS_PAUSE_CODES = {"0300_8001", "0300_8013"}
 
     # Check for new HMS errors and send notifications
     current_hms_errors = getattr(state, "hms_errors", []) or []
@@ -2881,6 +2890,18 @@ async def on_printer_status_change(printer_id: int, state: PrinterState):
                         # short_code is still needed for the suppression set below.
                         description = error.description
                         if not description or short_code in _HMS_NOTIFICATION_SUPPRESS:
+                            continue
+
+                        if short_code in _HMS_PAUSE_CODES:
+                            await notification_service.on_print_paused(
+                                printer_id,
+                                printer_name,
+                                getattr(state, "subtask_name", None) or getattr(state, "gcode_file", None) or "",
+                                description,
+                                db,
+                                image_data=error_image_data,
+                            )
+                            sent_count += 1
                             continue
 
                         error_type = _hms_error_title(error.module)
@@ -3030,6 +3051,85 @@ async def on_fts_inlet_change(printer_id: int, ams_id: int, inlet: str):
         logger.warning("[Printer %s] Could not re-apply K-profiles after inlet move: %s", printer_id, e)
 
 
+async def _retry_unconfirmed_tag_preset(printer_id: int, ams_id: int, tray_id: int, detail: dict) -> None:
+    """Send a spool's own preset over the tag's profile once more when it did not take (#4037).
+
+    ``tag_preset.claim_retry`` decides; the send goes the way a Re-read RFID
+    sends it, for inventory and Spoolman spools alike. Not on a slot feeding
+    a running print: the printer refuses slot changes then (#3434).
+    """
+    from backend.app.services import tag_preset
+
+    state = printer_manager.get_status(printer_id)
+    printing_now = (getattr(state, "state", "") or "").upper() in ("RUNNING", "PAUSE")
+    if printing_now and _slot_feeds_print(printer_id, ams_id, tray_id):
+        return
+    if not tag_preset.claim_retry(printer_id, ams_id, tray_id, str(detail.get("expected_tray_info_idx") or "")):
+        return
+    logging.getLogger(__name__).info(
+        "Spool preset on printer %d AMS%d-T%d did not take; sending it once more",
+        printer_id,
+        ams_id,
+        tray_id,
+    )
+    from backend.app.api.routes.printers import _apply_tag_preset_after_refresh
+
+    await _apply_tag_preset_after_refresh(printer_id, ams_id, tray_id, None)
+
+
+async def _broadcast_assignment_verified(printer_id: int, ams_id: int, tray_id: int, verified: bool, detail: dict):
+    """Surface the read-back result of a spool assignment to the UI (#2582).
+
+    The MQTT client confirms (or fails to confirm) that the tray telemetry
+    echoed back the filament id we pushed. We relay that as a websocket
+    event so the frontend can toast "loaded" / "assignment didn't take"
+    instead of the historic silent fire-and-forget, which made the
+    AMS→Studio hand-off feel random to users.
+    """
+    try:
+        from backend.app.services.spool_assignment_notifications import (
+            _slot_label_from_global_tray,
+        )
+
+        layout = printer_tray_layout(printer_id, printer_manager)
+        global_id = layout.tray_from_slot_key(ams_id, tray_id)
+        slot_label = _slot_label_from_global_tray(global_id, layout)
+
+        printer_info = printer_manager.get_printer(printer_id)
+        printer_name = printer_info.name if printer_info else f"Printer {printer_id}"
+
+        await ws_manager.broadcast(
+            {
+                "type": "spool_assignment_verified",
+                "printer_id": printer_id,
+                "printer_name": printer_name,
+                "ams_id": ams_id,
+                "tray_id": tray_id,
+                "slot": slot_label,
+                "verified": verified,
+                # Present on success: False means the filament setting landed
+                # but the K-profile (cali_idx) did not — the reporter's exact
+                # "loaded but no flow profile" symptom.
+                "kprofile_applied": detail.get("kprofile_applied", True),
+            }
+        )
+    except Exception as e:
+        logging.getLogger(__name__).warning(
+            "Failed to broadcast assignment verification for printer %d AMS%d-T%d: %s",
+            printer_id,
+            ams_id,
+            tray_id,
+            e,
+        )
+
+
+async def _on_assignment_verified(printer_id: int, ams_id: int, tray_id: int, verified: bool, detail: dict) -> None:
+    """The read-back of a spool assignment (#2582): told to the UI, and a preset sent over the tag that did not take is sent once more (#4037)."""
+    await _broadcast_assignment_verified(printer_id, ams_id, tray_id, verified, detail)
+    if not verified:
+        await _retry_unconfirmed_tag_preset(printer_id, ams_id, tray_id, detail)
+
+
 def _slot_feeds_print(printer_id: int, ams_id: int, tray_id: int) -> bool:
     """Is this slot the one feeding the printer right now?
 
@@ -3119,6 +3219,15 @@ async def _unlink_stale_assignments(printer_id: int, ams_data: list, printing_no
                         continue
                 else:
                     current_tray = _find_tray_in_ams_data(ams_data, assignment.ams_id, assignment.tray_id)
+                    if not current_tray and not any(
+                        isinstance(unit, dict) and str(unit.get("id")) == str(assignment.ams_id)
+                        for unit in ams_data or []
+                    ):
+                        # The whole unit is missing, which an X2D reports after
+                        # every power-on and sometimes for an hour (#4040). That
+                        # says nothing about its slots: keep the assignment and
+                        # let the first push that lists the unit decide.
+                        continue
                 if not current_tray:
                     if printing_now:
                         logger.info(
@@ -4786,23 +4895,20 @@ async def _capture_snapshot_frame(printer_id: int, printer, logger) -> bytes | N
                 logger.info("[SNAPSHOT] External camera frame: %s bytes", len(frame_data))
                 return _apply_camera_rotation(frame_data, printer, logger)
 
-        # Try buffered frame from active stream
-        from backend.app.api.routes.camera import (
-            _active_chamber_streams,
-            _active_streams,
-            _hub,
-            get_buffered_frame,
-        )
+        # A live view is running: its frame, waiting for the first while it
+        # starts. A capture of our own would open a second camera connection,
+        # and the view then gets no frames (#4063).
+        from backend.app.api.routes.camera import wait_for_live_frame
 
-        active_for_printer = [k for k in _active_streams if k.startswith(f"{printer_id}-")]
-        active_chamber = [k for k in _active_chamber_streams if k.startswith(f"{printer_id}-")]
-        hub_active = _hub.is_active(printer_id)
-        buffered_frame = get_buffered_frame(printer_id)
-
-        if (active_for_printer or active_chamber or hub_active) and buffered_frame:
-            logger.info("[SNAPSHOT] Using buffered frame for printer %s: %s bytes", printer_id, len(buffered_frame))
-            if len(buffered_frame) <= 2_500_000:
+        streaming, buffered_frame = await wait_for_live_frame(printer_id)
+        if streaming:
+            if buffered_frame and len(buffered_frame) <= 2_500_000:
+                logger.info("[SNAPSHOT] Using buffered frame for printer %s: %s bytes", printer_id, len(buffered_frame))
                 return _apply_camera_rotation(buffered_frame, printer, logger)
+            logger.info(
+                "[SNAPSHOT] Live view for printer %s has no frame yet; not opening a second connection", printer_id
+            )
+            return None
 
         # Fresh capture from printer camera
         logger.info("[SNAPSHOT] Capturing fresh frame for printer %s", printer_id)
@@ -6300,6 +6406,12 @@ def _print_3mf_candidate_names(subtask_name: str, filename: str) -> list[str]:
             possible_names.append(f"{fname}.gcode.3mf")
             possible_names.append(f"{fname}.3mf")
 
+    # A title with "&" can reach the report entity-encoded (#4024); the
+    # file on the card carries the plain character.
+    from backend.app.utils.filename import unescape_markup
+
+    possible_names.extend(unescape_markup(name) for name in list(possible_names))
+
     # Also try with spaces converted to underscores (Bambu Studio may normalize filenames)
     space_variants = []
     for name in possible_names:
@@ -7593,6 +7705,10 @@ async def _create_fallback_archive(
             # Clean up the name (remove extensions, path parts)
             print_name = print_name.split("/")[-1]
             print_name = print_name.replace(".gcode.3mf", "").replace(".gcode", "").replace(".3mf", "")
+            # Reported entity-encoded for a title with "&" (#4024).
+            from backend.app.utils.filename import unescape_markup
+
+            print_name = unescape_markup(print_name)
         else:
             print_name = "Unknown Print"
 
@@ -10500,15 +10616,19 @@ async def on_finish_photo_moment(printer_id: int, data: dict):
                         len(frame_bytes),
                     )
             elif frame_bytes is None:
-                from backend.app.api.routes.camera import get_buffered_frame
+                from backend.app.api.routes.camera import wait_for_live_frame
 
-                buffered = get_buffered_frame(printer_id)
+                # While a live view starts, its first frame rather than a second
+                # camera connection, which would leave the view blank (#4063).
+                streaming, buffered = await wait_for_live_frame(printer_id)
                 if buffered:
                     frame_bytes = buffered
                     logger.info(
                         "[FINISH-PHOTO-MOMENT] used buffered RTSP frame (%d bytes)",
                         len(frame_bytes),
                     )
+                elif streaming:
+                    logger.info("[FINISH-PHOTO-MOMENT] live view has no frame yet; not opening a second connection")
                 else:
                     from backend.app.services.camera import capture_camera_frame_bytes
 
@@ -12243,8 +12363,6 @@ async def _close_out_print(printer_id: int, data: dict):
         try:
             logger.info("[PHOTO-BG] Starting finish photo capture for archive %s", archive_id)
 
-            from backend.app.api.routes.camera import _active_chamber_streams, _active_streams, get_buffered_frame
-
             # Read phase: settings + printer + archive in a short session, released
             # BEFORE the capture pipeline below. The capture (timelapse last-frame,
             # stage-22 wait, external-camera grab, or a fresh RTSP shot) can take
@@ -12413,15 +12531,16 @@ async def _close_out_print(printer_id: int, data: dict):
                             await asyncio.to_thread(photo_path.write_bytes, frame_data)
                             logger.info("[PHOTO-BG] Saved external camera frame: %s", photo_filename)
                     else:
-                        # Check if camera stream is active - use buffered frame to avoid freeze
-                        # Check both RTSP streams (_active_streams) and chamber image streams (_active_chamber_streams)
-                        active_for_printer = [k for k in _active_streams if k.startswith(f"{printer_id}-")]
-                        active_chamber_for_printer = [
-                            k for k in _active_chamber_streams if k.startswith(f"{printer_id}-")
-                        ]
-                        buffered_frame = get_buffered_frame(printer_id)
+                        # A live view: its frame, waiting for the first while it
+                        # starts, and no capture of our own, which would open a
+                        # second camera connection and blank the view (#4063).
+                        from backend.app.api.routes.camera import wait_for_live_frame
 
-                        if (active_for_printer or active_chamber_for_printer) and buffered_frame:
+                        streaming, buffered_frame = await wait_for_live_frame(printer_id)
+
+                        if streaming and not buffered_frame:
+                            logger.info("[PHOTO-BG] Live view has no frame yet; not opening a second connection")
+                        elif buffered_frame:
                             # Use frame from active stream
                             logger.info("[PHOTO-BG] Using buffered frame from active stream")
                             buffered_frame = _apply_camera_rotation(buffered_frame, printer, logger)
@@ -14345,52 +14464,7 @@ async def lifespan(app: FastAPI):
 
     printer_manager.set_drying_cycle_end_callback(handle_drying_cycle_end)
 
-    async def on_assignment_verified(printer_id: int, ams_id: int, tray_id: int, verified: bool, detail: dict):
-        """Surface the read-back result of a spool assignment to the UI (#2582).
-
-        The MQTT client confirms (or fails to confirm) that the tray telemetry
-        echoed back the filament id we pushed. We relay that as a websocket
-        event so the frontend can toast "loaded" / "assignment didn't take"
-        instead of the historic silent fire-and-forget, which made the
-        AMS→Studio hand-off feel random to users.
-        """
-        try:
-            from backend.app.services.spool_assignment_notifications import (
-                _slot_label_from_global_tray,
-            )
-
-            layout = printer_tray_layout(printer_id, printer_manager)
-            global_id = layout.tray_from_slot_key(ams_id, tray_id)
-            slot_label = _slot_label_from_global_tray(global_id, layout)
-
-            printer_info = printer_manager.get_printer(printer_id)
-            printer_name = printer_info.name if printer_info else f"Printer {printer_id}"
-
-            await ws_manager.broadcast(
-                {
-                    "type": "spool_assignment_verified",
-                    "printer_id": printer_id,
-                    "printer_name": printer_name,
-                    "ams_id": ams_id,
-                    "tray_id": tray_id,
-                    "slot": slot_label,
-                    "verified": verified,
-                    # Present on success: False means the filament setting landed
-                    # but the K-profile (cali_idx) did not — the reporter's exact
-                    # "loaded but no flow profile" symptom.
-                    "kprofile_applied": detail.get("kprofile_applied", True),
-                }
-            )
-        except Exception as e:
-            logging.getLogger(__name__).warning(
-                "Failed to broadcast assignment verification for printer %d AMS%d-T%d: %s",
-                printer_id,
-                ams_id,
-                tray_id,
-                e,
-            )
-
-    printer_manager.set_assignment_verified_callback(on_assignment_verified)
+    printer_manager.set_assignment_verified_callback(_on_assignment_verified)
 
     async def on_tray_change(printer_id: int, tray_global: int, layer_num: int):
         """Persist a mid-print tray change for completion-time attribution.

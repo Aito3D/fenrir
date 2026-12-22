@@ -87,6 +87,8 @@ export function ArchiveModals({
     setShowProjectPage,
     source3mfInputRef,
     source3mfUploadMutation,
+    printFileInputRef,
+    printFileAttachMutation,
     f3dInputRef,
     f3dUploadMutation,
     timelapseInputRef,
@@ -328,6 +330,23 @@ export function ArchiveModals({
         />
       )}
 
+      {/* Hidden file input for the print file of an archive without one */}
+      {!archive.file_path && (
+        <input
+          ref={printFileInputRef}
+          type="file"
+          accept=".3mf"
+          className="hidden"
+          data-testid="attach-print-file-input"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) {
+              printFileAttachMutation.mutate(file);
+            }
+            e.target.value = '';
+          }}
+        />
+      )}
       {/* Hidden file input for source 3MF upload */}
       <input
         ref={source3mfInputRef}
