@@ -14,7 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 from fastapi import HTTPException
 from sqlalchemy import delete, event, false, func, or_, select, true, update
@@ -615,13 +615,24 @@ def _hex(mask: int | None) -> str:
     return "-" if mask is None else f"{mask:x}"
 
 
-def _refused_upload_hold_reason(printer_label: str, kind: FtpFailureKind | None) -> str:
+# A printer that took the file but refused the print command itself (#2732). It
+# waits out the same backoff as a refused upload, and shares its bookkeeping.
+_COMMANDS_REJECTED: Literal["commands_rejected"] = "commands_rejected"
+# Read by the frontend, which translates it (utils/waitingReason.ts).
+_COMMANDS_REJECTED_PREFIX = "Print command refused, enable Developer Mode and restart the printer: "
+
+_RefusalKind = FtpFailureKind | Literal["commands_rejected"]
+
+
+def _refused_upload_hold_reason(printer_label: str, kind: _RefusalKind | None) -> str:
     """What a job waiting on a printer that refused its last upload shows.
 
     Storage and the access code need the user to do something, so they say
     what, and so does a printer out of FTP sessions: those have been seen to
     stay until the printer restarts (#3474). The rest clear on their own.
     """
+    if kind == _COMMANDS_REJECTED:
+        return f"{_COMMANDS_REJECTED_PREFIX}{printer_label}"
     if kind is FtpFailureKind.STORAGE:
         return f"{printer_label} refused to store the file — check its SD card or USB drive. {_REFUSED_UPLOAD_TAIL}"
     if kind is FtpFailureKind.AUTH:
@@ -647,7 +658,7 @@ def _asks_nothing_new(waiting_reason: str) -> bool:
     so this one has nothing to add.
     """
     parts = [p.strip() for p in waiting_reason.split(" | ")]
-    return all(p.startswith("Busy:") or p.endswith(_REFUSED_UPLOAD_TAIL) for p in parts)
+    return all(p.startswith(("Busy:", _COMMANDS_REJECTED_PREFIX)) or p.endswith(_REFUSED_UPLOAD_TAIL) for p in parts)
 
 
 # How long a printer whose upload was put back stays out of dispatch (#3210).
@@ -1523,7 +1534,10 @@ def _start_failure_faults(status, pre_codes: frozenset[str] = frozenset()) -> li
         for err in getattr(status, "hms_errors", None) or []
         if getattr(err, "full_code", "") and getattr(err, "full_code", "") != HMS_MQTT_VERIFY_FAILED
     ]
-    faults = [err for err in faults if err.full_code not in pre_codes] or faults
+    # A standing notice (level 3: USB drive full, rods to lubricate) did not refuse it.
+    faults = [err for err in faults if err.full_code not in pre_codes] or [
+        err for err in faults if getattr(err, "severity", 0) < 3
+    ]
     stopping = [err for err in faults if getattr(err, "severity", 0) == 1]
     return (stopping or faults)[:3]
 
@@ -2128,7 +2142,7 @@ class PrintScheduler:
         self._upload_refusals: dict[int, int] = {}
         # Why each printer in `_upload_backoff` refused its last upload, for
         # the reason its jobs show. Cleared with `_upload_refusals`.
-        self._upload_refusal_kind: dict[int, FtpFailureKind] = {}
+        self._upload_refusal_kind: dict[int, _RefusalKind] = {}
         # The "job waiting" text last sent for each printer's current run of
         # refusals. A refusal notifies only when its text differs, so a run
         # notifies once, and again only if it turns into something the user
@@ -3259,7 +3273,7 @@ class PrintScheduler:
                 backoff_printers.add(backoff_pid)
                 mark_busy(
                     backoff_pid,
-                    f"its file service refused the last upload; retrying in {retry_at - now_mono:.0f}s",
+                    f"it refused the last upload or print command; retrying in {retry_at - now_mono:.0f}s",
                 )
                 item_hold_reasons.setdefault(
                     backoff_pid,
@@ -4898,6 +4912,52 @@ class PrintScheduler:
         await db.commit()
         return result.rowcount > 0
 
+    def _forget_refusals(self, printer_id: int) -> None:
+        """End a printer's run of refusals: the next one starts at the shortest backoff, and notifies."""
+        self._upload_refusals.pop(printer_id, None)
+        self._upload_refusal_kind.pop(printer_id, None)
+        self._upload_refusal_notified.pop(printer_id, None)
+
+    def _hold_after_command_rejected(self, printer_id: int) -> None:
+        """Keep every job away from a printer that refused a print command (#2732).
+
+        It refuses each job the same way until someone enables Developer Mode and
+        restarts it. The reconnect after that ends the hold (`printer_reconnected`).
+        """
+        refusals = self._upload_refusals.get(printer_id, 0) + 1
+        self._upload_refusals[printer_id] = refusals
+        self._upload_refusal_kind[printer_id] = _COMMANDS_REJECTED
+        self._upload_backoff[printer_id] = time.monotonic() + _upload_backoff_seconds(refusals)
+
+    async def _notify_command_rejected(self, queue_item_id: int, printer_id: int, created_by_id: int | None) -> None:
+        """Send one "job waiting" per run of refused commands, and close the dispatch toast. Best-effort."""
+        try:
+            async with async_session() as db:
+                item = await db.get(PrintQueueItem, queue_item_id)
+                printer = await self._get_printer(db, printer_id)
+                name = printer.name if printer else f"printer {printer_id}"
+                reason = _refused_upload_hold_reason(name, _COMMANDS_REJECTED)
+                if item is not None and self._upload_refusal_notified.get(printer_id) != reason:
+                    self._upload_refusal_notified[printer_id] = reason
+                    await notification_service.on_queue_job_waiting(
+                        job_name=await self._get_job_name(db, item),
+                        target_model=item.target_model or (printer.model if printer else None) or "",
+                        waiting_reason=reason,
+                        db=db,
+                        printer_id=printer_id,
+                    )
+        except Exception as e:
+            logger.warning("Queue item %s: refused-command notification failed: %s", queue_item_id, e)
+        try:
+            await ws_manager.send_queue_item_failed(
+                user_id=created_by_id,
+                queue_item_id=queue_item_id,
+                printer_id=printer_id,
+                reason="never_started",
+            )
+        except Exception:
+            pass  # toast is best-effort
+
     async def _requeue_after_upload_refused(
         self,
         db: AsyncSession,
@@ -5494,7 +5554,7 @@ class PrintScheduler:
         is_short: Callable[[int], Awaitable[bool]] | None = None,
         drying_ids: set[int] | None = None,
         unmatched_on: Callable[[int], Awaitable[list[str]]] | None = None,
-        refused_uploads: Mapping[int, FtpFailureKind | None] | None = None,
+        refused_uploads: Mapping[int, _RefusalKind | None] | None = None,
         sliced_nozzle: float | None = None,
         extruder_nozzles: dict[int, float] | None = None,
         holds_out: dict[int, list[TodoFilament]] | None = None,
@@ -11687,9 +11747,8 @@ class PrintScheduler:
         already marked failed and that is the load-bearing part; a notification
         provider being down must not resurrect the retry loop we just stopped.
 
-        ``reason`` defaults to the exhausted-retries wording. The command-rejected
-        path passes its own, because "accepted the file but never started" is the
-        opposite of what happened there — the printer refused it outright (#2732).
+        ``reason`` defaults to the exhausted-retries wording. The start-failed
+        path passes its own: there the printer refused the file outright (#3886).
         """
         try:
             async with async_session() as db:
@@ -13420,9 +13479,10 @@ class PrintScheduler:
 
         # The printer took a file, so any run of refused uploads is over: the
         # next refusal starts again at the shortest backoff, and notifies (#3210).
-        self._upload_refusals.pop(printer.id, None)
-        self._upload_refusal_kind.pop(printer.id, None)
-        self._upload_refusal_notified.pop(printer.id, None)
+        # Not after a refused print command: there the file always gets through,
+        # so only a print that starts ends that run.
+        if self._upload_refusal_kind.get(printer.id) != _COMMANDS_REJECTED:
+            self._forget_refusals(printer.id)
 
         # Plate changer guard again (#3575): the upload took a while, and the
         # count may have run out meanwhile. Leave the item pending and take the
@@ -14066,7 +14126,8 @@ class PrintScheduler:
         so waiting out the full 270 s and re-uploading the 3MF twice more only
         burns an upload slot the rest of the farm is queued behind — that path
         is for a printer that might still come good, which this one cannot
-        (#2732). It fails the item on the spot with the actual reason instead.
+        (#2732). The item goes back to the queue at once and the printer is held
+        out of dispatch, with the actual reason on the row.
 
         Both phases also watch for the printer answering the start with
         ``FAILED``. A printer that refuses the file itself (HMS 0502-4014, "the
@@ -14148,6 +14209,7 @@ class PrintScheduler:
             # window): nothing left for a refusal to withdraw.
             await _ack()
             scheduler._sent_unstarted_print.pop(queue_item_id, None)
+            scheduler._forget_refusals(printer_id)
 
         # A stop from Fenrir sent since the print command is about this job;
         # an older one is not. Without the send time, now: the send is just
@@ -14353,6 +14415,10 @@ class PrintScheduler:
             )
             return
 
+        if command_rejected:
+            # Before the row goes back to pending: that commit wakes the queue.
+            scheduler._hold_after_command_rejected(printer_id)
+
         # No active-state transition. Revert the item so the scheduler can retry.
         # Drop the in-memory hold so the retry isn't blocked by it.
         scheduler._release_dispatch_hold(printer_id)
@@ -14372,7 +14438,8 @@ class PrintScheduler:
         #   "reverted":          row flipped from printing -> pending, run recovery
         #   "gave_up":           same, but the retry budget is spent — row failed
         #                        rather than pending, so it stops going round again
-        #   "command_rejected":  HMS 0500-0500-0001-0007, failed at once (#2732)
+        #   "command_rejected":  HMS 0500-0500-0001-0007, back to pending while
+        #                        the printer is held out of dispatch (#2732)
         #   "start_failed":      the printer answered with FAILED, failed at once
         #                        with its fault text (#3886)
         #   "already_moved_on":  item.status != 'printing' (completed/cancelled by
@@ -14393,10 +14460,20 @@ class PrintScheduler:
             item = await db.get(PrintQueueItem, queue_item_id)
             if not item or item.status != "printing":
                 return "already_moved_on"
-            item.dispatch_attempts = (item.dispatch_attempts or 0) + 1
             item.started_at = None
             # The print never started: no slot printed in any colour (#3279).
             item.color_substitutions = None
+            if command_rejected:
+                # The printer refuses every command until someone fixes it, so
+                # this is not the job's fault: it waits, uncharged, and an "any
+                # model" job goes back to the pool for another printer.
+                item.status = "pending"
+                item.error_message = None
+                if item.target_model:
+                    item.printer_id = None
+                await db.commit()
+                return "command_rejected"
+            item.dispatch_attempts = (item.dispatch_attempts or 0) + 1
             # Charge the attempt to the candidate that was actually dispatched, so
             # a cross-model item (#671) reaches for its other file next lap instead
             # of retrying the printer that just failed to start. Matched by file
@@ -14408,28 +14485,8 @@ class PrintScheduler:
                     .where(PrintQueueVariant.library_file_id == item.library_file_id)
                     .values(attempt_count=PrintQueueVariant.attempt_count + 1)
                 )
-            if command_rejected:
-                # No retry budget for this one: the printer refused to verify the
-                # command, and re-uploading the same 3MF to the same printer will
-                # be refused the same way. Fail now with the fix rather than after
-                # three laps of a message about SD cards (#2732).
-                item.status = "failed"
-                item.error_message = (
-                    "The printer rejected the print command: MQTT command verification failed "
-                    "(HMS 0500-0500-0001-0007). Enable Developer Mode on the printer, restart it, "
-                    "then start the job again."
-                )
-                item.completed_at = datetime.now(timezone.utc)
-                await release_budget_reservation(
-                    db,
-                    source_type="print_queue",
-                    source_id=item.id,
-                    status="released",
-                )
-                await db.commit()
-                return "command_rejected"
             if start_failed_status is not None:
-                # No retry budget either: the printer looked at this file and
+                # No retry budget: the printer looked at this file and
                 # refused it, and it will refuse the same upload again (#3886).
                 item.status = "failed"
                 item.error_message = _start_failure_message(start_failed_status, pre_fault_codes)
@@ -14492,7 +14549,9 @@ class PrintScheduler:
             )
             revert_outcome = "revert_failed"
 
-        if revert_outcome in ("command_rejected", "start_failed", "gave_up"):
+        if revert_outcome == "command_rejected":
+            scheduler._forget_unstarted_print(queue_item_id, unless_printing=True)
+        elif revert_outcome in ("start_failed", "gave_up"):
             # The item is failed: its print user and expected print must not
             # pass the printer's next print off as Fenrir's.
             scheduler._forget_unstarted_print(queue_item_id, unless_printing=True)
@@ -14517,18 +14576,13 @@ class PrintScheduler:
         if revert_outcome == "command_rejected":
             logger.error(
                 "Queue item %s: printer %d reported HMS %s (MQTT command verification "
-                "failed) — the print command was rejected, not lost. Failing the item "
-                "without retrying; enable Developer Mode on the printer and restart it (#2732)",
+                "failed) — the print command was rejected, not lost. Kept in the queue; "
+                "enable Developer Mode on the printer and restart it (#2732)",
                 queue_item_id,
                 printer_id,
                 HMS_MQTT_VERIFY_FAILED,
             )
-            await scheduler._notify_dispatch_gave_up(
-                queue_item_id,
-                printer_id,
-                created_by_id,
-                reason="Printer rejected the print command (MQTT command verification failed)",
-            )
+            await scheduler._notify_command_rejected(queue_item_id, printer_id, created_by_id)
             # Same reasoning as the landed_on_subtask path below: the file is on
             # the printer and a forced reconnect would only add 0500_4003 to a
             # problem that has nothing to do with the MQTT session (#1150).

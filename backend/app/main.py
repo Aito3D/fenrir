@@ -2104,6 +2104,10 @@ def _maybe_start_layer_timelapse(printer, printer_id: int, archive_id: int) -> b
     return True
 
 
+# 0C00-0300-...: spaghetti, first layer and build plate checks.
+_AI_DETECTION_PREFIX = "0C000300"
+
+
 def _format_hms_error_summary(hms_errors: list[dict]) -> str | None:
     """Build a human-readable failure reason from MQTT hms_errors for PrintQueueItem.error_message.
 
@@ -2114,7 +2118,9 @@ def _format_hms_error_summary(hms_errors: list[dict]) -> str | None:
     resolves the sentence for a caller whose entries predate the field. An entry
     with a 16-char ``full_code`` is labelled with it instead, since the short code
     of an ``hms[]`` fault is not a code anyone can look up. Falls back to the bare
-    label when no description is on file. Returns None for an empty list so
+    label when no description is on file. Level 3 ``hms[]`` faults are standing
+    notices (USB drive full, rods to lubricate) that did not stop the print, so
+    they are left out, except the AI print checks. Returns None for an empty list so
     callers can leave error_message unset.
     """
     if not hms_errors:
@@ -2137,6 +2143,8 @@ def _format_hms_error_summary(hms_errors: list[dict]) -> str | None:
         # groups and is not a code anyone can look up; its full code in the
         # printer screen's four groups is (#2728).
         full_code = str(err.get("full_code") or "")
+        if len(full_code) == 16 and err.get("severity", 0) >= 3 and not full_code.startswith(_AI_DETECTION_PREFIX):
+            continue
         label = "-".join(full_code[i : i + 4] for i in range(0, 16, 4)) if len(full_code) == 16 else short_code
         parts.append(f"[{label}] {description}" if description else f"[{label}]")
     return "; ".join(parts) if parts else None

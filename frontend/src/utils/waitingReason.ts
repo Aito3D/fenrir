@@ -29,12 +29,16 @@ const PRIORITY_IN_SUFFIX = /^(.*) · priority in (\d+) h$/s;
 const NO_MATCH_PREFIX = 'No matching material/color. Waiting on ';
 // A P3C job held until its filament is in a hotend (#4051, `_NOT_LOADED_PREFIX`).
 const NOT_LOADED_PREFIX = 'Waiting for filament to be loaded: ';
+// A printer with an empty USB / SD slot, and one that refuses print commands
+// (`_COMMANDS_REJECTED_PREFIX`); both hold the job until someone sees to it.
+const NO_STORAGE_PREFIX = 'No SD card: ';
+const COMMAND_REFUSED_PREFIX = 'Print command refused, enable Developer Mode and restart the printer: ';
 // A translatable clause: at the start of a part or after "; " (cross-model
 // reasons are "<model>: <reason>" joined by "; "), with an optional model label.
 // Its text runs to the next "; <label>: " or the end, because the filament list
 // itself is "; "-joined.
 const CLAUSE = new RegExp(
-  `(^|; )((?:[^;]*?: )?)(${FILAMENT_PREFIX}|${NOT_LOADED_PREFIX}|${NO_MATCH_PREFIX.replace(/[./]/g, '\\$&')})(.*?)(?=; [^;:|]+: |$)`,
+  `(^|; )((?:[^;]*?: )?)(${FILAMENT_PREFIX}|${NOT_LOADED_PREFIX}|${NO_STORAGE_PREFIX}|${COMMAND_REFUSED_PREFIX}|${NO_MATCH_PREFIX.replace(/[./]/g, '\\$&')})(.*?)(?=; [^;:|]+: |$)`,
   'gs',
 );
 
@@ -42,6 +46,8 @@ const CLAUSE_KEYS: Record<string, string> = {
   [FILAMENT_PREFIX]: 'queue.waiting.filament',
   [NOT_LOADED_PREFIX]: 'queue.waiting.notLoaded',
   [NO_MATCH_PREFIX]: 'queue.waiting.noMatch',
+  [NO_STORAGE_PREFIX]: 'queue.waiting.noStorage',
+  [COMMAND_REFUSED_PREFIX]: 'queue.waiting.commandRefused',
 };
 
 const translateClauses = (t: Translate) => (part: string): string =>
@@ -56,7 +62,7 @@ type Translate = (key: string, options?: Record<string, unknown>) => string;
  *
  * Wire format: " | "-separated parts, optionally followed (at the very end of
  * the whole string) by " · priority in N h" or " · has priority". Only the
- * filament prefixes and that suffix are translated; every other
+ * prefixes in CLAUSE_KEYS and that suffix are translated; every other
  * part (Busy, offline, matcher text) stays as the backend wrote it.
  */
 export function formatWaitingReason(reason: string, t: Translate): string {

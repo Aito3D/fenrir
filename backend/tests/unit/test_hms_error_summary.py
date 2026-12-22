@@ -100,3 +100,21 @@ def test_an_hms_array_fault_is_labelled_with_its_full_code() -> None:
 def test_a_print_error_keeps_its_short_label() -> None:
     summary = _format([{"code": "0x8004", "attr": 0x03008004, "module": 3, "severity": 2, "full_code": "03008004"}])
     assert summary.startswith("[0300_8004] Filament ran out")
+
+
+def _notice(full_code: str) -> dict:
+    attr, code = int(full_code[:8], 16), int(full_code[8:], 16)
+    return {"code": hex(code), "attr": attr, "severity": 3, "full_code": full_code, "description": full_code}
+
+
+def test_standing_notices_are_not_given_as_the_cause() -> None:
+    """A full USB drive or rods to lubricate stand for weeks over prints that finish."""
+    notices = [_notice("0500010000030004"), _notice("0501040000030002")]
+    assert _format(notices) is None
+    runout = {"code": "0x8004", "attr": 0x03008004, "severity": 3, "full_code": "03008004"}
+    assert _format([*notices, runout]).startswith("[0300_8004] ")
+    assert "0500-0100" not in _format([*notices, runout])
+
+
+def test_an_ai_print_check_is_kept() -> None:
+    assert _format([_notice("0C00030000030008")]).startswith("[0C00-0300-0003-0008]")

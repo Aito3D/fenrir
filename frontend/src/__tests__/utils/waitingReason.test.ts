@@ -118,6 +118,14 @@ describe('formatWaitingReason (#3587)', () => {
     );
   });
 
+  it('translates the empty-slot and refused-command holds', () => {
+    expect(formatWaitingReason('No SD card: X2D01', t)).toBe('queue.waiting.noStorage(X2D01)');
+    expect(formatWaitingReason('X1C: No SD card: P1; H2C: Busy: P3', t)).toBe('X1C: queue.waiting.noStorage(P1); H2C: Busy: P3');
+    expect(
+      formatWaitingReason('Print command refused, enable Developer Mode and restart the printer: X2D01 | Busy: P2', t),
+    ).toBe('queue.waiting.commandRefused(X2D01) | Busy: P2');
+  });
+
   it('leaves busy-only and plain strings untouched', () => {
     expect(formatWaitingReason('Busy: P1 | Busy: P2', t)).toBe('Busy: P1 | Busy: P2');
     expect(formatWaitingReason('Waiting for matching printer', t)).toBe('Waiting for matching printer');

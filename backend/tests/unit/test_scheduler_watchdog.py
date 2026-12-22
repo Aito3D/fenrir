@@ -14,13 +14,19 @@ tick.
 """
 
 import itertools
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from backend.app.models.print_queue import PrintQueueItem
-from backend.app.services.print_scheduler import DISPATCH_MAX_ATTEMPTS, PrintScheduler
+from backend.app.services.print_scheduler import (
+    DISPATCH_MAX_ATTEMPTS,
+    PrintScheduler,
+    _refused_upload_hold_reason,
+    scheduler,
+)
 
 
 @pytest.fixture
@@ -634,8 +640,15 @@ class TestWatchdogCommandRejected:
     command it could not verify, and it will reject the next two identically.
     Spending the full 270 s and two more full 3MF uploads on that is 15 minutes
     of a farm's upload capacity buying nothing, and it ends with a message about
-    SD cards (#2732).
+    SD cards (#2732). The job waits in the queue and the printer gets no other
+    until it reconnects, as it does after Developer Mode is enabled.
     """
+
+    @pytest.fixture(autouse=True)
+    def _clean_refusals(self):
+        scheduler.forget_printer(42)
+        yield
+        scheduler.forget_printer(42)
 
     @staticmethod
     def _rejected_status(state: str = "IDLE", subtask_id: str | None = "NEW_SUBTASK"):
@@ -658,7 +671,7 @@ class TestWatchdogCommandRejected:
             patch("backend.app.services.print_scheduler.async_session", db_session),
             patch("backend.app.core.database.async_session", db_session),
             patch(
-                "backend.app.services.notification_service.notification_service.on_queue_job_failed",
+                "backend.app.services.notification_service.notification_service.on_queue_job_waiting",
                 AsyncMock(),
             ) as notify,
         ):
@@ -675,33 +688,43 @@ class TestWatchdogCommandRejected:
         return get_client, notify
 
     @pytest.mark.asyncio
-    async def test_fails_on_the_first_attempt(self, db_session):
+    async def test_the_job_stays_in_the_queue_uncharged(self, db_session):
         await self._run(db_session, self._rejected_status())
 
         async with db_session() as db:
             item = await db.get(PrintQueueItem, 1)
-            assert item.status == "failed", "a refused command must not be retried"
-            assert item.dispatch_attempts == 1, "it must not burn the whole budget"
-            assert item.completed_at is not None
+            assert (item.status, item.printer_id, item.completed_at) == ("pending", 42, None)
+            assert (item.dispatch_attempts or 0) == 0
+            assert item.error_message is None
 
     @pytest.mark.asyncio
-    async def test_releases_the_budget_hold(self, db_session):
-        """A failed item must not keep blocking later jobs' budget."""
-        with patch("backend.app.services.print_scheduler.release_budget_reservation", AsyncMock()) as release:
-            await self._run(db_session, self._rejected_status())
-        release.assert_awaited_once()
-        assert release.await_args.kwargs == {"source_type": "print_queue", "source_id": 1, "status": "released"}
+    async def test_the_printer_is_held_until_it_reconnects(self, db_session):
+        await self._run(db_session, self._rejected_status())
+
+        assert scheduler._upload_backoff[42] > time.monotonic()
+        reason = _refused_upload_hold_reason("X2D01", scheduler._upload_refusal_kind[42])
+        assert "Developer Mode" in reason and reason.endswith(": X2D01")
+
+        scheduler.printer_reconnected(42, None)
+        assert 42 not in scheduler._upload_backoff
 
     @pytest.mark.asyncio
-    async def test_error_message_names_the_fix(self, db_session):
-        """The old wording sent this user to check their SD card."""
+    async def test_an_any_model_job_goes_back_to_the_pool(self, db_session):
+        async with db_session() as db:
+            (await db.get(PrintQueueItem, 1)).target_model = "X2D"
+            await db.commit()
         await self._run(db_session, self._rejected_status())
 
         async with db_session() as db:
             item = await db.get(PrintQueueItem, 1)
-            assert "0500-0500-0001-0007" in item.error_message
-            assert "Developer Mode" in item.error_message
-            assert "SD card" not in item.error_message
+            assert (item.status, item.printer_id) == ("pending", None)
+
+    @pytest.mark.asyncio
+    async def test_a_print_that_starts_ends_the_run(self, db_session):
+        await self._run(db_session, self._rejected_status())
+        await self._run(db_session, self._rejected_status(state="RUNNING"))
+        assert 42 not in scheduler._upload_refusals
+        assert 42 not in scheduler._upload_refusal_notified
 
     @pytest.mark.asyncio
     async def test_detected_in_phase_a_before_any_subtask_advance(self, db_session):
@@ -710,8 +733,8 @@ class TestWatchdogCommandRejected:
 
         async with db_session() as db:
             item = await db.get(PrintQueueItem, 1)
-            assert item.status == "failed"
-            assert item.dispatch_attempts == 1
+            assert item.status == "pending"
+            assert (item.dispatch_attempts or 0) == 0
 
     @pytest.mark.asyncio
     async def test_skips_the_forced_reconnect(self, db_session):
@@ -720,11 +743,16 @@ class TestWatchdogCommandRejected:
         get_client.return_value.force_reconnect_stale_session.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_notifies_with_the_rejection_reason(self, db_session):
+    async def test_notifies_once_per_run_of_refusals(self, db_session):
         _, notify = await self._run(db_session, self._rejected_status())
-
         notify.assert_awaited_once()
-        assert "rejected" in notify.await_args.kwargs["reason"]
+        assert "Developer Mode" in notify.await_args.kwargs["waiting_reason"]
+
+        async with db_session() as db:
+            (await db.get(PrintQueueItem, 1)).status = "printing"
+            await db.commit()
+        _, again = await self._run(db_session, self._rejected_status())
+        again.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_unrelated_hms_still_takes_the_retry_path(self, db_session):
@@ -881,14 +909,15 @@ class TestWatchdogStartFailed:
             assert (item.dispatch_attempts or 0) == 0
 
     @pytest.mark.asyncio
-    async def test_a_rejected_command_keeps_its_own_message(self, db_session):
+    async def test_a_rejected_command_keeps_its_own_path(self, db_session):
         """HMS 0500-0500-0001-0007 with FAILED is still the #2732 case."""
         from backend.app.services.bambu_mqtt import HMS_MQTT_VERIFY_FAILED
 
         await self._run(db_session, [self._failed_status(faults=[_fault(HMS_MQTT_VERIFY_FAILED)])])
 
         async with db_session() as db:
-            assert "Developer Mode" in (await db.get(PrintQueueItem, 1)).error_message
+            assert (await db.get(PrintQueueItem, 1)).status == "pending"
+        scheduler.forget_printer(42)
 
     @pytest.mark.asyncio
     async def test_detected_after_the_subtask_advanced(self, db_session):
@@ -995,6 +1024,14 @@ class TestStartFailureMessage:
 
         status = SimpleNamespace(hms_errors=[_fault(HMS_MQTT_VERIFY_FAILED)])
         assert "0500-0500" not in _start_failure_message(status)
+
+    def test_a_standing_notice_is_not_blamed(self):
+        from backend.app.services.print_scheduler import _start_failure_message
+
+        usb_full = "0500010000030004"
+        status = SimpleNamespace(hms_errors=[_fault(usb_full, severity=3)])
+        assert "no error code" in _start_failure_message(status, frozenset({usb_full}))
+        assert "0500-0100-0003-0004" in _start_failure_message(status)
 
     def test_no_fault_code(self):
         from backend.app.services.print_scheduler import _start_failure_message
